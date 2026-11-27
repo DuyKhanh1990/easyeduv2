@@ -54,8 +54,8 @@ export type Voip24hHistoryResult = {
 };
 
 export type Voip24hDialResult = {
-  callId: string;
-  state: string;
+  callId?: string;
+  state?: string;
   phone: string;
   extension: string;
 };
@@ -293,16 +293,24 @@ export async function dialVoip24h(
       : "";
     throw new Error(`VoIP24H từ chối lệnh gọi${detail} (${statusSummary}).`);
   }
-  if (!call || typeof call !== "object" || Array.isArray(call) || !callId || !state) {
+  if (!call || typeof call !== "object" || Array.isArray(call)) {
     const callFields = call && typeof call === "object" && !Array.isArray(call)
       ? Object.keys(call).slice(0, 12).join(", ") || "none"
       : "none";
-    throw new Error(`VOIP24H chưa xác nhận cuộc gọi: phản hồi thiếu mã cuộc gọi hoặc trạng thái (${statusSummary}; data fields=[${callFields}]).`);
+    throw new Error(`VOIP24H chưa xác nhận lệnh gọi: phản hồi thiếu dữ liệu cuộc gọi (${statusSummary}; data fields=[${callFields}]).`);
   }
+
+  const echoedPhone = String(call.phone ?? "").trim();
+  const echoedExtension = String(call.extension ?? "").trim();
+  if (!callId && !state && !echoedPhone && !echoedExtension) {
+    const callFields = Object.keys(call).slice(0, 12).join(", ") || "none";
+    throw new Error(`VOIP24H chưa xác nhận lệnh gọi: phản hồi không có thông tin nhận diện (${statusSummary}; data fields=[${callFields}]).`);
+  }
+
   return {
-    callId,
-    state,
-    phone: String(call.phone || input.phone),
-    extension: String(call.extension || input.extension),
+    ...(callId ? { callId } : {}),
+    ...(state ? { state } : {}),
+    phone: echoedPhone || input.phone,
+    extension: echoedExtension || input.extension,
   };
 }

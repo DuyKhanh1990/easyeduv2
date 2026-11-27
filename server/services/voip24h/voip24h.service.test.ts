@@ -291,7 +291,7 @@ describe("VoIP24H extension list and click-to-call", () => {
     expect(String(request.body)).toBe("extension=201&phone=0900000000");
   });
 
-  it("rejects a dial response that omits the provider call id or state", async () => {
+  it("accepts a provider acknowledgement that echoes phone and extension without call id or state", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
         status: 1000,
@@ -312,8 +312,28 @@ describe("VoIP24H extension list and click-to-call", () => {
       apiKey: "dial-api-key",
       apiSecret: "dial-api-secret",
       isLonglive: true,
-    }, "voip-dial-empty-response-test-location", { extension: "201", phone: "0900000000" }))
-      .rejects.toThrow("VOIP24H chưa xác nhận cuộc gọi: phản hồi thiếu mã cuộc gọi hoặc trạng thái");
+    }, "voip-dial-ack-without-call-state-test-location", { extension: "201", phone: "0900000000" }))
+      .resolves.toEqual({ phone: "0900000000", extension: "201" });
+  });
+
+  it("rejects an accepted dial status with no call acknowledgement data", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 1000,
+        data: { token: "dial-access-token" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        status: 200,
+        data: { status: 1000, message: "success", data: {} },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(dialVoip24h({
+      apiKey: "dial-api-key",
+      apiSecret: "dial-api-secret",
+      isLonglive: true,
+    }, "voip-dial-empty-ack-test-location", { extension: "201", phone: "0900000000" }))
+      .rejects.toThrow("VOIP24H chưa xác nhận lệnh gọi: phản hồi không có thông tin nhận diện");
   });
 
   it("includes provider status codes when the dial API returns a generic error", async () => {
