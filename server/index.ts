@@ -18,6 +18,7 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { captureError } from "./lib/monitoring";
+import { redactSensitiveLogFields } from "./lib/log-redaction";
 
 const app = express();
 const httpServer = createServer(app);
@@ -91,6 +92,7 @@ const SENSITIVE_PATHS = [
   "/api/mobile/auth/login",
   "/api/call-center/omicall/sdk-credentials",
   "/api/chat/credentials",
+  "/api/call-center/voip24h/config/reveal",
 ];
 const LOG_BODY_MAX = process.env.NODE_ENV === "production" ? 300 : Infinity;
 
@@ -111,7 +113,7 @@ app.use((req, res, next) => {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
       const isSensitive = SENSITIVE_PATHS.some((p) => path === p || path.startsWith(p));
       if (capturedJsonResponse && !isSensitive) {
-        const body = JSON.stringify(capturedJsonResponse);
+        const body = JSON.stringify(redactSensitiveLogFields(capturedJsonResponse));
         logLine += ` :: ${isFinite(LOG_BODY_MAX) && body.length > LOG_BODY_MAX ? body.slice(0, LOG_BODY_MAX) + "…" : body}`;
       }
       log(logLine);
