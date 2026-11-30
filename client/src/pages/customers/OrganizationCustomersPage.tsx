@@ -18,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { useLocations } from "@/hooks/use-locations";
 import { cn } from "@/lib/utils";
+import { OrganizationSectionNav } from "./OrganizationSectionNav";
 
 type Classification = "center" | "business" | "";
 type FormData = {
@@ -366,6 +367,7 @@ export function OrganizationCustomersPage() {
         <div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-sky-700"><Building2 className="h-4 w-4" />Quan hệ tổ chức</div><h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-[28px]">Trung tâm/Doanh nghiệp</h1><p className="mt-1.5 max-w-2xl text-sm text-slate-500">Quản lý hồ sơ, liên hệ và thời hạn sử dụng dịch vụ của các tổ chức.</p></div>
         {canCreate && <Button onClick={openCreate} className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-white hover:bg-slate-800"><Plus className="mr-2 h-4 w-4" />Thêm mới</Button>}
       </div>
+      <OrganizationSectionNav active="organizations" />
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
