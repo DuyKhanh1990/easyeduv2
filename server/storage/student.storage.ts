@@ -2367,7 +2367,17 @@ export async function getStudentClassSessions(params: {
       eq(studentSessions.classId, classId),
       sql`${studentSessions.status} NOT IN ('transferred', 'cancelled')`,
     ))
-    .orderBy(asc(studentSessions.sessionOrder));
+    // Customer detail is a chronological session list. Renewal-created rows can
+    // have a NULL student session_order, so sorting by that field alone places
+    // them in an undefined order before pagination. Use the linked timetable
+    // date/time first, with stable lesson/order/ID tie-breakers.
+    .orderBy(
+      asc(classSessions.sessionDate),
+      asc(shiftTemplates.startTime),
+      asc(classSessions.sessionIndex),
+      asc(studentSessions.sessionOrder),
+      asc(studentSessions.id),
+    );
 
   const total = rows.length;
   const pageRows = rows.slice(offset, offset + limit);
