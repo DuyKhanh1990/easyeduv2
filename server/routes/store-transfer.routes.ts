@@ -257,6 +257,7 @@ const transferItemSchema = z.object({
   productName: z.string().min(1),
   quantity: z.number().int().min(1),
   unitPrice: z.number().min(0).default(0),
+  costPrice: z.number().min(0).optional().nullable(),
 });
 
 const transferCreateSchema = z.object({
@@ -607,9 +608,9 @@ export async function registerStoreTransferRoutes(app: Express) {
     if (data.fromWarehouseId === data.toWarehouseId) {
       return res.status(400).json({ message: "Kho nguồn và kho đích không được trùng nhau" });
     }
-    const ids = data.items.map(i => i.productId);
-    if (new Set(ids).size !== ids.length) {
-      return res.status(400).json({ message: "Danh sách sản phẩm bị trùng, mỗi sản phẩm chỉ được xuất hiện 1 lần" });
+    const groupIds = data.items.map(i => `${i.productId}:${i.costPrice ?? "unknown"}`);
+    if (new Set(groupIds).size !== groupIds.length) {
+      return res.status(400).json({ message: "Nhóm sản phẩm và giá nhập bị trùng" });
     }
 
     try {
@@ -628,8 +629,8 @@ export async function registerStoreTransferRoutes(app: Express) {
 
       for (const item of data.items) {
         await db.execute(sql`
-          INSERT INTO store_transfer_items (transfer_id, product_id, product_code, product_name, quantity, unit_price)
-          VALUES (${newTransfer.id}, ${item.productId}, ${item.productCode}, ${item.productName}, ${item.quantity}, ${item.unitPrice ?? 0})
+          INSERT INTO store_transfer_items (transfer_id, product_id, product_code, product_name, quantity, unit_price, cost_price)
+          VALUES (${newTransfer.id}, ${item.productId}, ${item.productCode}, ${item.productName}, ${item.quantity}, ${item.unitPrice ?? 0}, ${item.costPrice ?? null})
         `);
       }
 
@@ -654,9 +655,9 @@ export async function registerStoreTransferRoutes(app: Express) {
     if (data.fromWarehouseId === data.toWarehouseId) {
       return res.status(400).json({ message: "Kho nguồn và kho đích không được trùng nhau" });
     }
-    const ids = data.items.map(i => i.productId);
-    if (new Set(ids).size !== ids.length) {
-      return res.status(400).json({ message: "Danh sách sản phẩm bị trùng, mỗi sản phẩm chỉ được xuất hiện 1 lần" });
+    const groupIds = data.items.map(i => `${i.productId}:${i.costPrice ?? "unknown"}`);
+    if (new Set(groupIds).size !== groupIds.length) {
+      return res.status(400).json({ message: "Nhóm sản phẩm và giá nhập bị trùng" });
     }
 
     try {
@@ -684,7 +685,7 @@ export async function registerStoreTransferRoutes(app: Express) {
         db.execute(sql`SELECT name FROM store_warehouses WHERE id = ${transfer.from_warehouse_id} LIMIT 1`),
         db.execute(sql`SELECT name FROM store_warehouses WHERE id = ${transfer.to_warehouse_id} LIMIT 1`),
       ]);
-      const patchOldItems = await db.execute(sql`SELECT product_name, quantity FROM store_transfer_items WHERE transfer_id = ${req.params.id}`);
+      const patchOldItems = await db.execute(sql`SELECT product_name, quantity, cost_price FROM store_transfer_items WHERE transfer_id = ${req.params.id}`);
       const beforeSnap: Record<string, any> = {
         "Mã phiếu":    transfer.code,
         "Kho nguồn":   (patchOldFromWh.rows[0] as any)?.name ?? null,
@@ -694,15 +695,16 @@ export async function registerStoreTransferRoutes(app: Express) {
         "Tổng số lượng": (patchOldItems.rows as any[]).reduce((s, i) => s + i.quantity, 0),
       };
       for (const oi of patchOldItems.rows as any[]) {
-        beforeSnap[`📦 ${oi.product_name}`] = `SL: ${oi.quantity}`;
+        const groupLabel = oi.cost_price == null ? "chưa xác định giá" : `${Number(oi.cost_price).toLocaleString("vi-VN")} đ`;
+        beforeSnap[`📦 ${oi.product_name} (${groupLabel})`] = `SL: ${oi.quantity}`;
       }
       // ─────────────────────────────────────────────────────────────────────
 
       await db.execute(sql`DELETE FROM store_transfer_items WHERE transfer_id = ${req.params.id}`);
       for (const item of data.items) {
         await db.execute(sql`
-          INSERT INTO store_transfer_items (transfer_id, product_id, product_code, product_name, quantity, unit_price)
-          VALUES (${req.params.id}, ${item.productId}, ${item.productCode}, ${item.productName}, ${item.quantity}, ${item.unitPrice ?? 0})
+          INSERT INTO store_transfer_items (transfer_id, product_id, product_code, product_name, quantity, unit_price, cost_price)
+          VALUES (${req.params.id}, ${item.productId}, ${item.productCode}, ${item.productName}, ${item.quantity}, ${item.unitPrice ?? 0}, ${item.costPrice ?? null})
         `);
       }
 
@@ -724,7 +726,8 @@ export async function registerStoreTransferRoutes(app: Express) {
           "Tổng số lượng": data.items.reduce((s, i) => s + i.quantity, 0),
         };
         for (const ni of data.items) {
-          afterSnap[`📦 ${ni.productName}`] = `SL: ${ni.quantity}`;
+          const groupLabel = ni.costPrice == null ? "chưa xác định giá" : `${ni.costPrice.toLocaleString("vi-VN")} đ`;
+          afterSnap[`📦 ${ni.productName} (${groupLabel})`] = `SL: ${ni.quantity}`;
         }
         const oldDiff: Record<string, any> = {};
         const newDiff: Record<string, any> = {};
@@ -1070,7 +1073,7 @@ export async function registerStoreTransferRoutes(app: Express) {
             db.execute(sql`SELECT name FROM store_warehouses WHERE id = ${transfer.from_warehouse_id} LIMIT 1`),
             db.execute(sql`SELECT name FROM store_warehouses WHERE id = ${transfer.to_warehouse_id} LIMIT 1`),
           ]);
-          const delItemsRow = await db.execute(sql`SELECT product_name, quantity FROM store_transfer_items WHERE transfer_id = ${transfer.id}`);
+          const delItemsRow = await db.execute(sql`SELECT product_name, quantity, cost_price FROM store_transfer_items WHERE transfer_id = ${transfer.id}`);
           const delItems = delItemsRow.rows as any[];
           const delSnap: Record<string, any> = {
             "Mã phiếu":      transfer.code,
@@ -1081,7 +1084,10 @@ export async function registerStoreTransferRoutes(app: Express) {
             "Số sản phẩm":   delItems.length,
             "Tổng số lượng": delItems.reduce((s, i) => s + i.quantity, 0),
           };
-          for (const di of delItems) delSnap[`📦 ${di.product_name}`] = `SL: ${di.quantity}`;
+          for (const di of delItems) {
+            const groupLabel = di.cost_price == null ? "chưa xác định giá" : `${Number(di.cost_price).toLocaleString("vi-VN")} đ`;
+            delSnap[`📦 ${di.product_name} (${groupLabel})`] = `SL: ${di.quantity}`;
+          }
           await createTransferAuditLog({
             transferId: transfer.id,
             transferCode: transfer.code,

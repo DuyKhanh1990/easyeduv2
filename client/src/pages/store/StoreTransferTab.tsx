@@ -246,6 +246,7 @@ export function StoreTransferTab() {
         productName: i.productName,
         quantity: i.quantity,
         unitPrice: i.unitPrice ?? 0,
+        costPrice: i.costPrice ?? null,
       })),
     };
 
@@ -316,6 +317,7 @@ export function StoreTransferTab() {
           productName: item.product_name,
           quantity: item.quantity,
           unitPrice: parseFloat(item.unit_price ?? "0") || 0,
+          costPrice: item.cost_price == null ? null : parseFloat(item.cost_price),
           currentStock: 0,
         })),
       });

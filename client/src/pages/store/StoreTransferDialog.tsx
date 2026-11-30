@@ -20,6 +20,7 @@ type TransferItem = {
   productName: string;
   quantity: number;
   unitPrice: number;
+  costPrice: number | null;
   currentStock: number;
 };
 
@@ -40,9 +41,9 @@ type InventoryItem = {
   productId: string;
   code: string;
   name: string;
-  warehouseId: string;
   actualStock: number;
-  costPrice?: number;
+  cost_price: string | number | null;
+  productCostPrice: string | number;
 };
 
 interface Props {
@@ -101,9 +102,9 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
   }, [nextCode, isEdit]);
 
   const { data: inventoryResp } = useQuery<{ data: InventoryItem[]; total: number } | InventoryItem[]>({
-    queryKey: ["/api/store/inventory", { q: productSearch, warehouseId: form.fromWarehouseId }],
+    queryKey: ["/api/store/inventory/cost-groups", { q: productSearch, warehouseId: form.fromWarehouseId }],
     queryFn: () =>
-      apiRequest("GET", `/api/store/inventory?q=${encodeURIComponent(productSearch)}&warehouseId=${form.fromWarehouseId}`)
+      apiRequest("GET", `/api/store/inventory/cost-groups?q=${encodeURIComponent(productSearch)}&warehouseId=${form.fromWarehouseId}`)
         .then(r => r.json()),
     enabled: productDropOpen && !!form.fromWarehouseId,
   });
@@ -126,7 +127,10 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
 
   function addItem(inv: InventoryItem) {
     if (inv.actualStock <= 0) return;
-    const exists = form.items.find(i => i.productId === inv.productId);
+    const costPrice = inv.cost_price == null ? null : Number(inv.cost_price);
+    const exists = form.items.find(i =>
+      i.productId === inv.productId && (i.costPrice ?? null) === costPrice
+    );
     if (exists) return;
     setForm(f => ({
       ...f,
@@ -138,7 +142,8 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
           productCode: inv.code,
           productName: inv.name,
           quantity: 1,
-          unitPrice: inv.costPrice ?? 0,
+          unitPrice: Number(inv.productCostPrice) || 0,
+          costPrice,
           currentStock: inv.actualStock,
         },
       ],
@@ -153,7 +158,9 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
   function updateQty(key: string, qty: number) {
     setForm(f => ({
       ...f,
-      items: f.items.map(i => i._key === key ? { ...i, quantity: Math.max(1, qty) } : i),
+      items: f.items.map(i => i._key === key
+        ? { ...i, quantity: Math.min(i.currentStock, Math.max(1, qty)) }
+        : i),
     }));
   }
 
@@ -422,10 +429,13 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
                         ) : (
                           <>
                             {inventoryPositive.slice(0, productSearch ? inventoryPositive.length : 10).map(inv => {
-                              const alreadyAdded = form.items.some(i => i.productId === inv.productId);
+                              const alreadyAdded = form.items.some(i =>
+                                i.productId === inv.productId &&
+                                (i.costPrice ?? null) === (inv.cost_price == null ? null : Number(inv.cost_price))
+                              );
                               return (
                                 <button
-                                  key={inv.productId}
+                                  key={`${inv.productId}:${inv.cost_price ?? "unknown"}`}
                                   className={cn(
                                     "w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-muted/50 transition-colors text-left",
                                     alreadyAdded && "opacity-50"
@@ -436,6 +446,9 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
                                   <div>
                                     <p className="font-medium">{inv.name}</p>
                                     <p className="text-muted-foreground font-mono text-[10px]">{inv.code}</p>
+                                    <p className="text-[10px] text-muted-foreground">
+                                      Giá nhập: {inv.cost_price == null ? "Chưa xác định" : `${Number(inv.cost_price).toLocaleString("vi-VN")} đ`}
+                                    </p>
                                   </div>
                                   <div className="text-right ml-2 shrink-0">
                                     <span className="font-semibold text-emerald-600">Tồn: {inv.actualStock}</span>
@@ -492,6 +505,9 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
                         <td className="px-3 py-2">
                           <p className="font-medium">{item.productName}</p>
                           <p className="text-muted-foreground font-mono text-[10px]">{item.productCode}</p>
+                          <p className="text-[10px] text-muted-foreground">
+                            Giá nhập: {item.costPrice == null ? "Chưa xác định" : `${fmtCurrency(item.costPrice)}`}
+                          </p>
                         </td>
                         <td className="px-3 py-2 text-center">
                           <span className={cn(
@@ -508,6 +524,7 @@ export function StoreTransferDialog({ initialData, onClose, onSave, isSaving }: 
                             <Input
                               type="number"
                               min={1}
+                              max={item.currentStock}
                               className="h-7 text-xs text-center w-full"
                               value={item.quantity}
                               onChange={e => updateQty(item._key, parseInt(e.target.value) || 1)}

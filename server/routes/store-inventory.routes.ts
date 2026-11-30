@@ -235,6 +235,116 @@ export async function registerStoreInventoryRoutes(app: Express) {
     }
   });
 
+  app.get("/api/store/inventory/cost-groups", async (req, res) => {
+    if (!req.user) return res.status(401).json({ message: "Unauthorized" });
+    const { warehouseId, q, receiptId } = req.query as {
+      warehouseId?: string;
+      q?: string;
+      receiptId?: string;
+    };
+    if (!warehouseId) return res.status(400).json({ message: "Vui lòng chọn kho" });
+    const cfg = await getReservationConfig();
+    const draftCutoff = new Date(Date.now() - cfg.draftMinutes * 60 * 1000).toISOString();
+    const search = q?.trim() ? `%${q.trim()}%` : null;
+    try {
+      const rows = await db.execute(sql`
+        WITH cost_movements AS (
+          SELECT
+            ri.product_id,
+            sr.warehouse_id,
+            COALESCE(ri.cost_price, 0)::numeric AS cost_price,
+            SUM(ri.quantity)::int AS quantity_delta
+          FROM store_receipt_items ri
+          JOIN store_receipts sr ON sr.id = ri.receipt_id
+          WHERE sr.warehouse_id = ${warehouseId}::uuid
+            AND sr.status = 'completed'
+            AND ri.product_id IS NOT NULL
+          GROUP BY ri.product_id, sr.warehouse_id, COALESCE(ri.cost_price, 0)
+
+          UNION ALL
+
+          SELECT
+            ti.product_id,
+            t.to_warehouse_id AS warehouse_id,
+            COALESCE(ti.cost_price, ti.unit_price, 0)::numeric AS cost_price,
+            SUM(ti.quantity)::int AS quantity_delta
+          FROM store_transfer_items ti
+          JOIN store_transfers t ON t.id = ti.transfer_id
+          WHERE t.to_warehouse_id = ${warehouseId}::uuid
+            AND t.status = 'completed'
+          GROUP BY ti.product_id, t.to_warehouse_id, COALESCE(ti.cost_price, ti.unit_price, 0)
+
+          UNION ALL
+
+          SELECT
+            ti.product_id,
+            t.from_warehouse_id AS warehouse_id,
+            COALESCE(ti.cost_price, ti.unit_price, 0)::numeric AS cost_price,
+            -SUM(ti.quantity)::int AS quantity_delta
+          FROM store_transfer_items ti
+          JOIN store_transfers t ON t.id = ti.transfer_id
+          WHERE t.from_warehouse_id = ${warehouseId}::uuid
+            AND t.status IN ('transferring', 'completed')
+          GROUP BY ti.product_id, t.from_warehouse_id, COALESCE(ti.cost_price, ti.unit_price, 0)
+
+          UNION ALL
+
+          SELECT
+            ii.product_id,
+            ir.warehouse_id,
+            ii.cost_price::numeric AS cost_price,
+            -SUM(ii.quantity)::int AS quantity_delta
+          FROM store_issue_receipt_items ii
+          JOIN store_issue_receipts ir ON ir.id = ii.receipt_id
+          WHERE ir.warehouse_id = ${warehouseId}::uuid
+            AND ii.product_id IS NOT NULL
+            AND ii.cost_price IS NOT NULL
+            AND (
+              ir.status = 'completed'
+              OR (
+                ir.status = 'draft'
+                AND ir.updated_at > ${draftCutoff}
+                AND (${receiptId ?? null}::uuid IS NULL OR ir.id <> ${receiptId ?? null}::uuid)
+              )
+            )
+          GROUP BY ii.product_id, ir.warehouse_id, ii.cost_price
+        ),
+        cost_groups AS (
+          SELECT product_id, warehouse_id, cost_price, SUM(quantity_delta)::int AS stock
+          FROM cost_movements
+          GROUP BY product_id, warehouse_id, cost_price
+          HAVING SUM(quantity_delta) > 0
+        )
+        SELECT
+          sp.id,
+          sp.id AS "productId",
+          sp.id AS product_id,
+          sp.code,
+          sp.name,
+          cg.cost_price,
+          COALESCE(sp.cost_price, 0) AS product_cost_price,
+          COALESCE(sp.cost_price, 0) AS "productCostPrice",
+          sp.sale_price,
+          sp.star_price,
+          sp.unit_id,
+          u.name AS unit_name,
+          cg.stock,
+          cg.stock AS "actualStock"
+        FROM cost_groups cg
+        JOIN store_products sp ON sp.id = cg.product_id
+        LEFT JOIN store_units u ON u.id = sp.unit_id
+        WHERE (${search}::text IS NULL OR sp.name ILIKE ${search} OR sp.code ILIKE ${search})
+          AND sp.status = 'active'
+        ORDER BY sp.name, cg.cost_price
+        LIMIT 200
+      `);
+      return res.json(rows.rows);
+    } catch (err) {
+      console.error("[Store] cost group search error:", err);
+      return res.status(500).json({ message: "Lỗi tải nhóm giá nhập" });
+    }
+  });
+
   app.get("/api/store/inventory", async (req, res) => {
     if (!req.user) return res.status(401).json({ message: "Unauthorized" });
     await cleanupExpiredReservations();

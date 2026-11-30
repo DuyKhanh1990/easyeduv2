@@ -3128,6 +3128,7 @@ export const storeIssueReceiptItems = pgTable("store_issue_receipt_items", {
   unitId: uuid("unit_id"),
   unitName: varchar("unit_name"),
   salePrice: numeric("sale_price").default("0"),
+  costPrice: numeric("cost_price"),
   stockBefore: integer("stock_before").default(0),
   priceType: varchar("price_type", { length: 10 }).default("money"),
   starPrice: integer("star_price").default(0),
@@ -3214,6 +3215,7 @@ export const storeTransferItems = pgTable("store_transfer_items", {
   productName: varchar("product_name").notNull(),
   quantity: integer("quantity").notNull().default(1),
   unitPrice: numeric("unit_price").notNull().default("0"),
+  costPrice: numeric("cost_price"),
   createdAt: timestamp("created_at").notNull().default(sql`now()`),
 });
 

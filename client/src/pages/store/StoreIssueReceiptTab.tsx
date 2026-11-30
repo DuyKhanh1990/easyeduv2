@@ -321,6 +321,7 @@ export function StoreIssueReceiptTab() {
           unitId: item.unitId ?? "",
           unitName: item.unitName ?? "",
           salePrice: parseFloat(item.salePrice ?? "0"),
+          costPrice: item.costPrice == null ? null : parseFloat(item.costPrice),
           vatRate: Number(item.vatRate) || 0,
           stockBefore: item.currentStock ?? 0,
           priceType: item.priceType ?? "money",

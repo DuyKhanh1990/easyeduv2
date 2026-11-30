@@ -129,6 +129,7 @@ const issueItemSchema = z.object({
   unitId: z.string().uuid().optional().nullable(),
   unitName: z.string().optional().nullable(),
   salePrice: z.number().min(0).default(0),
+  costPrice: z.number().min(0).optional().nullable(),
   stockBefore: z.number().int().min(0).default(0),
   promotionAmount: z.number().min(0).default(0),
   surchargeAmount: z.number().min(0).default(0),
@@ -1128,6 +1129,7 @@ export async function registerStoreIssueReceiptRoutes(app: Express) {
           unitId: i.unit_id,
           unitName: i.unit_name || i.unit_name_ref,
           salePrice: i.sale_price,
+          costPrice: i.cost_price,
           vatRate: i.vat_rate ?? 0,
           stockBefore: i.stock_before,
           promotionAmount: i.promotion_amount ?? 0,
@@ -1222,14 +1224,14 @@ export async function registerStoreIssueReceiptRoutes(app: Express) {
           await db.execute(sql`
             INSERT INTO store_issue_receipt_items (
               receipt_id, product_id, product_code, product_name,
-              quantity, unit_id, unit_name, sale_price, stock_before,
+              quantity, unit_id, unit_name, sale_price, cost_price, stock_before,
               price_type, star_price, total_stars,
               promotion_keys, surcharge_keys, manual_promotion_rows, manual_surcharge_rows,
               promotion_amount, surcharge_amount, vat_rate, line_total
             ) VALUES (
               ${r.id}, ${item.productId ?? null}, ${item.productCode}, ${item.productName},
               ${item.quantity}, ${item.unitId ?? null}, ${item.unitName ?? null},
-              ${item.salePrice}, ${item.stockBefore},
+              ${item.salePrice}, ${item.costPrice ?? null}, ${item.stockBefore},
               ${item.priceType ?? "money"}, ${item.starPrice ?? 0},
               ${item.priceType === "star" ? item.quantity * (item.starPrice ?? 0) : 0},
               ${JSON.stringify(item.promotionKeys ?? [])}::jsonb,
@@ -1525,14 +1527,14 @@ export async function registerStoreIssueReceiptRoutes(app: Express) {
         await db.execute(sql`
           INSERT INTO store_issue_receipt_items (
             receipt_id, product_id, product_code, product_name,
-            quantity, unit_id, unit_name, sale_price, stock_before,
+            quantity, unit_id, unit_name, sale_price, cost_price, stock_before,
             price_type, star_price, total_stars,
             promotion_keys, surcharge_keys, manual_promotion_rows, manual_surcharge_rows,
             promotion_amount, surcharge_amount, vat_rate, line_total
           ) VALUES (
             ${req.params.id}, ${item.productId ?? null}, ${item.productCode}, ${item.productName},
             ${item.quantity}, ${item.unitId ?? null}, ${item.unitName ?? null},
-            ${item.salePrice}, ${item.stockBefore},
+            ${item.salePrice}, ${item.costPrice ?? null}, ${item.stockBefore},
             ${item.priceType ?? "money"}, ${item.starPrice ?? 0},
             ${item.priceType === "star" ? item.quantity * (item.starPrice ?? 0) : 0},
             ${JSON.stringify(item.promotionKeys ?? [])}::jsonb,

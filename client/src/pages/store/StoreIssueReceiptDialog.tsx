@@ -29,6 +29,7 @@ export type IssueReceiptItem = {
   unitId: string;
   unitName: string;
   salePrice: number;
+  costPrice?: number | null;
   vatRate?: number;
   stockBefore: number;
   priceType: "money" | "star";
@@ -525,6 +526,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
     status: initialData?.status ?? "completed",
     items: (initialData?.items ?? []).map(item => ({
       ...item,
+      costPrice: item.costPrice == null ? null : Number(item.costPrice),
       vatRate: Number(item.vatRate) || 0,
       promotionKeys: item.promotionKeys ?? [],
       surchargeKeys: item.surchargeKeys ?? [],
@@ -606,7 +608,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
   });
 
   const { data: productResults = [] } = useQuery<InventorySearchResult[]>({
-    queryKey: ["/api/store/issue-inventory/search", form.warehouseId, productSearch, sessionIdRef.current, initialData?.id],
+    queryKey: ["/api/store/inventory/cost-groups", form.warehouseId, productSearch, sessionIdRef.current, initialData?.id],
     queryFn: () => {
       const params = new URLSearchParams({
         warehouseId: form.warehouseId,
@@ -614,7 +616,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
         sessionId: sessionIdRef.current,
       });
       if (initialData?.id) params.set("receiptId", initialData.id);
-      return apiRequest("GET", `/api/store/issue-inventory/search?${params.toString()}`).then(r => r.json());
+      return apiRequest("GET", `/api/store/inventory/cost-groups?${params.toString()}`).then(r => r.json());
     },
     enabled: searchOpen && !!form.warehouseId,
     staleTime: 5000,
@@ -696,12 +698,17 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
     if (itemsWithProduct.length === 0) return;
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
+      const reservedByProduct = new Map<string, number>();
       itemsWithProduct.forEach(item => {
+        if (!item.productId) return;
+        reservedByProduct.set(item.productId, (reservedByProduct.get(item.productId) ?? 0) + item.quantity);
+      });
+      reservedByProduct.forEach((quantity, productId) => {
         apiRequest("POST", "/api/store/reservations", {
           sessionId: sessionIdRef.current,
-          productId: item.productId,
+          productId,
           warehouseId: form.warehouseId,
-          quantity: item.quantity,
+          quantity,
         }).catch(() => {});
       });
     }, 600);
@@ -732,7 +739,8 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
   }
 
   function addProduct(p: InventorySearchResult) {
-    const key = `${p.id}_${Date.now()}`;
+    const costPrice = p.cost_price == null ? null : parseFloat(p.cost_price);
+    const key = `${p.id}_${costPrice ?? "unknown"}_${Date.now()}`;
     setForm(f => ({
       ...f,
       items: [...f.items, {
@@ -744,6 +752,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
         unitId: p.unit_id ?? "",
         unitName: p.unit_name ?? "",
         salePrice: parseFloat(p.sale_price ?? "0") || 0,
+        costPrice,
         vatRate: 0,
         stockBefore: p.stock,
         priceType: "money" as const,
@@ -761,8 +770,20 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
   function removeItem(key: string) {
     const item = form.items.find(i => i._key === key);
     if (item?.productId && form.warehouseId) {
-      apiRequest("DELETE", `/api/store/reservations/${sessionIdRef.current}/${item.productId}/${form.warehouseId}`)
-        .catch(() => {});
+      const remaining = form.items
+        .filter(i => i._key !== key && i.productId === item.productId)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      if (remaining > 0) {
+        apiRequest("POST", "/api/store/reservations", {
+          sessionId: sessionIdRef.current,
+          productId: item.productId,
+          warehouseId: form.warehouseId,
+          quantity: remaining,
+        }).catch(() => {});
+      } else {
+        apiRequest("DELETE", `/api/store/reservations/${sessionIdRef.current}/${item.productId}/${form.warehouseId}`)
+          .catch(() => {});
+      }
     }
     setForm(f => ({ ...f, items: f.items.filter(i => i._key !== key) }));
   }
@@ -770,7 +791,11 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
   function updateItem(key: string, field: keyof IssueReceiptItem, value: any) {
     setForm(f => ({
       ...f,
-      items: f.items.map(i => i._key === key ? { ...i, [field]: value } : i),
+      items: f.items.map(i => i._key === key
+        ? { ...i, [field]: field === "quantity"
+            ? Math.min(i.stockBefore, Math.max(1, Number(value) || 1))
+            : value }
+        : i),
     }));
   }
 
@@ -1115,14 +1140,21 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
                           <p className="text-center text-xs text-muted-foreground py-6">Không có sản phẩm</p>
                         ) : productResults.map(p => (
                           <button
-                            key={p.id}
+                            key={`${p.id}:${p.cost_price ?? "unknown"}`}
                             onMouseDown={e => { e.preventDefault(); addProduct(p); }}
-                            className="w-full px-3 py-2.5 text-left hover:bg-muted/60 transition-colors border-b border-border/50 last:border-0"
+                            disabled={form.items.some(item =>
+                              item.productId === p.id &&
+                              (item.costPrice ?? null) === (p.cost_price == null ? null : Number(p.cost_price))
+                            )}
+                            className="w-full px-3 py-2.5 text-left hover:bg-muted/60 transition-colors border-b border-border/50 last:border-0 disabled:opacity-50"
                           >
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="text-xs font-mono text-primary">{p.code}</p>
                                 <p className="text-xs font-medium text-foreground truncate">{p.name}</p>
+                                <p className="text-[10px] text-muted-foreground">
+                                  Giá nhập: {p.cost_price == null ? "Chưa xác định" : `${parseFloat(p.cost_price).toLocaleString("vi-VN")} đ`}
+                                </p>
                               </div>
                               <div className="text-right shrink-0">
                                 <p className="text-[10px] text-emerald-600 font-medium">Khả dụng: {p.stock}</p>
@@ -1179,6 +1211,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
                             <p className="font-mono text-[10px] text-primary">{item.productCode}</p>
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
                               <span>ĐVT: {item.unitName || "—"}</span>
+                              <span>Giá nhập: {item.costPrice == null ? "Chưa xác định" : `${item.costPrice.toLocaleString("vi-VN")} đ`}</span>
                               <span className={item.stockBefore < item.quantity ? "text-red-500 font-medium" : "text-emerald-600 font-medium"}>
                                 Khả dụng: {item.stockBefore}
                               </span>
@@ -1222,6 +1255,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
                           <Input
                             type="number"
                             min={1}
+                            max={item.stockBefore}
                             value={item.quantity}
                             onChange={e => updateItem(item._key, "quantity", parseInt(e.target.value) || 1)}
                             className={cn(
