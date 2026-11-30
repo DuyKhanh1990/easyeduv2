@@ -64,9 +64,7 @@ import { FinancePromotionDialog } from "@/pages/finance/components/FinancePromot
 import {
   areInvoiceAndClassPackagesEquivalent,
   calculateFirstSessionPriceAfterDiscount,
-  calculateInvoiceSessionPrice,
   calculatePerSessionTransferTotal,
-  hasExistingSessionTuition,
 } from "./transferClassPricing";
 
 const transferSchema = z.object({
@@ -803,25 +801,12 @@ export function TransferClassDialog({
       }
     : currentFeePackage;
   const currentBaseTotal = isInvoicePricingSelected ? invoiceBaseTotal : packageBaseTotal;
-  const currentBaseSessionPrice = currentSessionCount > 0
-    ? currentBaseTotal / currentSessionCount
-    : configuredPackageSessionPrice;
-  const usePackagePriceFallback = !isInvoicePricingSelected
-    || (!!currentFeePackage
-      && !hasExistingSessionTuition(activeCurrentSessions, configuredPackageSessionPrice));
-  const currentDiscountPerSession = isInvoicePricingSelected
-    ? Number(currentSession?.pricing?.discountAmount ?? 0)
-    : 0;
   // Keep the invoice's total discount stable when the operator changes the
   // editable session count; the source allocation was created for the
   // student's original registered session count.
   const currentAutomaticDiscountAmount = isInvoicePricingSelected
     ? currentInvoicePricing.discount
     : 0;
-  const hasManuallyAdjustedInvoiceSessionCount =
-    isInvoicePricingSelected
-    && actualSessionCount > 0
-    && actualSessionCount !== invoicePricedSessions.length;
   const currentPromotionResult = applyTransferPromotions(
     currentBaseTotal,
     currentPromotionKeys,
@@ -834,19 +819,7 @@ export function TransferClassDialog({
   const currentDiscountPercent = isInvoicePricingSelected
     ? currentSession?.pricing?.discountPercent ?? null
     : null;
-  const currentAllocatedSessionPrice = isInvoicePricingSelected
-    ? Number(currentSession?.pricing?.allocatedFee ?? 0)
-    : 0;
-  const hasCurrentPackagePrice = !!currentFeePackage && currentBaseSessionPrice > 0;
   const currentNetTotal = Math.max(0, currentBaseTotal - currentDiscountAmount);
-  const currentTransferNetTotal = Math.max(0, currentBaseTotal - currentAutomaticDiscountAmount);
-  const fallbackCurrentSessionPrice = isInvoicePricingSelected && currentSession?.sessionSource === "transfer"
-    ? currentStoredSessionPrice
-    : currentSessionCount > 0 && (currentAllocatedSessionPrice > 0 || currentTransferNetTotal > 0)
-    ? Number((currentTransferNetTotal / currentSessionCount).toFixed(2))
-    : hasCurrentPackagePrice
-    ? Math.max(0, currentBaseSessionPrice - currentDiscountPerSession)
-    : currentStoredSessionPrice;
   const getSourceSurchargeFee = (session: any) => Math.max(
     0,
     Number(
@@ -855,42 +828,6 @@ export function TransferClassDialog({
         ?? 0,
     ) || 0,
   );
-  const getEffectiveSourceSessionPrice = (
-    session: any,
-    excludeSurcharge = excludeSourceSurcharge,
-  ) => {
-    const surchargeToExclude = isInvoicePricingSelected && excludeSurcharge
-      ? getSourceSurchargeFee(session)
-      : 0;
-    const allocatedFee = session?.pricing?.allocatedFee;
-    if (allocatedFee != null && Number.isFinite(Number(allocatedFee))) {
-      return Math.max(0, Number(allocatedFee) - surchargeToExclude);
-    }
-    if (session?.sessionPrice != null && Number.isFinite(Number(session.sessionPrice))) {
-      return Math.max(0, Number(session.sessionPrice) - surchargeToExclude);
-    }
-    const sessionDiscount = Number(session?.pricing?.discountAmount ?? currentDiscountPerSession);
-    const fallback = currentBaseSessionPrice > 0
-      ? currentBaseSessionPrice - sessionDiscount
-      : fallbackCurrentSessionPrice;
-    return Math.max(0, (Number.isFinite(fallback) ? fallback : 0) - surchargeToExclude);
-  };
-  const currentSessionPrice = currentSession
-    ? isInvoicePricingSelected
-      ? hasManuallyAdjustedInvoiceSessionCount
-        ? calculateInvoiceSessionPrice(
-          currentInvoicePricing.invoiceSubtotal,
-          currentInvoicePricing.surcharge,
-          currentSessionCount,
-          excludeSourceSurcharge,
-        )
-        : usePackagePriceFallback
-          ? calculateFirstSessionPriceAfterDiscount(currentNetTotal, currentSessionCount)
-          : getEffectiveSourceSessionPrice(currentSession, excludeSourceSurcharge)
-      : calculateFirstSessionPriceAfterDiscount(currentNetTotal, currentSessionCount)
-    : fallbackCurrentSessionPrice;
-  const applyDiscountedPriceToTransfer =
-    usePackagePriceFallback && currentDiscountAmount > 0;
   const selectedSourceSessions = activeCurrentSessions
     .filter((session) => Number(session.classSession?.sessionIndex ?? session.sessionIndex ?? 0) >= Number(fromSessionIndex))
     .sort((left, right) =>
@@ -898,12 +835,6 @@ export function TransferClassDialog({
       - Number(right.classSession?.sessionIndex ?? right.sessionIndex ?? 0),
     )
     .slice(0, transferCount);
-  const selectedSourceSurchargeTotal = isInvoicePricingSelected
-    ? selectedSourceSessions.reduce(
-      (total, session) => total + getSourceSurchargeFee(session),
-      0,
-    )
-    : 0;
   const currentSurchargeTotal = isInvoicePricingSelected && currentInvoicePricing.surcharge > 0
     ? currentInvoicePricing.surcharge
     : isInvoicePricingSelected
@@ -912,18 +843,18 @@ export function TransferClassDialog({
         0,
       )
       : 0;
-  const exactCurrentTotal = !isInvoicePricingSelected || hasManuallyAdjustedInvoiceSessionCount
-    ? calculatePerSessionTransferTotal(currentSessionPrice, selectedSourceSessions.length)
-    : applyDiscountedPriceToTransfer
-      ? Math.max(
-        0,
-        calculatePerSessionTransferTotal(currentSessionPrice, selectedSourceSessions.length)
-          - (excludeSourceSurcharge ? selectedSourceSurchargeTotal : 0),
-      )
-      : selectedSourceSessions.reduce(
-        (total, session) => total + getEffectiveSourceSessionPrice(session, excludeSourceSurcharge),
-        0,
-      );
+  const currentTransferAmount = Math.max(
+    0,
+    currentNetTotal + (excludeSourceSurcharge ? 0 : currentSurchargeTotal),
+  );
+  const currentSessionPrice = calculateFirstSessionPriceAfterDiscount(
+    currentTransferAmount,
+    currentSessionCount,
+  );
+  const exactCurrentTotal = calculatePerSessionTransferTotal(
+    currentSessionPrice,
+    selectedSourceSessions.length,
+  );
   const currentTotal = roundingMode === "down"
     ? Math.floor(exactCurrentTotal)
     : roundingMode === "up"
@@ -1079,12 +1010,7 @@ export function TransferClassDialog({
           ? Number(targetSessionPrice.toFixed(2))
           : undefined,
         sourcePricingMode: isInvoicePricingSelected ? "invoice" : "class",
-        sourceSessionPriceOverride:
-          !isInvoicePricingSelected
-          || hasManuallyAdjustedInvoiceSessionCount
-          || applyDiscountedPriceToTransfer
-          ? Number(currentSessionPrice.toFixed(2))
-          : undefined,
+        sourceSessionPriceOverride: Number(currentSessionPrice.toFixed(2)),
         excludeSourceSurcharge: isInvoicePricingSelected && excludeSourceSurcharge,
         roundingMode,
         refundToDepositAmount: shouldRefundToDeposit ? refundAmount : undefined,

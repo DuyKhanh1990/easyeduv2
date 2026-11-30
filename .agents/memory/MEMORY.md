@@ -55,7 +55,7 @@
 - [Class split at future session](class-split-future-session.md) — tách lớp chỉ từ buổi chưa diễn ra; chuyển bản ghi buổi/học viên giữ nguyên ID và không gọi nghiệp vụ chuyển lớp tính chênh lệch.
 - [Session teacher role overrides](session-teacher-role-overrides.md) — vai trò sửa riêng cho buổi không đổi phân công lớp; chỉ lưu lựa chọn ghi đè và mang theo lịch khi đổi vị trí buổi.
 - [Teacher session time assignments](teacher-session-time-assignments.md) — ca chung là giới hạn A–B; giáo viên mặc định dùng cả ca, giờ phân công riêng phải nằm trong giới hạn.
-- [Transferred session accounting](transferred-session-counts.md) — chuyển tín dụng theo tổng giá trị từng buổi nguồn; buổi đích giữ đơn giá riêng, khoản thu chênh lệch thuộc lớp mới.
+- [Transferred session accounting](transferred-session-counts.md) — nguồn chuyển lớp lấy (học phí − giảm trừ + phụ thu được tính) / số buổi thực tế; UI và server dùng cùng đơn giá.
 - [Web Push tenant scope](web-push-tenant-scope.md) — dùng chung VAPID keys, nhưng subscription luôn scope theo centerConfig.id + userId và phải push schema từng database.
 - [Harbor npm lockfile URLs](harbor-npm-lockfile-urls.md) — Docker build ngoài Replit phải đổi cả package-firewall.replit.local và .internal về npmjs.org trước npm ci.
 - [Password display](staff-password-display.md) — giữ hash đăng nhập và ciphertext riêng; chỉ tự khôi phục mật khẩu cũ nếu hash xác nhận mặc định.

@@ -19,6 +19,17 @@ describe("class transfer accounting", () => {
     expect(calculateClassTransferSourceCreditAtUnitPrice(sessions, 202_000)).toBe(404_000);
   });
 
+  it("uses the discounted unit price consistently for the transferred source sessions", () => {
+    const sessions = Array.from({ length: 48 }, (_, index) => ({
+      id: `session-${index + 1}`,
+      sessionPrice: 165_000,
+    }));
+
+    expect(
+      calculateClassTransferSourceCreditAtUnitPrice(sessions, 156_666.67),
+    ).toBe(7_520_000.16);
+  });
+
   it("uses the latest effective package adjustment before every other source", () => {
     expect(calculateClassTransferSourceCredit({
       sessions: [{ id: "session-1", sessionPrice: 900 }],

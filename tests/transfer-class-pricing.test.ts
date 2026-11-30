@@ -48,6 +48,13 @@ describe("class transfer per-session tuition fallback", () => {
     expect(calculatePerSessionTransferTotal(discountedUnitPrice, 7)).toBe(2_636_666.69);
   });
 
+  it("uses the displayed post-discount total divided by actual registered sessions", () => {
+    const unitPrice = calculateFirstSessionPriceAfterDiscount(9_400_000, 60);
+
+    expect(unitPrice).toBe(156_666.67);
+    expect(calculatePerSessionTransferTotal(unitPrice, 48)).toBe(7_520_000.16);
+  });
+
   it("keeps the displayed transfer total equal to first-session price times transferred count", () => {
     const firstSessionPrice = calculateFirstSessionPriceAfterDiscount(4_500_000, 12);
     expect(calculatePerSessionTransferTotal(firstSessionPrice, 7)).toBe(2_625_000);
