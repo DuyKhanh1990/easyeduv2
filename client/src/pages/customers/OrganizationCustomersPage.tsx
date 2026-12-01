@@ -48,6 +48,13 @@ type ClientRecord = FormData & {
   locationNames?: string[];
   remainingDays?: number;
 };
+type ServicePackageOption = {
+  id: string;
+  code: string;
+  name: string;
+  price: string | number;
+  billingType: "one_time" | "annual";
+};
 const emptyForm: FormData = {
   locationIds: [], classification: "", code: "", name: "", domain: "", status: "Đang hoạt động",
   contactName: "", phone: "", email: "", startDate: "", durationMonths: null, servicePackage: "", internalNote: "",
@@ -134,6 +141,88 @@ function LocationPicker({ locations, selected, onChange, disabled }: { locations
   </Popover>;
 }
 
+function ServicePackagePicker({
+  value,
+  options,
+  loading,
+  error,
+  onChange,
+}: {
+  value: string;
+  options: ServicePackageOption[];
+  loading: boolean;
+  error: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const selected = options.find((option) => option.name === value);
+  const matchingOptions = options.filter((option) =>
+    `${option.code} ${option.name}`.toLocaleLowerCase("vi").includes(query.trim().toLocaleLowerCase("vi"))
+  );
+  const formatPrice = (price: string | number) =>
+    `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(Number(price) || 0)} ₫`;
+
+  return <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) setQuery(""); }}>
+    <PopoverTrigger asChild>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 text-left text-sm hover:bg-slate-50"
+      >
+        <span className={cn("min-w-0 truncate", value ? "font-medium text-slate-800" : "text-slate-400")}>
+          {selected ? `${selected.name} · ${selected.code}` : value || "Chọn gói dịch vụ chung"}
+        </span>
+        <ChevronsUpDown className="h-4 w-4 shrink-0 text-slate-400" />
+      </button>
+    </PopoverTrigger>
+    <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-[280px] overflow-hidden p-0">
+      <Command shouldFilter={false}>
+        <div className="flex items-center border-b px-3">
+          <Search className="mr-2 h-4 w-4 shrink-0 text-slate-400" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Tìm theo mã hoặc tên gói..."
+            className="h-11 w-full bg-transparent text-sm outline-none"
+          />
+        </div>
+        <CommandList className="max-h-72">
+          {value && <CommandGroup>
+            <CommandItem
+              value="__clear_service_package__"
+              onSelect={() => { onChange(""); setOpen(false); setQuery(""); }}
+              className="min-h-10 cursor-pointer px-3 text-slate-500"
+            >
+              Bỏ chọn gói dịch vụ
+            </CommandItem>
+          </CommandGroup>}
+          {loading ? <div className="px-3 py-5 text-center text-sm text-slate-500">Đang tải gói dịch vụ...</div>
+            : error ? <div className="px-3 py-5 text-center text-sm text-rose-700">Không tải được danh sách gói dịch vụ.</div>
+              : matchingOptions.length ? <CommandGroup>
+                {matchingOptions.map((option) => (
+                  <CommandItem
+                    key={option.id}
+                    value={`${option.code} ${option.name}`}
+                    onSelect={() => { onChange(option.name); setOpen(false); setQuery(""); }}
+                    className="min-h-12 cursor-pointer px-3"
+                  >
+                    <Check className={cn("h-4 w-4 shrink-0 text-sky-700", value === option.name ? "opacity-100" : "opacity-0")} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-slate-800">{option.name}</span>
+                      <span className="mt-0.5 block truncate text-xs text-slate-500">
+                        {option.code} · {option.billingType === "annual" ? "Hàng năm" : "Một lần"} · {formatPrice(option.price)}
+                      </span>
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup> : <CommandEmpty>Không tìm thấy gói dịch vụ chung.</CommandEmpty>}
+        </CommandList>
+      </Command>
+    </PopoverContent>
+  </Popover>;
+}
+
 function DurationPicker({ value, onChange, disabled }: { value: number | null; onChange: (value: number) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -181,6 +270,17 @@ export function OrganizationCustomersPage() {
   const [renewStart, setRenewStart] = useState("");
   const [renewDuration, setRenewDuration] = useState<number | null>(12);
   const [actionMessage, setActionMessage] = useState("");
+  const servicePackagesQuery = useQuery<ServicePackageOption[]>({
+    queryKey: ["/api/organization-pricing", "shared"],
+    enabled: formOpen,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const response = await fetch("/api/organization-pricing?category=shared", { credentials: "include" });
+      if (!response.ok) throw new Error("Không tải được danh sách gói dịch vụ chung.");
+      const payload = await response.json();
+      return Array.isArray(payload?.records) ? payload.records : [];
+    },
+  });
   const listKey = ["/api/organization-clients", search, status, tab, locationId];
   const listQuery = useQuery({
     queryKey: listKey,
@@ -430,7 +530,16 @@ export function OrganizationCustomersPage() {
          <Field label="Ngày kết thúc"><Input className={computedClass} readOnly value={computed.endDate ? displayDate(computed.endDate) : ""} placeholder="Tự động tính" /></Field>
         <Field label="Trạng thái sử dụng"><div className={cn("flex h-11 items-center rounded-xl border px-3.5 text-sm font-semibold", statusStyle)}>{computed.status}</div></Field>
         <Field label="Ngày sử dụng còn"><Input className={computedClass} readOnly value={computed.remaining} placeholder="Tự động tính" /></Field>
-        <Field label="Gói dịch vụ" className="sm:col-span-2"><Input className={inputClass} placeholder="VD: Standard" value={form.servicePackage} onChange={(event) => update("servicePackage", event.target.value)} /></Field>
+         <Field label="Gói dịch vụ" className="sm:col-span-2">
+           <ServicePackagePicker
+             value={form.servicePackage}
+             options={servicePackagesQuery.data ?? []}
+             loading={servicePackagesQuery.isLoading}
+             error={servicePackagesQuery.isError}
+             onChange={(value) => update("servicePackage", value)}
+           />
+           {servicePackagesQuery.isError && <p className="text-xs text-rose-700">Kiểm tra quyền xem cấu hình bảng giá hoặc thử tải lại.</p>}
+         </Field>
          <Field label="Sales bởi" hint="Có thể chọn nhiều nhân sự."><SearchableMultiSelect options={staffOptions} value={form.salesStaffIds} onChange={(ids) => update("salesStaffIds", ids)} placeholder="Chọn sales" searchPlaceholder="Tìm nhân sự..." className="min-h-11 rounded-xl border-slate-200 bg-slate-50/80" compactSelectionLabel="nhân sự" /></Field>
          <Field label="Quản lý bởi" hint="Có thể chọn nhiều nhân sự."><SearchableMultiSelect options={staffOptions} value={form.managerStaffIds} onChange={(ids) => update("managerStaffIds", ids)} placeholder="Chọn quản lý" searchPlaceholder="Tìm nhân sự..." className="min-h-11 rounded-xl border-slate-200 bg-slate-50/80" compactSelectionLabel="nhân sự" /></Field>
         <Field label="Ghi chú nội bộ" className="sm:col-span-2"><Textarea className="min-h-[112px] resize-y rounded-xl border-slate-200 bg-slate-50/80 px-3.5 py-3 text-sm shadow-none placeholder:text-slate-400 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-sky-100" placeholder="Ghi chú chỉ dành cho đội ngũ quản trị" value={form.internalNote} onChange={(event) => update("internalNote", event.target.value)} /></Field>
