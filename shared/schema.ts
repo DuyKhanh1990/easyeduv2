@@ -753,7 +753,10 @@ export const customerExportRequests = pgTable("customer_export_requests", {
   userId: varchar("user_id", { length: 100 }).notNull(),
   mode: varchar("mode", { length: 20 }).notNull(), // all, selected
   studentIds: uuid("student_ids").array().notNull().default(sql`'{}'::uuid[]`),
-  columns: jsonb("columns").$type<Array<{ id: string; label: string }>>().notNull(),
+  columns: jsonb("columns").$type<
+    | Array<{ id: string; label: string }>
+    | { columns: Array<{ id: string; label: string }>; filters?: Record<string, unknown> }
+  >().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, (table) => ({

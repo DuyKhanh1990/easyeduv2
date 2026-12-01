@@ -45,13 +45,42 @@ const CUSTOMER_EXPORT_COLUMNS = new Set([
   "code", "fullName", "location", "school", "type", "phone", "dob", "gender", "email",
   "parent1", "phone1", "parent2", "phone2", "parent3", "phone3", "parentAccounts",
   "pipeline", "source", "reject", "sale", "manager", "teacher", "classes",
-  "accountStatus", "learningStatus", "address", "social", "zaloOA", "level", "note",
+  "classesWithCounts", "accountStatus", "learningStatus", "address", "social", "zaloOA", "level", "note",
   "createdAt", "creator", "updatedAt", "updater", "appointmentNearest", "appointment1",
   "appointment2", "lastContact", "discussion",
 ]);
 const CUSTOMER_EXPORT_TOKEN_TTL_MS = 10 * 60_000;
 const hashCustomerExportToken = (token: string) => createHash("sha256").update(token).digest("hex");
 let activeCustomerExports = 0;
+
+const customerExportFiltersSchema = z.object({
+  searchTerm: z.string().max(200).optional(),
+  locationId: z.string().max(100).optional(),
+  type: z.string().max(100).optional(),
+  pipelineStage: z.string().max(150).optional(),
+  relationshipIds: z.array(z.string().uuid()).max(100).optional(),
+  parentRelationshipId: z.string().uuid().optional(),
+  sources: z.array(z.string().max(150)).max(100).optional(),
+  rejectReasons: z.array(z.string().max(150)).max(100).optional(),
+  salesIds: z.array(z.string().uuid()).max(100).optional(),
+  managerIds: z.array(z.string().uuid()).max(100).optional(),
+  teacherIds: z.array(z.string().uuid()).max(100).optional(),
+  classIds: z.array(z.string().uuid()).max(100).optional(),
+  schoolIds: z.array(z.string().uuid()).max(100).optional(),
+  birthYear: z.string().max(10).optional(),
+  classTabId: z.string().uuid().optional(),
+  classTab: z.enum(["unassigned"]).optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  updatedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  updatedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  accountStatuses: z.array(z.string().max(50)).max(20).optional(),
+  learningStatuses: z.array(z.string().max(50)).max(20).optional(),
+  customerLearningStatus: z.enum(["dang_hoc", "chua_co_lich", "cho_lich", "bao_luu", "da_nghi"]).optional(),
+  endingSoonOnly: z.boolean().optional(),
+  birthdayFrom: z.string().max(10).optional(),
+  birthdayTo: z.string().max(10).optional(),
+}).strict();
 
 const classRosterAttendanceLabels: Record<string, string> = {
   present: "Có học",
@@ -412,6 +441,7 @@ export function registerStudentsRoutes(app: Express): void {
         mode: z.enum(["all", "selected"]),
         studentIds: z.array(z.string().uuid()).max(CUSTOMER_EXPORT_MAX_ROWS).optional(),
         columns: z.array(z.object({ id: z.string().max(100), label: z.string().trim().min(1).max(150) })).max(100),
+        filters: customerExportFiltersSchema.optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Thông tin xuất Excel không hợp lệ." });
@@ -420,6 +450,9 @@ export function registerStudentsRoutes(app: Express): void {
         (CUSTOMER_EXPORT_COLUMNS.has(id) || /^custom:[\w-]{1,80}$/.test(id))
       );
       if (!columns.length) return res.status(400).json({ message: "Hãy chọn ít nhất một cột dữ liệu để xuất." });
+      if (parsed.data.mode === "selected" && parsed.data.filters) {
+        return res.status(400).json({ message: "Bộ lọc chỉ áp dụng cho tải toàn bộ danh sách." });
+      }
       const studentIds = [...new Set(parsed.data.studentIds || [])];
       if (parsed.data.mode === "selected" && !studentIds.length) {
         return res.status(400).json({ message: "Chưa có khách hàng nào được chọn." });
@@ -439,6 +472,7 @@ export function registerStudentsRoutes(app: Express): void {
       };
       const count = await storage.getStudents({
         ...scope,
+        ...(parsed.data.filters || {}),
         studentIds: parsed.data.mode === "selected" ? studentIds : undefined,
         limit: 1,
         offset: 0,
@@ -451,13 +485,16 @@ export function registerStudentsRoutes(app: Express): void {
       if (!userId) return res.status(403).json({ message: "Không xác định được tài khoản yêu cầu tải file." });
       const token = randomBytes(32).toString("base64url");
       const now = new Date();
+      const storedColumns = parsed.data.filters
+        ? { columns, filters: parsed.data.filters as Record<string, unknown> }
+        : columns;
       await db.delete(customerExportRequests).where(lte(customerExportRequests.expiresAt, now));
       await db.insert(customerExportRequests).values({
         tokenHash: hashCustomerExportToken(token),
         userId,
         mode: parsed.data.mode,
         studentIds: parsed.data.mode === "selected" ? studentIds : [],
-        columns,
+        columns: storedColumns,
         createdAt: now,
         expiresAt: new Date(now.getTime() + CUSTOMER_EXPORT_TOKEN_TTL_MS),
       });
@@ -482,6 +519,7 @@ export function registerStudentsRoutes(app: Express): void {
       mode: string;
       studentIds: string[];
       columns: Array<{ id: string; label: string }>;
+      filters?: z.infer<typeof customerExportFiltersSchema>;
     } | undefined;
     const tokenHash = hashCustomerExportToken(token);
     const now = new Date();
@@ -497,7 +535,22 @@ export function registerStudentsRoutes(app: Express): void {
           studentIds: customerExportRequests.studentIds,
           columns: customerExportRequests.columns,
         });
-      exportRequest = claimed;
+      if (claimed) {
+        const storedPayload = claimed.columns;
+        const storedColumns = Array.isArray(storedPayload) ? storedPayload : storedPayload.columns;
+        const rawFilters = Array.isArray(storedPayload) ? undefined : storedPayload.filters;
+        const parsedFilters = rawFilters
+          ? customerExportFiltersSchema.safeParse(rawFilters)
+          : undefined;
+        if (parsedFilters && !parsedFilters.success) {
+          throw new Error("Bộ lọc tải Excel đã lưu không hợp lệ.");
+        }
+        exportRequest = {
+          ...claimed,
+          columns: storedColumns.map(({ id, label }) => ({ id, label })),
+          filters: parsedFilters?.success ? parsedFilters.data : undefined,
+        };
+      }
       if (!exportRequest) {
         const [existing] = await db.select({
           userId: customerExportRequests.userId,
@@ -535,6 +588,7 @@ export function registerStudentsRoutes(app: Express): void {
       };
       const count = await storage.getStudents({
         ...scope,
+        ...(exportRequest.filters || {}),
         studentIds: exportRequest.mode === "selected" ? exportRequest.studentIds : undefined,
         limit: 1,
         offset: 0,
@@ -547,9 +601,11 @@ export function registerStudentsRoutes(app: Express): void {
       res.setHeader("Content-Disposition", `attachment; filename="customers_${new Date().toISOString().slice(0, 10)}.xlsx"`);
       res.setHeader("Cache-Control", "no-store");
       res.flushHeaders();
-      const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: false, useSharedStrings: false });
+      const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false });
       const worksheet = workbook.addWorksheet("Khach_hang");
       worksheet.addRow(exportRequest.columns.map((column) => column.label)).commit();
+      const classesWithCountsColumn = exportRequest.columns.findIndex((column) => column.id === "classesWithCounts");
+      if (classesWithCountsColumn >= 0) worksheet.getColumn(classesWithCountsColumn + 1).width = 36;
 
       const formatDate = (value: any, includeTime = false) => {
         if (!value) return "";
@@ -627,6 +683,16 @@ export function registerStudentsRoutes(app: Express): void {
                   ? `${row.className} (${row.studentStatus})`
                   : row.className
               ).join("; ");
+              case "classesWithCounts": return (student.classDetails || []).map((row: any) => {
+                const className = row.className || row.classCode;
+                if (!className) return "";
+                const counts = [row.totalSessions, row.attendedSessions, row.remainingSessions]
+                  .map((value: unknown) => {
+                    const number = Number(value);
+                    return Number.isFinite(number) ? number : 0;
+                  });
+                return `${className} (${counts.join(" - ")})`;
+              }).filter(Boolean).join("\n");
               case "accountStatus": return student.accountStatus || "Hoạt động";
               case "learningStatus": return labels[(statuses as any)?.[student.id]] || (statuses as any)?.[student.id] || "";
               case "address": return student.address || "";
@@ -648,14 +714,23 @@ export function registerStudentsRoutes(app: Express): void {
               default: return "";
             }
           });
-          worksheet.addRow(values).commit();
+          const row = worksheet.addRow(values);
+          if (classesWithCountsColumn >= 0) {
+            row.getCell(classesWithCountsColumn + 1).alignment = { wrapText: true, vertical: "top" };
+          }
+          row.commit();
         }
       };
 
       if (exportRequest.mode === "all") {
         for (let offset = 0; offset < count.total; offset += CUSTOMER_EXPORT_BATCH_SIZE) {
           if (req.aborted || res.destroyed) break;
-          const page = await storage.getStudents({ ...scope, limit: CUSTOMER_EXPORT_BATCH_SIZE, offset });
+          const page = await storage.getStudents({
+            ...scope,
+            ...(exportRequest.filters || {}),
+            limit: CUSTOMER_EXPORT_BATCH_SIZE,
+            offset,
+          });
           await addBatch(page.students);
         }
       } else {

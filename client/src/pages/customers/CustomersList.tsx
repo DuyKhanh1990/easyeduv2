@@ -711,11 +711,55 @@ export function CustomersList() {
     createStudent,
   });
 
-  const startCustomerExport = async (mode: "selected" | "all") => {
+  const startCustomerExport = async (mode: "selected" | "all", minimal = false) => {
     if (mode === "selected" && selectedIds.length === 0) return;
-    const exportColumns = visibleColumns
-      .filter((column) => column.id !== "selection" && column.id !== "actions")
-      .map(({ id, label }) => ({ id, label }));
+    const exportColumns = minimal
+      ? [
+          { id: "code", label: "Mã" },
+          { id: "fullName", label: "Họ và tên" },
+          { id: "location", label: "Cơ sở" },
+          { id: "phone", label: "SĐT" },
+          { id: "pipeline", label: "Mối quan hệ" },
+          { id: "sale", label: "Sale" },
+          { id: "classesWithCounts", label: "Lớp học" },
+          { id: "learningStatus", label: "Trạng thái học viên" },
+          { id: "accountStatus", label: "Trạng thái" },
+        ]
+      : visibleColumns
+          .filter((column) => column.id !== "selection" && column.id !== "actions")
+          .map(({ id, label }) => ({ id, label }));
+    const exportFilters = minimal ? {
+      searchTerm: searchTerm || undefined,
+      locationId: filters.locationId,
+      type: filters.type,
+      pipelineStage: viewMode === "relationship" ? filters.pipelineStage : undefined,
+      relationshipIds: filters.relationshipIds.length ? filters.relationshipIds : undefined,
+      parentRelationshipId: viewMode === "relationship" && activeGroupId && filters.pipelineStage === "all"
+        ? activeGroupId
+        : undefined,
+      sources: filters.sources.length ? filters.sources : undefined,
+      rejectReasons: filters.rejectReasons.length ? filters.rejectReasons : undefined,
+      salesIds: filters.saleIds.length ? filters.saleIds : undefined,
+      managerIds: filters.managerIds.length ? filters.managerIds : undefined,
+      teacherIds: filters.teacherIds.length ? filters.teacherIds : undefined,
+      classIds: viewMode === "relationship" && filters.classIds.length ? filters.classIds : undefined,
+      schoolIds: filters.schoolIds.length ? filters.schoolIds : undefined,
+      birthYear: filters.birthYear || undefined,
+      classTabId: viewMode === "class" && activeClassTab !== "all" && activeClassTab !== "unassigned"
+        ? activeClassTab
+        : undefined,
+      classTab: viewMode === "class" && activeClassTab === "unassigned" ? "unassigned" : undefined,
+      startDate: filters.dateRange.from ? format(filters.dateRange.from, "yyyy-MM-dd") : undefined,
+      endDate: filters.dateRange.to ? format(filters.dateRange.to, "yyyy-MM-dd") : undefined,
+      updatedFrom: filters.updatedRange.from ? format(filters.updatedRange.from, "yyyy-MM-dd") : undefined,
+      updatedTo: filters.updatedRange.to ? format(filters.updatedRange.to, "yyyy-MM-dd") : undefined,
+      accountStatuses: filters.accountStatuses.length ? filters.accountStatuses : undefined,
+      learningStatuses: filters.learningStatuses.length ? filters.learningStatuses : undefined,
+      customerLearningStatus: customerLearningStatusFilter || undefined,
+      endingSoonOnly: endingSoonOnly || undefined,
+      birthdayFrom: filters.birthdayFrom || undefined,
+      birthdayTo: filters.birthdayTo || undefined,
+    } : undefined;
     if (!exportColumns.length) {
       toast({ title: "Không thể xuất", description: "Hãy bật ít nhất một cột dữ liệu.", variant: "destructive" });
       return;
@@ -726,7 +770,12 @@ export function CustomersList() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, studentIds: mode === "selected" ? selectedIds : [], columns: exportColumns }),
+        body: JSON.stringify({
+          mode,
+          studentIds: mode === "selected" ? selectedIds : [],
+          columns: exportColumns,
+          filters: exportFilters,
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Không thể chuẩn bị file Excel.");
@@ -1365,6 +1414,12 @@ export function CustomersList() {
                       onSelect={() => void startCustomerExport("all")}
                     >
                       Tải toàn bộ danh sách
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={isPreparingCustomerExport}
+                      onSelect={() => void startCustomerExport("all", true)}
+                    >
+                      Tải danh sách tối giản
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
