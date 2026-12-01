@@ -44,6 +44,13 @@ const clientSchema = z.object({
 const renewSchema = z.object({
   startDate: z.string().date(),
   durationMonths: z.number().int().positive().max(1200),
+  servicePackage: z.string().trim().max(255).nullable().optional(),
+  additionalModuleIds: z.array(z.string().uuid()).max(100).optional(),
+  incidentServices: z.array(z.object({
+    pricingId: z.string().uuid(),
+    quantity: z.number().finite().positive().max(1_000_000),
+    months: z.number().int().positive().max(1200),
+  }).strict()).max(100).optional(),
 }).strict();
 
 const pricingCategorySchema = z.enum(["shared", "module", "incident"]);
@@ -595,30 +602,56 @@ export function registerOrganizationClientRoutes(app: Express) {
       if (!permissions.canEdit) return res.status(403).json({ message: "Bạn không có quyền gia hạn khách hàng tổ chức." });
       const parsed = renewSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Thông tin gia hạn không hợp lệ." });
-      const [record] = await db.select().from(organizationClients)
-        .where(eq(organizationClients.id, req.params.id)).limit(1);
-      if (!record || record.deletedAt) return res.status(404).json({ message: "Không tìm thấy khách hàng tổ chức." });
-      const locationIds = await getClientLocationIds(record.id);
-      if (!recordIsInScope(req, permissions, record, locationIds)) return res.status(404).json({ message: "Không tìm thấy khách hàng tổ chức." });
-      const nextEndDate = addCalendarMonths(parsed.data.startDate, parsed.data.durationMonths);
-      const history = Array.isArray(record.renewalHistory) ? record.renewalHistory : [];
-      const [updated] = await db.update(organizationClients).set({
-        renewalHistory: [...history, {
-          startDate: record.startDate,
-          durationMonths: record.durationMonths,
-          endDate: record.endDate,
-          renewedAt: new Date().toISOString(),
-          renewedBy: req.user.id,
-        }],
-        startDate: parsed.data.startDate,
-        durationMonths: parsed.data.durationMonths,
-        endDate: nextEndDate,
-        updatedBy: req.user.id,
-        updatedAt: new Date(),
-      }).where(eq(organizationClients.id, record.id)).returning();
-      return res.json(updated);
-    } catch (error) {
+      const result = await db.transaction(async (tx) => {
+        const [record] = await tx.select().from(organizationClients)
+          .where(eq(organizationClients.id, req.params.id)).limit(1);
+        if (!record || record.deletedAt) return { missing: true as const };
+        const locationRows = await tx.select({ locationId: organizationClientLocations.locationId })
+          .from(organizationClientLocations)
+          .where(eq(organizationClientLocations.organizationClientId, record.id));
+        const locationIds = locationRows.map((row: any) => row.locationId);
+        if (!recordIsInScope(req, permissions, record, locationIds)) return { missing: true as const };
+
+        const previousIncidentServices = await getIncidentServices(tx, record.id);
+        const additionalModuleIds = parsed.data.additionalModuleIds !== undefined
+          ? await validateAdditionalModuleIds(tx, parsed.data.additionalModuleIds)
+          : Array.isArray(record.additionalModuleIds) ? record.additionalModuleIds : [];
+        const incidentServices = parsed.data.incidentServices !== undefined
+          ? await validateIncidentServices(tx, parsed.data.incidentServices)
+          : previousIncidentServices;
+        const history = Array.isArray(record.renewalHistory) ? record.renewalHistory : [];
+        const [updated] = await tx.update(organizationClients).set({
+          renewalHistory: [...history, {
+            startDate: record.startDate,
+            durationMonths: record.durationMonths,
+            endDate: record.endDate,
+            servicePackage: record.servicePackage,
+            additionalModuleIds: record.additionalModuleIds,
+            incidentServices: previousIncidentServices,
+            renewedAt: new Date().toISOString(),
+            renewedBy: req.user.id,
+          }],
+          startDate: parsed.data.startDate,
+          durationMonths: parsed.data.durationMonths,
+          endDate: addCalendarMonths(parsed.data.startDate, parsed.data.durationMonths),
+          ...(parsed.data.servicePackage !== undefined ? { servicePackage: parsed.data.servicePackage } : {}),
+          ...(parsed.data.additionalModuleIds !== undefined ? { additionalModuleIds } : {}),
+          updatedBy: req.user.id,
+          updatedAt: new Date(),
+        }).where(eq(organizationClients.id, record.id)).returning();
+        if (parsed.data.incidentServices !== undefined) {
+          await replaceIncidentServices(tx, record.id, incidentServices);
+        }
+        return { updated, incidentServices };
+      });
+      if ("missing" in result) return res.status(404).json({ message: "Không tìm thấy khách hàng tổ chức." });
+      return res.json({ ...result.updated, incidentServices: result.incidentServices });
+    } catch (error: any) {
       console.error("[OrganizationClients] renew failed", error);
+      if (isIncidentServiceTableMissing(error)) {
+        return res.status(503).json({ message: "Cần đồng bộ cấu trúc dữ liệu dịch vụ phát sinh trước khi gia hạn." });
+      }
+      if (error instanceof ClientRequestError) return res.status(400).json({ message: error.message });
       return res.status(500).json({ message: "Không thể gia hạn khách hàng tổ chức." });
     }
   });
