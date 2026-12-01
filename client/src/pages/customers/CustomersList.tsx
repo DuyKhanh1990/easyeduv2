@@ -730,11 +730,18 @@ export function CustomersList() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Không thể chuẩn bị file Excel.");
-      const link = document.createElement("a");
-      link.href = `/api/students/export.xlsx?token=${encodeURIComponent(result.token)}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/api/students/export.xlsx";
+      form.style.display = "none";
+      const tokenInput = document.createElement("input");
+      tokenInput.type = "hidden";
+      tokenInput.name = "token";
+      tokenInput.value = result.token;
+      form.appendChild(tokenInput);
+      document.body.appendChild(form);
+      form.submit();
+      window.setTimeout(() => form.remove(), 1000);
       toast({
         title: "Đang tạo file Excel",
         description: `Đang chuẩn bị ${Number(result.total).toLocaleString("vi-VN")} dòng để tải xuống.`,

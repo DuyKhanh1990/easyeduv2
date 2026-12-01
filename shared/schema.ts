@@ -747,6 +747,19 @@ export const students = pgTable("students", {
   schoolIdsGinIdx: index("students_school_ids_gin_idx").using("gin", table.schoolIds),
 }));
 
+// Short-lived, single-use export tickets shared across application processes.
+export const customerExportRequests = pgTable("customer_export_requests", {
+  tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
+  userId: varchar("user_id", { length: 100 }).notNull(),
+  mode: varchar("mode", { length: 20 }).notNull(), // all, selected
+  studentIds: uuid("student_ids").array().notNull().default(sql`'{}'::uuid[]`),
+  columns: jsonb("columns").$type<Array<{ id: string; label: string }>>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => ({
+  expiresAtIdx: index("customer_export_requests_expires_at_idx").on(table.expiresAt),
+}));
+
 // ==========================================
 // STUDENT ATTENDANCE QR TOKENS
 // ==========================================

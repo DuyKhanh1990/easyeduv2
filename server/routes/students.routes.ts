@@ -3,13 +3,13 @@ import multer from "multer";
 import { storage } from "../storage";
 import { api } from "@shared/routes";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import ExcelJS from "exceljs";
 import { runSecurityTests } from "../middleware/security-test";
 import { cacheGet, cacheSet, cacheInvalidate } from "../lib/simple-cache";
 import { db } from "../db";
-import { invoices, invoiceItems, studentSessions, invoicePaymentSchedule, students, classes, attendanceFeeRules, users, staff, staffAssignments, locations, roles, departments, classGradeBooks, classGradeBookScores, scoreCategories, scoreSheetItems, sessionContents, studentSessionContents, classSessions, scoreSheetAssessmentStudentAttempts, systemSettings, studentRelationshipHistory, crmPipelineGroups, crmRelationships, crmRejectReasons, crmCustomerSources, crmSchools, crmCustomFields, crmRequiredFields, evaluationCriteria, evaluationSubCriteria, shiftTemplates, tasks } from "@shared/schema";
-import { eq, and, isNotNull, sql, inArray, desc, gte, lte, ne, between, asc } from "drizzle-orm";
+import { invoices, invoiceItems, studentSessions, invoicePaymentSchedule, students, customerExportRequests, classes, attendanceFeeRules, users, staff, staffAssignments, locations, roles, departments, classGradeBooks, classGradeBookScores, scoreCategories, scoreSheetItems, sessionContents, studentSessionContents, classSessions, scoreSheetAssessmentStudentAttempts, systemSettings, studentRelationshipHistory, crmPipelineGroups, crmRelationships, crmRejectReasons, crmCustomerSources, crmSchools, crmCustomFields, crmRequiredFields, evaluationCriteria, evaluationSubCriteria, shiftTemplates, tasks } from "@shared/schema";
+import { eq, and, isNotNull, sql, inArray, desc, gte, gt, lte, ne, between, asc } from "drizzle-orm";
 import { resolveScoreSheetAssessmentDeadlineAt, scoreSheetAssessmentSchema } from "@shared/score-sheet-assessment";
 import {
   scoreSheetAssessmentAttemptResultSchema,
@@ -49,13 +49,8 @@ const CUSTOMER_EXPORT_COLUMNS = new Set([
   "createdAt", "creator", "updatedAt", "updater", "appointmentNearest", "appointment1",
   "appointment2", "lastContact", "discussion",
 ]);
-const customerExportTokens = new Map<string, {
-  userId: string;
-  mode: "all" | "selected";
-  studentIds: string[];
-  columns: { id: string; label: string }[];
-  createdAt: number;
-}>();
+const CUSTOMER_EXPORT_TOKEN_TTL_MS = 10 * 60_000;
+const hashCustomerExportToken = (token: string) => createHash("sha256").update(token).digest("hex");
 let activeCustomerExports = 0;
 
 const classRosterAttendanceLabels: Record<string, string> = {
@@ -452,16 +447,19 @@ export function registerStudentsRoutes(app: Express): void {
       if (count.total > CUSTOMER_EXPORT_MAX_ROWS) {
         return res.status(413).json({ message: `Danh sách vượt giới hạn ${CUSTOMER_EXPORT_MAX_ROWS.toLocaleString("vi-VN")} dòng.` });
       }
-      for (const [key, value] of customerExportTokens) {
-        if (Date.now() - value.createdAt > 10 * 60_000) customerExportTokens.delete(key);
-      }
-      const token = randomUUID();
-      customerExportTokens.set(token, {
-        userId: String((req.user as any)?.id ?? req.staffId ?? ""),
+      const userId = String((req.user as any)?.id ?? req.staffId ?? "");
+      if (!userId) return res.status(403).json({ message: "Không xác định được tài khoản yêu cầu tải file." });
+      const token = randomBytes(32).toString("base64url");
+      const now = new Date();
+      await db.delete(customerExportRequests).where(lte(customerExportRequests.expiresAt, now));
+      await db.insert(customerExportRequests).values({
+        tokenHash: hashCustomerExportToken(token),
+        userId,
         mode: parsed.data.mode,
         studentIds: parsed.data.mode === "selected" ? studentIds : [],
         columns,
-        createdAt: Date.now(),
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + CUSTOMER_EXPORT_TOKEN_TTL_MS),
       });
       res.json({ token, total: count.total });
     } catch (error: any) {
@@ -470,16 +468,60 @@ export function registerStudentsRoutes(app: Express): void {
     }
   });
 
-  app.get("/api/students/export.xlsx", async (req, res) => {
-    const token = typeof req.query.token === "string" ? req.query.token : "";
-    const exportRequest = customerExportTokens.get(token);
-    if (!exportRequest || Date.now() - exportRequest.createdAt > 10 * 60_000) {
-      customerExportTokens.delete(token);
+  const handleCustomerExportDownload = async (req: any, res: any) => {
+    const token = req.method === "POST"
+      ? (typeof req.body?.token === "string" ? req.body.token : "")
+      : (typeof req.query.token === "string" ? req.query.token : "");
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
       return res.status(410).json({ message: "Yêu cầu tải xuống đã hết hạn. Hãy thử lại." });
     }
     const userId = String((req.user as any)?.id ?? req.staffId ?? "");
-    if (!userId || userId !== exportRequest.userId) return res.status(403).json({ message: "Không có quyền tải file này." });
-    customerExportTokens.delete(token);
+    if (!userId) return res.status(403).json({ message: "Không có quyền tải file này." });
+
+    let exportRequest: {
+      mode: string;
+      studentIds: string[];
+      columns: Array<{ id: string; label: string }>;
+    } | undefined;
+    const tokenHash = hashCustomerExportToken(token);
+    const now = new Date();
+    try {
+      const [claimed] = await db.delete(customerExportRequests)
+        .where(and(
+          eq(customerExportRequests.tokenHash, tokenHash),
+          eq(customerExportRequests.userId, userId),
+          gt(customerExportRequests.expiresAt, now),
+        ))
+        .returning({
+          mode: customerExportRequests.mode,
+          studentIds: customerExportRequests.studentIds,
+          columns: customerExportRequests.columns,
+        });
+      exportRequest = claimed;
+      if (!exportRequest) {
+        const [existing] = await db.select({
+          userId: customerExportRequests.userId,
+          expiresAt: customerExportRequests.expiresAt,
+        }).from(customerExportRequests)
+          .where(eq(customerExportRequests.tokenHash, tokenHash))
+          .limit(1);
+        if (existing && existing.expiresAt > now && existing.userId !== userId) {
+          return res.status(403).json({ message: "Không có quyền tải file này." });
+        }
+        if (existing && existing.expiresAt <= now) {
+          await db.delete(customerExportRequests)
+            .where(and(
+              eq(customerExportRequests.tokenHash, tokenHash),
+              lte(customerExportRequests.expiresAt, now),
+            ));
+        }
+        return res.status(410).json({ message: "Yêu cầu tải xuống đã hết hạn. Hãy thử lại." });
+      }
+    } catch (error) {
+      console.error("[customers-export] request claim failed:", error);
+      return res.status(500).json({ message: "Không thể chuẩn bị tải file Excel." });
+    }
+
     if (activeCustomerExports >= 1) return res.status(429).json({ message: "Đang có một lượt xuất danh sách khác. Vui lòng thử lại sau." });
     activeCustomerExports++;
     try {
@@ -629,7 +671,9 @@ export function registerStudentsRoutes(app: Express): void {
     } finally {
       activeCustomerExports--;
     }
-  });
+  };
+  app.get("/api/students/export.xlsx", handleCustomerExportDownload);
+  app.post("/api/students/export.xlsx", handleCustomerExportDownload);
 
   app.get("/api/students/class-roster-export.xlsx", async (req, res) => {
     if (!req.user) return res.status(401).json({ message: "Unauthorized" });

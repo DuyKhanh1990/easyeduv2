@@ -167,3 +167,4 @@
 - [VoIP24H dial acknowledgements](voip24h-dial-acknowledgement.md) — status 1000 may confirm request acceptance without callid/state; report accepted, not ringing or connected.
 - [Store cost-price groups](store-cost-price-groups.md) — show same-product stock as separate issue/transfer choices by acquisition price while preserving aggregate stock and existing financial flows.
 - [Renewal session ordering](student-renewal-session-order.md) — renewal rows need an order or class-session fallback; NULL student order makes customer-detail pagination skip earlier dates.
+- [Customer export download](customer-export-download.md) — Customers Excel export is one click; keep temporary tickets internal, shared across production processes, and retain streamed workbook delivery.
