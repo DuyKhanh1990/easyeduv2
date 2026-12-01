@@ -156,8 +156,9 @@ function ServicePackagePicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const selected = options.find((option) => option.name === value);
-  const matchingOptions = options.filter((option) =>
+  const safeOptions = Array.isArray(options) ? options : [];
+  const selected = safeOptions.find((option) => option.name === value);
+  const matchingOptions = safeOptions.filter((option) =>
     `${option.code} ${option.name}`.toLocaleLowerCase("vi").includes(query.trim().toLocaleLowerCase("vi"))
   );
   const formatPrice = (price: string | number) =>
@@ -271,7 +272,7 @@ export function OrganizationCustomersPage() {
   const [renewDuration, setRenewDuration] = useState<number | null>(12);
   const [actionMessage, setActionMessage] = useState("");
   const servicePackagesQuery = useQuery<ServicePackageOption[]>({
-    queryKey: ["/api/organization-pricing", "shared"],
+    queryKey: ["/api/organization-pricing", "shared", "select-options"],
     enabled: formOpen,
     staleTime: 30_000,
     queryFn: async () => {
