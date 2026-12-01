@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { z } from "zod";
+import { storage } from "../storage";
 import { db, eq, inArray } from "../storage/base";
 import { invoices, invoiceItems, students } from "../storage/base";
 import { financePromotions, invoicePaymentSchedule } from "@shared/schema";
@@ -111,6 +112,13 @@ export function registerEInvoiceRoutes(app: Express) {
 
   // POST /api/einvoice/sign — Gửi danh sách hoá đơn sang Mắt Bão
   app.post("/api/einvoice/sign", async (req, res) => {
+    const invoicePermissions = req.isSuperAdmin
+      ? { canEdit: true }
+      : await storage.getEffectivePermissions(req.roleIds || [], "/invoices");
+    if (!invoicePermissions.canEdit) {
+      return res.status(403).json({ message: "Bạn cần quyền Sửa hóa đơn để gửi hóa đơn điện tử." });
+    }
+
     if (!(await matbao.isConfigured())) {
       return res.status(500).json({
         message: "Hệ thống chưa cấu hình kết nối Mắt Bão. Vui lòng vào Cấu hình hệ thống → Hoá đơn điện tử.",
@@ -326,6 +334,13 @@ export function registerEInvoiceRoutes(app: Express) {
 
   // POST /api/einvoice/sign-schedules — Ký số cho từng đợt thanh toán
   app.post("/api/einvoice/sign-schedules", async (req, res) => {
+    const invoicePermissions = req.isSuperAdmin
+      ? { canEdit: true }
+      : await storage.getEffectivePermissions(req.roleIds || [], "/invoices");
+    if (!invoicePermissions.canEdit) {
+      return res.status(403).json({ message: "Bạn cần quyền Sửa hóa đơn để gửi hóa đơn điện tử." });
+    }
+
     if (!(await matbao.isConfigured())) {
       return res.status(500).json({
         message: "Hệ thống chưa cấu hình kết nối Mắt Bão. Vui lòng vào Cấu hình hệ thống → Hoá đơn điện tử.",

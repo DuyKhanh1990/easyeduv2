@@ -739,6 +739,7 @@ function renderInvoiceCell(
   },
   canEdit: boolean,
   canDelete: boolean,
+  canSignEInvoice: boolean,
   canEditPaidDates: boolean,
   allowedStatusTargets: readonly string[],
   isSelected?: boolean,
@@ -809,7 +810,12 @@ function renderInvoiceCell(
         const parentInvoice = inv.parentInvoice ?? inv;
         return (
           <td key="scheduleProgress" className="p-2 text-center" style={{ minWidth: 140 }}>
-            <ScheduleProgressPopover inv={parentInvoice} allowedStatusTargets={allowedStatusTargets} canDelete={canDelete}>
+            <ScheduleProgressPopover
+              inv={parentInvoice}
+              allowedStatusTargets={allowedStatusTargets}
+              canDelete={canDelete}
+              canSignEInvoice={canSignEInvoice}
+            >
               <button
                 type="button"
                 className="w-full rounded-md py-1 hover:bg-violet-50 transition-colors cursor-pointer"
@@ -857,7 +863,12 @@ function renderInvoiceCell(
 
       return (
         <td key="scheduleProgress" className="p-2 text-center" style={{ minWidth: 140 }}>
-          <ScheduleProgressPopover inv={inv} allowedStatusTargets={allowedStatusTargets} canDelete={canDelete}>
+            <ScheduleProgressPopover
+              inv={inv}
+              allowedStatusTargets={allowedStatusTargets}
+              canDelete={canDelete}
+              canSignEInvoice={canSignEInvoice}
+            >
             <div className="flex items-center justify-center gap-1.5 mb-0.5 hover:opacity-80 transition-opacity">
               {allDone
                 ? <CheckCircle className="h-4 w-4 text-green-600 shrink-0" />
@@ -2554,7 +2565,7 @@ export default function Invoices() {
               {isExportingInvoices ? t("finance.exportingInvoices") : t("finance.downloadInvoices")}
             </Button>
 
-            {totalSelectedCount > 0 && (() => {
+            {invPerm.canEdit && totalSelectedCount > 0 && (() => {
               const selectedInvs = invoices.filter(i => selectedIds.has(i.id));
               const unpaidCount   = selectedInvs.filter(i => i.status === "unpaid" || i.status === "debt").length;
               const partialCount  = selectedInvs.filter(i => i.status === "partial").length;
@@ -2729,7 +2740,7 @@ export default function Invoices() {
                         <CheckCircle className="w-4 h-4 text-blue-700" /><span>{t("finance.tab.confirmed")}</span>
                       </ActionMenuItem>
                     )}
-                    <ActionMenuItem
+                    {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                       disabled={bulkAssignCommissionMutation.isPending}
                       onClick={() => {
@@ -2737,8 +2748,8 @@ export default function Invoices() {
                       }}
                     >
                       <Percent className="w-4 h-4 text-orange-500" /><span>{t("finance.assignCommission")}</span>
-                    </ActionMenuItem>
-                    <ActionMenuItem
+                    </ActionMenuItem>}
+                    {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                       disabled={bulkAssignClassMutation.isPending}
                       onClick={() => {
@@ -2747,8 +2758,8 @@ export default function Invoices() {
                       }}
                     >
                       <BookOpen className="w-4 h-4 text-blue-500" /><span>{t("finance.assignClass")}</span>
-                    </ActionMenuItem>
-                    <ActionMenuItem
+                    </ActionMenuItem>}
+                    {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                       disabled={bulkUpdateDueDateMutation.isPending}
                       onClick={() => {
@@ -2757,8 +2768,8 @@ export default function Invoices() {
                       }}
                     >
                       <CalendarIcon className="w-4 h-4 text-purple-600" /><span>{t("finance.updateDueDate")}</span>
-                    </ActionMenuItem>
-                    <ActionMenuItem
+                    </ActionMenuItem>}
+                    {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                       disabled={bulkUpdateInvoiceDateMutation.isPending}
                       onClick={() => {
@@ -2767,8 +2778,8 @@ export default function Invoices() {
                       }}
                     >
                       <CalendarIcon className="w-4 h-4 text-blue-600" /><span>{t("finance.updateCreatedDate")}</span>
-                    </ActionMenuItem>
-                    <ActionMenuItem
+                    </ActionMenuItem>}
+                    {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                       disabled={bulkUpdateInvoiceDateMutation.isPending}
                       onClick={() => {
@@ -2777,12 +2788,12 @@ export default function Invoices() {
                       }}
                     >
                       <CalendarIcon className="w-4 h-4 text-green-600" /><span>{t("finance.updatePaidDate")}</span>
-                    </ActionMenuItem>
+                    </ActionMenuItem>}
                     <div className="my-1 border-t" />
                     {(() => {
                       return (
                         <>
-                           {selectedHasThu && (
+                           {invPerm.canCreate && selectedHasThu && (
                             <ActionMenuItem
                               className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                               onClick={() => {
@@ -2792,7 +2803,7 @@ export default function Invoices() {
                               <Merge className="w-4 h-4 text-purple-600" /><span>{t("finance.bulkIncome")}</span>
                             </ActionMenuItem>
                           )}
-                           {selectedHasChi && (
+                           {invPerm.canCreate && selectedHasChi && (
                             <ActionMenuItem
                               className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
                               onClick={() => {
@@ -2806,7 +2817,7 @@ export default function Invoices() {
                       );
                     })()}
                     <div className="my-1 border-t" />
-                    <ActionMenuItem
+                    {invPerm.canDelete && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg text-destructive focus:text-destructive focus:bg-destructive/10"
                       disabled={bulkDeleteMutation.isPending || selectedIds.size === 0}
                       onClick={() => {
@@ -2814,7 +2825,7 @@ export default function Invoices() {
                       }}
                     >
                       <Trash2 className="w-4 h-4" /><span>{t("finance.deleteInvoice")}</span>
-                    </ActionMenuItem>
+                    </ActionMenuItem>}
                   </>
                 ) : (
                   <div className="px-4 py-2 text-xs text-muted-foreground text-center">{t("finance.selectInvoicesFirst")}</div>
@@ -2844,7 +2855,7 @@ export default function Invoices() {
           <table className="w-full min-w-[1120px] text-xs border-separate border-spacing-0">
             <thead>
               <tr className="border-b border-border">
-                <th className="p-3 w-10 sticky top-0 left-0 z-40 bg-muted">{invPerm.canDelete && <Checkbox checked={allSelected} onCheckedChange={checked => {
+                <th className="p-3 w-10 sticky top-0 left-0 z-40 bg-muted">{(invPerm.canDelete || invPerm.canEdit) && <Checkbox checked={allSelected} onCheckedChange={checked => {
                   const nextChecked = checked === true;
                   toggleAll(nextChecked);
                   if (nextChecked) reopenActionMenuAfterCheckboxClick();
@@ -2911,7 +2922,7 @@ export default function Invoices() {
                 return [
                   <tr key={rowKey} className={`border-b border-slate-100 transition-colors hover:bg-violet-50/40 ${isSelected ? "bg-violet-50" : idx % 2 === 1 ? "bg-slate-50/60" : "bg-white"}`} data-testid={`row-invoice-${rowKey}`}>
                     <td className={`p-3 sticky left-0 z-10 will-change-transform ${isSelected ? "bg-violet-50" : idx % 2 === 1 ? "bg-slate-50" : "bg-white"}`}>
-                      {invPerm.canDelete && (
+                      {(invPerm.canDelete || invPerm.canEdit) && (
                         <Checkbox
                           checked={isSelected}
                           onCheckedChange={checked => {
@@ -2937,6 +2948,7 @@ export default function Invoices() {
                       updateScheduleStatusMutation,
                       invPerm.canEdit,
                       invPerm.canDelete,
+                      invPerm.canEdit,
                       canEditPaidDates,
                       allowedStatusTargets,
                       isSelected,
@@ -3126,7 +3138,7 @@ export default function Invoices() {
                       onToggleSchedule={(schedule, checked) =>
                         toggleSchedule({ ...schedule, locationId: inv.locationId }, checked)
                       }
-                      canSelect={invPerm.canDelete}
+                      canSelect={invPerm.canDelete || invPerm.canEdit}
                       canDelete={invPerm.canDelete}
                       allowedStatusTargets={allowedStatusTargets}
                       payerNames={filters.payers}

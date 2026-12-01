@@ -34,9 +34,15 @@ function StatusLabel({ status, dueDate }: { status: string; dueDate?: string | n
   return <span className="text-muted-foreground flex items-center gap-1">⏳ {t("finance.unpaidStatus")}</span>;
 }
 
-interface Props { inv: InvoiceRow; children: React.ReactNode; allowedStatusTargets: readonly string[]; canDelete?: boolean; }
+interface Props { inv: InvoiceRow; children: React.ReactNode; allowedStatusTargets: readonly string[]; canDelete?: boolean; canSignEInvoice?: boolean; }
 
-export function ScheduleProgressPopover({ inv, children, allowedStatusTargets, canDelete: hasDeletePermission = false }: Props) {
+export function ScheduleProgressPopover({
+  inv,
+  children,
+  allowedStatusTargets,
+  canDelete: hasDeletePermission = false,
+  canSignEInvoice = false,
+}: Props) {
   const [open, setOpen] = useState(false);
   const { toast } = useToast();
   const { lang, t } = useLanguage();
@@ -327,7 +333,7 @@ export function ScheduleProgressPopover({ inv, children, allowedStatusTargets, c
                         ? true
                         : unpaidCount >= 2
                     );
-                    const canSign    = !sch.isSynthetic && isPaid && sch.einvoiceStatus !== "published";
+                    const canSign    = canSignEInvoice && !sch.isSynthetic && isPaid && sch.einvoiceStatus !== "published";
                     const isSigned   = sch.einvoiceStatus === "published";
                     const isStatusPending = sch.isSynthetic
                       ? updateInvoiceMutation.isPending
@@ -384,13 +390,17 @@ export function ScheduleProgressPopover({ inv, children, allowedStatusTargets, c
                                   </span>
                                 );
                               })()}
-                               <span className="text-[10px] text-muted-foreground">{t("finance.digitalSign")}</span>
-                              <Checkbox
-                                checked={isSigned}
-                                disabled={!canSign && !isSigned}
-                                onCheckedChange={() => { if (canSign) { setSignConfirmed(false); setSignTarget(sch); } }}
-                                className={canSign ? "cursor-pointer" : "opacity-40 cursor-not-allowed"}
-                              />
+                              {canSignEInvoice && (
+                                <>
+                                  <span className="text-[10px] text-muted-foreground">{t("finance.digitalSign")}</span>
+                                  <Checkbox
+                                    checked={isSigned}
+                                    disabled={!canSign && !isSigned}
+                                    onCheckedChange={() => { if (canSign) { setSignConfirmed(false); setSignTarget(sch); } }}
+                                    className={canSign ? "cursor-pointer" : "opacity-40 cursor-not-allowed"}
+                                  />
+                                </>
+                              )}
                             </div>
                             {/* PDF download link — shown when signed */}
                               {isSigned && !sch.isSynthetic && (
