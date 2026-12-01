@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, Building2, CalendarDays, Check, ChevronsUpDown, CircleHelp,
@@ -704,8 +704,14 @@ export function OrganizationCustomersPage() {
             const usage = recordUsage(record);
             const endDate = record.endDate || (parseDate(record.startDate) && record.durationMonths ? dateString(addMonths(parseDate(record.startDate)!, Number(record.durationMonths))) : "");
             const remaining = record.remainingDays ?? (parseDate(endDate) ? Math.max(0, dayDiff(new Date(), parseDate(endDate)!)) : null);
-            return <TableRow key={record.id} className="group align-top hover:bg-sky-50/30">
-              <TableCell className="min-w-[200px] px-3 py-3.5"><div className="font-semibold text-slate-900">{record.name || "Chưa đặt tên"}</div><div className="mt-1 text-xs font-medium text-slate-500">{record.code || "Chưa có mã"}</div><span className={cn("mt-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold", usageClass(usage))}>{usage}</span></TableCell>
+             return <Fragment key={record.id}>
+               <TableRow className="hover:bg-sky-50/30">
+                 <TableCell colSpan={12} className="whitespace-nowrap border-b-0 px-3 pb-1 pt-3">
+                   <div className="w-max font-semibold text-slate-900">{record.name || "Chưa đặt tên"}</div>
+                 </TableCell>
+               </TableRow>
+               <TableRow className="group align-top hover:bg-sky-50/30">
+               <TableCell className="min-w-[200px] px-3 py-2"><div className="text-xs font-medium text-slate-500">{record.code || "Chưa có mã"}</div><span className={cn("mt-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold", usageClass(usage))}>{usage}</span></TableCell>
               <TableCell className="min-w-[140px] max-w-[190px] whitespace-normal px-3 py-3.5 text-xs leading-5 text-slate-600">{recordLocations(record)}</TableCell>
               <TableCell className="min-w-[130px] px-3 py-3.5 text-xs text-slate-600">{record.domain || "—"}</TableCell>
               <TableCell className="whitespace-nowrap px-3 py-3.5 text-xs leading-5 text-slate-600"><div>{displayDate(record.startDate)}</div><div className="text-slate-400">{displayDate(endDate)}</div></TableCell>
@@ -722,7 +728,8 @@ export function OrganizationCustomersPage() {
                 {canRenew && <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-500 hover:text-emerald-700" title="Gia hạn" onClick={() => { setRenewTarget(record); const today = dateString(new Date()); setRenewStart(record.endDate && record.endDate > today ? record.endDate : today); setRenewDuration(Number(record.durationMonths) || 12); }}><RefreshCw className="h-4 w-4" /></Button>}
                 {canDelete && <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-500 hover:text-rose-700" title="Xóa" onClick={() => { setActionMessage(""); setDeleteTarget(record); }}><Trash2 className="h-4 w-4" /></Button>}
               </div></TableCell>
-            </TableRow>;
+               </TableRow>
+             </Fragment>;
           })}</TableBody></Table>}
       </section>
     </div>
