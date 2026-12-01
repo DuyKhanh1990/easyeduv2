@@ -258,13 +258,14 @@ export function useExcelImportExport({
       );
 
       if (list.optional && list.values.length === 0) return;
-      for (let row = startRow; row <= endRow; row++) {
-        worksheet.getCell(`${list.inputColumn}${row}`).dataValidation = {
+      worksheet.dataValidations.add(
+        `${list.inputColumn}${startRow}:${list.inputColumn}${endRow}`,
+        {
           type: "list",
           allowBlank: true,
           formulae: [list.name],
-        };
-      }
+        },
+      );
     });
   };
 
@@ -299,7 +300,9 @@ export function useExcelImportExport({
         header: h, key: h, width: i === 1 ? 30 : 20,
       }));
 
-      buildDropdownValidations(workbook, worksheet, 2, 101);
+      // ExcelJS expands validation ranges into per-cell entries when importing;
+      // keep the template generous without making large imports unnecessarily heavy.
+      buildDropdownValidations(workbook, worksheet, 2, 10000);
 
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
