@@ -1,14 +1,16 @@
 import type { Express } from "express";
-import { and, desc, eq, exists, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
 import {
   locations,
+  organizationClientIncidentServices,
   organizationClientLocations,
   organizationClients,
   organizationPricingCatalog,
   staff,
+  type OrganizationIncidentServiceSnapshot,
 } from "@shared/schema";
 
 const CRM_RESOURCE = "/customers";
@@ -27,6 +29,11 @@ const clientSchema = z.object({
   durationMonths: z.number().int().positive().max(1200),
   servicePackage: z.string().nullable().optional(),
   additionalModuleIds: z.array(z.string().uuid()).max(100).optional(),
+  incidentServices: z.array(z.object({
+    pricingId: z.string().uuid(),
+    quantity: z.number().finite().positive().max(1_000_000),
+    months: z.number().int().positive().max(1200),
+  }).strict()).max(100).optional(),
   internalNote: z.string().nullable().optional(),
   salesStaffIds: z.array(z.string().uuid()).optional(),
   managerStaffIds: z.array(z.string().uuid()).optional(),
@@ -134,6 +141,94 @@ async function validateAdditionalModuleIds(tx: any, moduleIds: string[] | undefi
     throw new ClientRequestError("Một hoặc nhiều gói bổ sung không tồn tại.");
   }
   return uniqueIds;
+}
+
+async function validateIncidentServices(
+  tx: any,
+  selections: Array<{ pricingId: string; quantity: number; months: number }> | undefined,
+): Promise<OrganizationIncidentServiceSnapshot[]> {
+  if (!selections?.length) return [];
+  const uniqueIds = [...new Set(selections.map((item) => item.pricingId))];
+  if (uniqueIds.length !== selections.length) {
+    throw new ClientRequestError("Không thể chọn trùng dịch vụ phát sinh.");
+  }
+  const records = await tx.select({
+    id: organizationPricingCatalog.id,
+    code: organizationPricingCatalog.code,
+    name: organizationPricingCatalog.name,
+    price: organizationPricingCatalog.price,
+  }).from(organizationPricingCatalog).where(and(
+    eq(organizationPricingCatalog.category, "incident"),
+    inArray(organizationPricingCatalog.id, uniqueIds),
+  ));
+  if (records.length !== uniqueIds.length) {
+    throw new ClientRequestError("Một hoặc nhiều dịch vụ phát sinh không tồn tại.");
+  }
+  const recordsById = new Map(records.map((record: any) => [record.id, record]));
+  return selections.map((selection) => {
+    const record = recordsById.get(selection.pricingId) as {
+      id: string;
+      code: string;
+      name: string;
+      price: string;
+    } | undefined;
+    if (!record) throw new ClientRequestError("Một hoặc nhiều dịch vụ phát sinh không tồn tại.");
+    return {
+      pricingId: record.id,
+      code: record.code,
+      name: record.name,
+      price: String(record.price),
+      quantity: selection.quantity,
+      months: selection.months,
+    };
+  });
+}
+
+async function replaceIncidentServices(
+  tx: any,
+  organizationClientId: string,
+  services: OrganizationIncidentServiceSnapshot[],
+) {
+  await tx.delete(organizationClientIncidentServices)
+    .where(eq(organizationClientIncidentServices.organizationClientId, organizationClientId));
+  if (!services.length) return;
+  await tx.insert(organizationClientIncidentServices).values(services.map((service, index) => ({
+    organizationClientId,
+    pricingId: service.pricingId,
+    code: service.code,
+    name: service.name,
+    price: service.price,
+    quantity: String(service.quantity),
+    months: service.months,
+    sortOrder: index,
+  })));
+}
+
+async function getIncidentServices(
+  executor: any,
+  organizationClientId: string,
+): Promise<OrganizationIncidentServiceSnapshot[]> {
+  try {
+    const rows = await executor.select().from(organizationClientIncidentServices)
+      .where(eq(organizationClientIncidentServices.organizationClientId, organizationClientId))
+      .orderBy(asc(organizationClientIncidentServices.sortOrder), asc(organizationClientIncidentServices.createdAt));
+    return rows.map((row: any) => ({
+      pricingId: row.pricingId,
+      code: row.code,
+      name: row.name,
+      price: String(row.price),
+      quantity: Number(row.quantity),
+      months: Number(row.months),
+    }));
+  } catch (error: any) {
+    if (error?.code === "42P01") return [];
+    throw error;
+  }
+}
+
+function isIncidentServiceTableMissing(error: any) {
+  return error?.code === "42P01" &&
+    String(error?.message || "").includes("organization_client_incident_services");
 }
 
 function visibleConditions(req: any, permissions: any) {
@@ -326,6 +421,7 @@ export function registerOrganizationClientRoutes(app: Express) {
       if (!recordIsInScope(req, permissions, record, locationIds)) return res.status(404).json({ message: "Không tìm thấy khách hàng tổ chức." });
       return res.json({
         ...record,
+        incidentServices: await getIncidentServices(db, record.id),
         locationIds: req.isSuperAdmin ? locationIds : locationIds.filter((id) => canAccessLocation(req, id)),
       });
     } catch (error) {
@@ -349,6 +445,7 @@ export function registerOrganizationClientRoutes(app: Express) {
           ? data.code?.trim()
           : await allocateCode(tx, prefix);
         if (!code) throw new ClientRequestError("Mã khách hàng là bắt buộc.");
+        const incidentServices = await validateIncidentServices(tx, data.incidentServices);
         const [record] = await tx.insert(organizationClients).values({
           classification: data.classification,
           code,
@@ -373,11 +470,17 @@ export function registerOrganizationClientRoutes(app: Express) {
           organizationClientId: record.id,
           locationId: location.id,
         })));
-        return record;
+        if (incidentServices.length) {
+          await replaceIncidentServices(tx, record.id, incidentServices);
+        }
+        return { ...record, incidentServices };
       });
       return res.status(201).json({ ...created, locationIds: data.locationIds });
     } catch (error: any) {
       if (error?.code === "23505") return res.status(409).json({ message: "Mã khách hàng đã tồn tại." });
+      if (isIncidentServiceTableMissing(error)) {
+        return res.status(503).json({ message: "Cần đồng bộ cấu trúc dữ liệu dịch vụ phát sinh trước khi lưu hồ sơ." });
+      }
       console.error("[OrganizationClients] create failed", error);
       if (error instanceof ClientRequestError) return res.status(400).json({ message: error.message });
       return res.status(500).json({ message: "Không thể tạo khách hàng tổ chức." });
@@ -413,6 +516,9 @@ export function registerOrganizationClientRoutes(app: Express) {
         if (data.additionalModuleIds !== undefined) {
           patch.additionalModuleIds = await validateAdditionalModuleIds(tx, data.additionalModuleIds);
         }
+        const incidentServices = data.incidentServices !== undefined
+          ? await validateIncidentServices(tx, data.incidentServices)
+          : [];
         if (data.startDate !== undefined || data.durationMonths !== undefined) {
           patch.endDate = addCalendarMonths(data.startDate ?? old.startDate, data.durationMonths ?? old.durationMonths);
         }
@@ -439,17 +545,24 @@ export function registerOrganizationClientRoutes(app: Express) {
             locationId,
           })));
         }
-        return { updated, locationIds: storedLocationIds };
+        if (data.incidentServices !== undefined) {
+          await replaceIncidentServices(tx, old.id, incidentServices);
+        }
+        return { updated, locationIds: storedLocationIds, incidentServices };
       });
       if ("missing" in result) return res.status(404).json({ message: "Không tìm thấy khách hàng tổ chức." });
       return res.json({
         ...result.updated,
+        incidentServices: result.incidentServices,
         locationIds: req.isSuperAdmin
           ? result.locationIds
           : result.locationIds.filter((id: string) => canAccessLocation(req, id)),
       });
     } catch (error: any) {
       if (error?.code === "23505") return res.status(409).json({ message: "Mã khách hàng đã tồn tại." });
+      if (isIncidentServiceTableMissing(error)) {
+        return res.status(503).json({ message: "Cần đồng bộ cấu trúc dữ liệu dịch vụ phát sinh trước khi lưu hồ sơ." });
+      }
       console.error("[OrganizationClients] update failed", error);
       if (error instanceof ClientRequestError) return res.status(400).json({ message: error.message });
       return res.status(500).json({ message: "Không thể cập nhật khách hàng." });

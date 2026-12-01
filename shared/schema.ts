@@ -4038,6 +4038,15 @@ export type DatabaseRestore = typeof databaseRestores.$inferSelect;
 
 // Independent CRM records for organization accounts; these do not share
 // storage with student/customer records.
+export type OrganizationIncidentServiceSnapshot = {
+  pricingId: string;
+  code: string;
+  name: string;
+  price: string;
+  quantity: number;
+  months: number;
+};
+
 export const organizationClients = pgTable("organization_clients", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   classification: varchar("classification", { length: 20 }).notNull(),
@@ -4093,6 +4102,23 @@ export const organizationPricingCatalog = pgTable("organization_pricing_catalog"
 }, (table) => ({
   categoryCodeUnique: unique("organization_pricing_category_code_unique").on(table.category, table.code),
   categoryIdx: index("organization_pricing_category_idx").on(table.category),
+}));
+
+export const organizationClientIncidentServices = pgTable("organization_client_incident_services", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationClientId: uuid("organization_client_id").notNull().references(() => organizationClients.id, { onDelete: "cascade" }),
+  pricingId: uuid("pricing_id").notNull().references(() => organizationPricingCatalog.id),
+  code: varchar("code", { length: 100 }).notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  price: numeric("price", { precision: 14, scale: 2 }).notNull(),
+  quantity: numeric("quantity", { precision: 14, scale: 4 }).notNull(),
+  months: integer("months").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  clientPricingUnique: unique("organization_client_incident_services_client_pricing_unique")
+    .on(table.organizationClientId, table.pricingId),
+  clientIdx: index("organization_client_incident_services_client_idx").on(table.organizationClientId),
 }));
 
 // Deployment-only migration ledger; application features do not read or write this table.

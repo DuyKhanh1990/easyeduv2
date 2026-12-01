@@ -22,6 +22,14 @@ import { cn } from "@/lib/utils";
 import { OrganizationSectionNav } from "./OrganizationSectionNav";
 
 type Classification = "center" | "business" | "";
+type SelectedIncidentService = {
+  pricingId: string;
+  code: string;
+  name: string;
+  price: string;
+  quantity: string;
+  months: string;
+};
 type FormData = {
   locationIds: string[];
   classification: Classification;
@@ -36,12 +44,17 @@ type FormData = {
   durationMonths: number | null;
   servicePackage: string;
   additionalModuleIds: string[];
+  incidentServices: SelectedIncidentService[];
   internalNote: string;
   salesStaffIds: string[];
   managerStaffIds: string[];
 };
-type ClientRecord = FormData & {
+type ClientRecord = Omit<FormData, "incidentServices"> & {
   id: string | number;
+  incidentServices?: Array<Omit<SelectedIncidentService, "quantity" | "months"> & {
+    quantity: string | number;
+    months: string | number;
+  }>;
   accountStatus?: "active" | "suspended";
   codeManuallyEdited?: boolean;
   endDate?: string;
@@ -55,11 +68,11 @@ type ServicePackageOption = {
   code: string;
   name: string;
   price: string | number;
-  billingType: "one_time" | "annual";
+  billingType: "one_time" | "monthly" | "annual";
 };
 const emptyForm: FormData = {
   locationIds: [], classification: "", code: "", name: "", domain: "", status: "Đang hoạt động",
-  contactName: "", phone: "", email: "", startDate: "", durationMonths: null, servicePackage: "", additionalModuleIds: [], internalNote: "",
+  contactName: "", phone: "", email: "", startDate: "", durationMonths: null, servicePackage: "", additionalModuleIds: [], incidentServices: [], internalNote: "",
   salesStaffIds: [], managerStaffIds: [],
 };
 const tabs = [
@@ -119,6 +132,14 @@ function DateTextInput({ value, onChange, className }: { value: string; onChange
   />;
 }
 function monthLabel(months: number) { return months === 12 ? "12 tháng (1 năm)" : `${months} tháng`; }
+function multiplierOrOne(value: string) {
+  if (value.trim() === "") return 1;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function formatVnd(value: string | number) {
+  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(Number(value) || 0) + " ₫";
+}
 function unwrapList(payload: any): ClientRecord[] {
   const list = Array.isArray(payload) ? payload : payload?.records ?? payload?.data?.records ?? payload?.data ?? [];
   return Array.isArray(list) ? list : [];
@@ -292,7 +313,7 @@ function AdditionalModulesPicker({
   if (!safeOptions.length) return <div className="rounded-xl border border-dashed border-slate-300 px-3 py-5 text-center text-sm text-slate-500">Chưa có module lẻ trong cấu hình bảng giá.</div>;
 
   return <div className="max-h-[38vh] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-2">
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-3 gap-2">
       {safeOptions.map((option) => {
         const checked = value.includes(option.id);
         const checkboxId = `additional-module-${option.id}`;
@@ -357,6 +378,8 @@ export function OrganizationCustomersPage() {
   const [locationId, setLocationId] = useState("all");
   const [tab, setTab] = useState<string>("all");
   const [form, setForm] = useState<FormData>(emptyForm);
+  const [incidentServiceToAddId, setIncidentServiceToAddId] = useState("");
+  const [incidentServicesTouched, setIncidentServicesTouched] = useState(false);
   const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
   const [formMessage, setFormMessage] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -386,6 +409,17 @@ export function OrganizationCustomersPage() {
     queryFn: async () => {
       const response = await fetch("/api/organization-pricing?category=module", { credentials: "include" });
       if (!response.ok) throw new Error("Không tải được danh sách module lẻ.");
+      const payload = await response.json();
+      return Array.isArray(payload?.records) ? payload.records : [];
+    },
+  });
+  const incidentServicesQuery = useQuery<ServicePackageOption[]>({
+    queryKey: ["/api/organization-pricing", "incident", "select-options"],
+    enabled: formOpen,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const response = await fetch("/api/organization-pricing?category=incident", { credentials: "include" });
+      if (!response.ok) throw new Error("Không tải được danh sách dịch vụ phát sinh.");
       const payload = await response.json();
       return Array.isArray(payload?.records) ? payload.records : [];
     },
@@ -450,10 +484,21 @@ export function OrganizationCustomersPage() {
         salesStaffIds: client.salesStaffIds ?? [],
         managerStaffIds: client.managerStaffIds ?? [],
         additionalModuleIds: Array.isArray(client.additionalModuleIds) ? client.additionalModuleIds : [],
+        incidentServices: Array.isArray(client.incidentServices)
+          ? client.incidentServices.map((item) => ({
+            pricingId: item.pricingId,
+            code: item.code,
+            name: item.name,
+            price: String(item.price),
+            quantity: String(item.quantity ?? ""),
+            months: String(item.months ?? ""),
+          }))
+          : [],
         classification: client.classification ?? "",
         durationMonths: client.durationMonths ? Number(client.durationMonths) : null,
         status: client.accountStatus === "suspended" ? "Tạm ngưng" : "Đang hoạt động",
       });
+      setIncidentServicesTouched(false);
       setCodeManuallyEdited(Boolean(client.codeManuallyEdited));
     }
   }, [detailQuery.data, formOpen, formMode]);
@@ -475,6 +520,13 @@ export function OrganizationCustomersPage() {
         durationMonths: form.durationMonths ? Number(form.durationMonths) : null,
         servicePackage: form.servicePackage,
         additionalModuleIds: form.additionalModuleIds,
+        ...(formMode === "create" || incidentServicesTouched ? {
+          incidentServices: form.incidentServices.map((item) => ({
+            pricingId: item.pricingId,
+            quantity: multiplierOrOne(item.quantity),
+            months: multiplierOrOne(item.months),
+          })),
+        } : {}),
         internalNote: form.internalNote,
         salesStaffIds: form.salesStaffIds ?? [],
         managerStaffIds: form.managerStaffIds ?? [],
@@ -527,14 +579,31 @@ export function OrganizationCustomersPage() {
   });
 
   const openCreate = () => {
-    setForm(emptyForm); setFormMessage(""); setCodeManuallyEdited(false); setActiveId(null); setFormMode("create"); setFormOpen(true);
+    setForm(emptyForm); setFormMessage(""); setCodeManuallyEdited(false); setIncidentServiceToAddId(""); setIncidentServicesTouched(false); setActiveId(null); setFormMode("create"); setFormOpen(true);
   };
   const openEdit = (record: ClientRecord) => {
-    setActiveId(record.id); setFormMessage(""); setFormMode("edit"); setFormOpen(true);
+    setIncidentServiceToAddId(""); setIncidentServicesTouched(false); setActiveId(record.id); setFormMessage(""); setFormMode("edit"); setFormOpen(true);
   };
   const openView = (record: ClientRecord) => { setActiveId(record.id); setViewOpen(true); };
   const update = <K extends keyof FormData>(key: K, value: FormData[K]) => {
     setForm((current) => ({ ...current, [key]: value })); setFormMessage("");
+  };
+  const addIncidentService = (pricingId: string) => {
+    const option = incidentServicesQuery.data?.find((item) => item.id === pricingId);
+    if (!option || form.incidentServices.some((item) => item.pricingId === pricingId)) {
+      setIncidentServiceToAddId("");
+      return;
+    }
+    update("incidentServices", [...form.incidentServices, {
+      pricingId: option.id,
+      code: option.code,
+      name: option.name,
+      price: String(option.price),
+      quantity: "",
+      months: "",
+    }]);
+    setIncidentServicesTouched(true);
+    setIncidentServiceToAddId("");
   };
   const computed = useMemo(() => {
     const start = parseDate(form.startDate);
@@ -552,12 +621,21 @@ export function OrganizationCustomersPage() {
     const modulesTotal = (additionalModulesQuery.data ?? [])
       .filter((option) => selectedModules.has(option.id))
       .reduce((total, option) => total + (Number(option.price) || 0), 0);
-    return (Number(selectedServicePackage?.price) || 0) + modulesTotal;
+    const incidentServicesTotal = form.incidentServices.reduce((total, item) => {
+      const currentCatalogPrice = incidentServicesQuery.data?.find((option) => option.id === item.pricingId)?.price;
+      const price = Number(currentCatalogPrice ?? item.price) || 0;
+      const quantity = multiplierOrOne(item.quantity);
+      const months = multiplierOrOne(item.months);
+      return total + price * quantity * months;
+    }, 0);
+    return (Number(selectedServicePackage?.price) || 0) + modulesTotal + incidentServicesTotal;
   }, [
     servicePackagesQuery.data,
     additionalModulesQuery.data,
+    incidentServicesQuery.data,
     form.servicePackage,
     form.additionalModuleIds,
+    form.incidentServices,
   ]);
   const formattedTotalPackagePrice = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 })
     .format(totalPackagePrice);
@@ -569,6 +647,14 @@ export function OrganizationCustomersPage() {
     if (!form.name.trim()) { setFormMessage("Vui lòng nhập tên tổ chức."); return; }
     if (!form.startDate) { setFormMessage("Chọn ngày bắt đầu sử dụng."); return; }
     if (!form.durationMonths) { setFormMessage("Chọn tháng sử dụng."); return; }
+    if (form.incidentServices.some((item) => {
+      const quantity = multiplierOrOne(item.quantity);
+      const months = multiplierOrOne(item.months);
+      return !Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(months) || months <= 0;
+    })) {
+      setFormMessage("Số lượng và số tháng của dịch vụ phát sinh phải lớn hơn 0; số tháng là số nguyên.");
+      return;
+    }
     saveMutation.mutate();
   };
   const recordLocations = (record: ClientRecord) => record.locationNames?.join(", ") || record.locations?.map((loc: { id?: string | number; name?: string }) => loc.name).filter(Boolean).join(", ") || locations.filter((loc: { id: string; name: string }) => record.locationIds?.map(String).includes(loc.id)).map((loc: { id: string; name: string }) => loc.name).join(", ") || "—";
@@ -641,7 +727,7 @@ export function OrganizationCustomersPage() {
       </section>
     </div>
 
-    <Dialog open={formOpen} onOpenChange={setFormOpen}><DialogContent className="flex h-[90vh] max-h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-0 overflow-hidden rounded-2xl border-slate-200 bg-white p-0 shadow-2xl">
+    <Dialog open={formOpen} onOpenChange={setFormOpen}><DialogContent className="flex h-[90vh] max-h-[90vh] w-[99vw] max-w-[99vw] flex-col gap-0 overflow-hidden rounded-2xl border-slate-200 bg-white p-0 shadow-2xl">
       <div className="shrink-0 border-b border-slate-100 px-5 py-5 pr-14 sm:px-9 sm:py-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
@@ -651,11 +737,11 @@ export function OrganizationCustomersPage() {
           <div className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 sm:min-w-[260px] sm:text-right">
             <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-800">Tổng cộng</div>
             <div className="mt-0.5 text-lg font-bold tabular-nums text-emerald-950">{formattedTotalPackagePrice} VNĐ</div>
-            <div className="text-[11px] text-emerald-800">Gói dịch vụ + module lẻ</div>
+            <div className="text-[11px] text-emerald-800">Gói chính + module + phát sinh</div>
           </div>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-9 sm:py-6"><div className="grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(320px,1.1fr)]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-6"><div className="grid grid-cols-1 gap-x-5 gap-y-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(400px,1.3fr)]">
         <div className="space-y-4 lg:col-span-2">
           <FormSection number="01" title="Thông tin Trung tâm/Doanh nghiệp" description="Thông tin nhận diện và trạng thái hồ sơ." icon={Building2} tone="blue">
             <div className="grid grid-cols-1 gap-x-5 gap-y-5 lg:grid-cols-2">
@@ -688,7 +774,7 @@ export function OrganizationCustomersPage() {
             </FormSection>
           </div>
         </div>
-        <FormSection number="04" title="Gói dịch vụ" description="Gói chính và các module bổ sung." icon={PackageCheck} tone="emerald">
+        <FormSection number="04" title="Gói dịch vụ" description="Gói chính, module bổ sung và dịch vụ phát sinh." icon={PackageCheck} tone="emerald">
           <div className="space-y-5">
             <Field label="Gói dịch vụ">
               <ServicePackagePicker
@@ -709,6 +795,101 @@ export function OrganizationCustomersPage() {
                 onChange={(ids) => update("additionalModuleIds", ids)}
               />
             </Field>
+            <Field label="Gói phát sinh" hint="Chọn dịch vụ; số lượng hoặc số tháng để trống sẽ tính là 1.">
+              <Select
+                value={incidentServiceToAddId}
+                onValueChange={addIncidentService}
+                disabled={incidentServicesQuery.isLoading || incidentServicesQuery.isError || !(incidentServicesQuery.data?.length)}
+              >
+                <SelectTrigger className="h-11 rounded-xl border-slate-200 bg-slate-50/80 px-3.5 text-sm">
+                  <SelectValue placeholder={incidentServicesQuery.isLoading ? "Đang tải dịch vụ..." : "Chọn dịch vụ phát sinh"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {(incidentServicesQuery.data ?? [])
+                    .filter((option) => !form.incidentServices.some((item) => item.pricingId === option.id))
+                    .map((option) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {option.name} · {formatVnd(option.price)}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              {incidentServicesQuery.isError && <p className="text-xs text-rose-700">Không tải được danh sách dịch vụ phát sinh.</p>}
+              {!incidentServicesQuery.isLoading && !incidentServicesQuery.isError && !incidentServicesQuery.data?.length && (
+                <p className="text-xs text-slate-500">Chưa có dịch vụ phát sinh trong cấu hình bảng giá.</p>
+              )}
+              {form.incidentServices.length > 0 ? (
+                <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <Table className="min-w-[520px] text-xs" containerClassName="w-full">
+                    <TableHeader>
+                      <TableRow className="bg-slate-50 hover:bg-slate-50">
+                        <TableHead className="w-10 px-2 py-2 text-[10px] font-bold uppercase text-slate-500">STT</TableHead>
+                        <TableHead className="min-w-[135px] px-2 py-2 text-[10px] font-bold uppercase text-slate-500">Tên gói phát sinh</TableHead>
+                        <TableHead className="w-[74px] px-2 py-2 text-[10px] font-bold uppercase text-slate-500">Số lượng</TableHead>
+                        <TableHead className="w-[74px] px-2 py-2 text-[10px] font-bold uppercase text-slate-500">Số tháng</TableHead>
+                        <TableHead className="min-w-[105px] px-2 py-2 text-right text-[10px] font-bold uppercase text-slate-500">Thành tiền</TableHead>
+                        <TableHead className="w-9 px-1 py-2" />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {form.incidentServices.map((item, index) => {
+                        const currentPrice = incidentServicesQuery.data?.find((option) => option.id === item.pricingId)?.price;
+                        const unitPrice = Number(currentPrice ?? item.price) || 0;
+                        const lineTotal = unitPrice * multiplierOrOne(item.quantity) * multiplierOrOne(item.months);
+                        return (
+                          <TableRow key={item.pricingId} className="align-middle">
+                            <TableCell className="px-2 py-2 text-slate-500">{index + 1}</TableCell>
+                            <TableCell className="px-2 py-2">
+                              <div className="font-semibold text-slate-800">{item.name}</div>
+                              <div className="mt-0.5 text-[10px] text-slate-500">{item.code} · {formatVnd(unitPrice)}</div>
+                            </TableCell>
+                            <TableCell className="px-1 py-2">
+                              <Input
+                                aria-label={`Số lượng ${item.name}`}
+                                type="number"
+                                min="1"
+                                step="any"
+                                value={item.quantity}
+                                onChange={(event) => {
+                                  setIncidentServicesTouched(true);
+                                  update("incidentServices", form.incidentServices.map((current) => current.pricingId === item.pricingId ? { ...current, quantity: event.target.value } : current));
+                                }}
+                                className="h-9 rounded-lg px-2 text-xs"
+                              />
+                            </TableCell>
+                            <TableCell className="px-1 py-2">
+                              <Input
+                                aria-label={`Số tháng ${item.name}`}
+                                type="number"
+                                min="1"
+                                step="1"
+                                value={item.months}
+                                onChange={(event) => {
+                                  setIncidentServicesTouched(true);
+                                  update("incidentServices", form.incidentServices.map((current) => current.pricingId === item.pricingId ? { ...current, months: event.target.value } : current));
+                                }}
+                                className="h-9 rounded-lg px-2 text-xs"
+                              />
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap px-2 py-2 text-right font-bold tabular-nums text-slate-900">{formatVnd(lineTotal)}</TableCell>
+                            <TableCell className="px-1 py-2">
+                              <Button type="button" variant="ghost" size="icon" aria-label={`Bỏ ${item.name}`} className="h-8 w-8 text-slate-400 hover:text-rose-700" onClick={() => {
+                                setIncidentServicesTouched(true);
+                                update("incidentServices", form.incidentServices.filter((current) => current.pricingId !== item.pricingId));
+                              }}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <p className="mt-2 rounded-lg border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-500">Chưa chọn gói phát sinh.</p>
+              )}
+            </Field>
           </div>
         </FormSection>
         <FormSection number="05" title="Ghi chú nội bộ" description="Thông tin riêng dành cho đội ngũ quản trị." icon={FileText} tone="slate" className="lg:col-span-3">
@@ -723,7 +904,7 @@ export function OrganizationCustomersPage() {
 
     <Dialog open={viewOpen} onOpenChange={setViewOpen}><DialogContent className="max-h-[calc(100dvh-32px)] w-[calc(100%-24px)] max-w-2xl overflow-y-auto rounded-2xl border-slate-200"><DialogHeader><p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-700">Hồ sơ tổ chức</p><DialogTitle className="text-2xl font-bold text-slate-900">{detail?.name || "Chi tiết tổ chức"}</DialogTitle><DialogDescription>{detail?.code || "Thông tin hồ sơ và thời hạn dịch vụ"}</DialogDescription></DialogHeader>
       {detailQuery.isLoading ? <div className="space-y-3 py-4">{[1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded-lg bg-slate-100" />)}</div> : detailQuery.isError ? <div className="rounded-lg bg-rose-50 p-4 text-sm text-rose-800">{getErrorMessage(detailQuery.error)} <Button variant="outline" size="sm" className="ml-2" onClick={() => detailQuery.refetch()}>Thử lại</Button></div> : detail && <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-2">{[
-          ["Phân loại", detail.classification === "center" ? "Trung tâm" : "Doanh nghiệp"], ["Cơ sở", recordLocations(detail)], ["Domain", detail.domain], ["Trạng thái", detail.accountStatus === "suspended" ? "Tạm ngưng" : "Đang hoạt động"], ["Người liên hệ", detail.contactName], ["Số điện thoại", detail.phone], ["Email", detail.email], ["Ngày bắt đầu", displayDate(detail.startDate)], ["Ngày kết thúc", displayDate(detail.endDate || (parseDate(detail.startDate) && detail.durationMonths ? dateString(addMonths(parseDate(detail.startDate)!, Number(detail.durationMonths))) : ""))], ["Thời hạn", detail.durationMonths ? monthLabel(Number(detail.durationMonths)) : "—"], ["Sales bởi", staffName(detail.salesStaffIds)], ["Quản lý bởi", staffName(detail.managerStaffIds)], ["Gói dịch vụ", detail.servicePackage], ["Ghi chú", detail.internalNote],
+          ["Phân loại", detail.classification === "center" ? "Trung tâm" : "Doanh nghiệp"], ["Cơ sở", recordLocations(detail)], ["Domain", detail.domain], ["Trạng thái", detail.accountStatus === "suspended" ? "Tạm ngưng" : "Đang hoạt động"], ["Người liên hệ", detail.contactName], ["Số điện thoại", detail.phone], ["Email", detail.email], ["Ngày bắt đầu", displayDate(detail.startDate)], ["Ngày kết thúc", displayDate(detail.endDate || (parseDate(detail.startDate) && detail.durationMonths ? dateString(addMonths(parseDate(detail.startDate)!, Number(detail.durationMonths))) : ""))], ["Thời hạn", detail.durationMonths ? monthLabel(Number(detail.durationMonths)) : "—"], ["Sales bởi", staffName(detail.salesStaffIds)], ["Quản lý bởi", staffName(detail.managerStaffIds)], ["Gói dịch vụ", detail.servicePackage], ["Gói phát sinh", detail.incidentServices?.length ? detail.incidentServices.map((item, index) => `${index + 1}. ${item.name} × ${Number(item.quantity)} × ${Number(item.months)} tháng = ${formatVnd(Number(item.price) * Number(item.quantity) * Number(item.months))}`).join("\n") : "—"], ["Ghi chú", detail.internalNote],
       ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-100 bg-slate-50/70 p-3"><div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{value || "—"}</div></div>)}</div>}
       <DialogFooter><Button variant="outline" onClick={() => setViewOpen(false)}>Đóng</Button></DialogFooter>
     </DialogContent></Dialog>
