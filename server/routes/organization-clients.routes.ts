@@ -26,6 +26,7 @@ const clientSchema = z.object({
   startDate: z.string().date(),
   durationMonths: z.number().int().positive().max(1200),
   servicePackage: z.string().nullable().optional(),
+  additionalModuleIds: z.array(z.string().uuid()).max(100).optional(),
   internalNote: z.string().nullable().optional(),
   salesStaffIds: z.array(z.string().uuid()).optional(),
   managerStaffIds: z.array(z.string().uuid()).optional(),
@@ -116,6 +117,22 @@ async function validateStaffIds(tx: any, staffIds: string[] | undefined) {
   if (uniqueIds.length !== staffIds.length) throw new ClientRequestError("Danh sách nhân sự bị trùng.");
   const rows = await tx.select({ id: staff.id }).from(staff).where(inArray(staff.id, uniqueIds));
   if (rows.length !== uniqueIds.length) throw new ClientRequestError("Một hoặc nhiều nhân sự không tồn tại.");
+  return uniqueIds;
+}
+
+async function validateAdditionalModuleIds(tx: any, moduleIds: string[] | undefined) {
+  if (!moduleIds?.length) return [];
+  const uniqueIds = [...new Set(moduleIds)];
+  if (uniqueIds.length !== moduleIds.length) throw new ClientRequestError("Danh sách gói bổ sung bị trùng.");
+  const rows = await tx.select({ id: organizationPricingCatalog.id })
+    .from(organizationPricingCatalog)
+    .where(and(
+      eq(organizationPricingCatalog.category, "module"),
+      inArray(organizationPricingCatalog.id, uniqueIds),
+    ));
+  if (rows.length !== uniqueIds.length) {
+    throw new ClientRequestError("Một hoặc nhiều gói bổ sung không tồn tại.");
+  }
   return uniqueIds;
 }
 
@@ -345,6 +362,7 @@ export function registerOrganizationClientRoutes(app: Express) {
           durationMonths: data.durationMonths,
           endDate: addCalendarMonths(data.startDate, data.durationMonths),
           servicePackage: data.servicePackage ?? null,
+          additionalModuleIds: await validateAdditionalModuleIds(tx, data.additionalModuleIds),
           internalNote: data.internalNote ?? null,
           salesStaffIds: await validateStaffIds(tx, data.salesStaffIds),
           managerStaffIds: await validateStaffIds(tx, data.managerStaffIds),
@@ -392,6 +410,9 @@ export function registerOrganizationClientRoutes(app: Express) {
         }
         if (data.salesStaffIds !== undefined) patch.salesStaffIds = await validateStaffIds(tx, data.salesStaffIds);
         if (data.managerStaffIds !== undefined) patch.managerStaffIds = await validateStaffIds(tx, data.managerStaffIds);
+        if (data.additionalModuleIds !== undefined) {
+          patch.additionalModuleIds = await validateAdditionalModuleIds(tx, data.additionalModuleIds);
+        }
         if (data.startDate !== undefined || data.durationMonths !== undefined) {
           patch.endDate = addCalendarMonths(data.startDate ?? old.startDate, data.durationMonths ?? old.durationMonths);
         }

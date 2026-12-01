@@ -4052,6 +4052,7 @@ export const organizationClients = pgTable("organization_clients", {
   durationMonths: integer("duration_months").notNull(),
   endDate: date("end_date").notNull(),
   servicePackage: text("service_package"),
+  additionalModuleIds: jsonb("additional_module_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   internalNote: text("internal_note"),
   salesStaffIds: jsonb("sales_staff_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   managerStaffIds: jsonb("manager_staff_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
