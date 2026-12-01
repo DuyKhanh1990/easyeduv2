@@ -622,7 +622,11 @@ export function registerStudentsRoutes(app: Express): void {
               case "sale": return student.salesByList?.map((row: any) => row.fullName).filter(Boolean).join("; ") || "";
               case "manager": return student.managedByList?.map((row: any) => row.fullName).filter(Boolean).join("; ") || "";
               case "teacher": return student.teacherList?.map((row: any) => row.fullName).filter(Boolean).join("; ") || "";
-              case "classes": return (student.classDetails || []).map((row: any) => `${row.className}${row.studentStatus ? ` (${row.studentStatus})` : ""}`).join("; ");
+              case "classes": return (student.classDetails || []).map((row: any) =>
+                row.studentStatus && row.studentStatus !== "Không xác định"
+                  ? `${row.className} (${row.studentStatus})`
+                  : row.className
+              ).join("; ");
               case "accountStatus": return student.accountStatus || "Hoạt động";
               case "learningStatus": return labels[(statuses as any)?.[student.id]] || (statuses as any)?.[student.id] || "";
               case "address": return student.address || "";
