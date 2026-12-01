@@ -4080,11 +4080,11 @@ export const organizationClientLocations = pgTable("organization_client_location
 
 export const organizationPricingCatalog = pgTable("organization_pricing_catalog", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  category: varchar("category", { length: 20 }).notNull(), // shared, module
+  category: varchar("category", { length: 20 }).notNull(), // shared, module, incident
   code: varchar("code", { length: 100 }).notNull(),
   name: varchar("name", { length: 255 }).notNull(),
   price: numeric("price", { precision: 14, scale: 2 }).notNull(),
-  billingType: varchar("billing_type", { length: 20 }).notNull(), // one_time, annual
+  billingType: varchar("billing_type", { length: 20 }).notNull(), // one_time, monthly, annual
   notes: text("notes"),
   createdBy: uuid("created_by").references(() => users.id),
   updatedBy: uuid("updated_by").references(() => users.id),

@@ -39,13 +39,13 @@ const renewSchema = z.object({
   durationMonths: z.number().int().positive().max(1200),
 }).strict();
 
-const pricingCategorySchema = z.enum(["shared", "module"]);
+const pricingCategorySchema = z.enum(["shared", "module", "incident"]);
 const pricingCatalogSchema = z.object({
   category: pricingCategorySchema,
   code: z.string().trim().min(1).max(100),
   name: z.string().trim().min(1).max(255),
   price: z.coerce.number().finite().min(0).max(999999999999.99),
-  billingType: z.enum(["one_time", "annual"]),
+  billingType: z.enum(["one_time", "monthly", "annual"]),
   notes: z.string().trim().max(5000).nullable().optional(),
 }).strict();
 
@@ -208,7 +208,7 @@ export function registerOrganizationClientRoutes(app: Express) {
       if (!permissions.canCreate) return res.status(403).json({ message: "Bạn không có quyền thêm cấu hình bảng giá." });
       const parsed = pricingCatalogSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Thông tin gói dịch vụ hoặc module chưa hợp lệ.", errors: parsed.error.flatten() });
+        return res.status(400).json({ message: "Thông tin cấu hình bảng giá chưa hợp lệ.", errors: parsed.error.flatten() });
       }
       const data = parsed.data;
       const [record] = await db.insert(organizationPricingCatalog).values({

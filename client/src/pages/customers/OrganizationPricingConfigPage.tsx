@@ -13,8 +13,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { OrganizationSectionNav } from "./OrganizationSectionNav";
 
-type PricingCategory = "shared" | "module";
-type BillingType = "one_time" | "annual";
+type PricingCategory = "shared" | "module" | "incident";
+type BillingType = "one_time" | "monthly" | "annual";
 type PricingRecord = {
   id: string;
   category: PricingCategory;
@@ -37,6 +37,11 @@ type PricingForm = {
   notes: string;
 };
 const emptyForm: PricingForm = { code: "", name: "", price: "", billingType: "one_time", notes: "" };
+const categoryLabel: Record<PricingCategory, string> = {
+  shared: "gói dịch vụ chung",
+  module: "module lẻ",
+  incident: "dịch vụ phát sinh",
+};
 const inputClass = "h-10 rounded-lg border-slate-200 bg-slate-50/70 text-sm focus-visible:bg-white";
 const currencyFormatter = new Intl.NumberFormat("vi-VN", {
   style: "currency",
@@ -67,6 +72,7 @@ function PricingCategoryPanel({
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const queryKey = ["/api/organization-pricing", category];
+  const itemLabel = categoryLabel[category];
 
   const listQuery = useQuery<PricingListResponse>({
     queryKey,
@@ -97,7 +103,7 @@ function PricingCategoryPanel({
       queryClient.invalidateQueries({ queryKey: ["/api/organization-pricing"] });
       setDialogOpen(false);
       setForm(emptyForm);
-      toast({ title: "Đã lưu", description: `Đã thêm ${category === "shared" ? "gói dịch vụ chung" : "module lẻ"}.` });
+      toast({ title: "Đã lưu", description: `Đã thêm ${itemLabel}.` });
     },
     onError: (error) => toast({
       title: "Không lưu được",
@@ -150,8 +156,8 @@ function PricingCategoryPanel({
               <Icon className="h-5 w-5" />
             </div>
             <h3 className="text-sm font-semibold text-slate-800">Chưa có cấu hình</h3>
-            <p className="mt-1 max-w-md text-sm text-slate-500">
-              Thêm mục đầu tiên vào danh mục {category === "shared" ? "gói dịch vụ chung" : "module lẻ"}.
+              <p className="mt-1 max-w-md text-sm text-slate-500">
+               Thêm mục đầu tiên vào danh mục {itemLabel}.
             </p>
           </div>
         ) : (
@@ -174,7 +180,7 @@ function PricingCategoryPanel({
                     {currencyFormatter.format(Number(record.price))}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
-                    {record.billingType === "annual" ? "Hàng năm" : "1 lần"}
+                    {record.billingType === "annual" ? "Hàng năm" : record.billingType === "monthly" ? "Hàng tháng" : "1 lần"}
                   </TableCell>
                   <TableCell className="min-w-[180px] max-w-[360px] whitespace-normal text-slate-600">
                     {record.notes || "—"}
@@ -195,8 +201,12 @@ function PricingCategoryPanel({
       }}>
         <DialogContent className="max-w-lg rounded-2xl">
           <DialogHeader>
-            <DialogTitle>{category === "shared" ? "Thêm gói dịch vụ chung" : "Thêm module lẻ"}</DialogTitle>
-            <DialogDescription>Thông tin sẽ được lưu riêng trong danh mục bảng giá tổ chức.</DialogDescription>
+            <DialogTitle>Thêm {itemLabel}</DialogTitle>
+            <DialogDescription>
+              {category === "incident"
+                ? "Ví dụ: thêm dung lượng, thêm người dùng hoặc dịch vụ phát sinh khác."
+                : "Thông tin sẽ được lưu riêng trong danh mục bảng giá tổ chức."}
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-1.5">
@@ -207,7 +217,8 @@ function PricingCategoryPanel({
             <div className="space-y-1.5">
               <Label htmlFor={`pricing-name-${category}`}>Tên <span className="text-rose-600">*</span></Label>
               <Input id={`pricing-name-${category}`} className={inputClass} maxLength={255} required value={form.name}
-                onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Tên gói dịch vụ hoặc module" />
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                placeholder={category === "incident" ? "Ví dụ: Thêm dung lượng, Thêm user" : "Tên gói dịch vụ hoặc module"} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -221,6 +232,7 @@ function PricingCategoryPanel({
                   <SelectTrigger className={inputClass}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="one_time">1 lần</SelectItem>
+                    {category === "incident" && <SelectItem value="monthly">Hàng tháng</SelectItem>}
                     <SelectItem value="annual">Hàng năm</SelectItem>
                   </SelectContent>
                 </Select>
@@ -259,7 +271,7 @@ export function OrganizationPricingConfigPage() {
             Cấu hình Bảng giá
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-500">
-            Quản lý riêng gói dịch vụ chung và module lẻ dành cho Trung tâm/Doanh nghiệp.
+            Quản lý gói dịch vụ chung, module lẻ và dịch vụ phát sinh dành cho Trung tâm/Doanh nghiệp.
           </p>
         </header>
 
@@ -272,6 +284,9 @@ export function OrganizationPricingConfigPage() {
             </TabsTrigger>
             <TabsTrigger value="modules" className="min-h-9 rounded-md px-4 text-sm">
               Module lẻ
+            </TabsTrigger>
+            <TabsTrigger value="incident" className="min-h-9 rounded-md px-4 text-sm">
+              Dịch vụ phát sinh
             </TabsTrigger>
           </TabsList>
 
@@ -290,6 +305,15 @@ export function OrganizationPricingConfigPage() {
               title="Module lẻ"
               description="Các module được cấu hình và quản lý độc lập."
               addLabel="Thêm module lẻ"
+              icon={Boxes}
+            />
+          </TabsContent>
+          <TabsContent value="incident">
+            <PricingCategoryPanel
+              category="incident"
+              title="Dịch vụ phát sinh"
+              description="Các khoản bổ sung như dung lượng, thêm người dùng hoặc dịch vụ khác."
+              addLabel="Thêm dịch vụ"
               icon={Boxes}
             />
           </TabsContent>
