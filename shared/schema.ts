@@ -4061,6 +4061,23 @@ export const organizationClientLocations = pgTable("organization_client_location
   locationIdx: index("organization_client_locations_location_idx").on(table.locationId),
 }));
 
+export const organizationPricingCatalog = pgTable("organization_pricing_catalog", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  category: varchar("category", { length: 20 }).notNull(), // shared, module
+  code: varchar("code", { length: 100 }).notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  price: numeric("price", { precision: 14, scale: 2 }).notNull(),
+  billingType: varchar("billing_type", { length: 20 }).notNull(), // one_time, annual
+  notes: text("notes"),
+  createdBy: uuid("created_by").references(() => users.id),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  categoryCodeUnique: unique("organization_pricing_category_code_unique").on(table.category, table.code),
+  categoryIdx: index("organization_pricing_category_idx").on(table.category),
+}));
+
 // Deployment-only migration ledger; application features do not read or write this table.
 export const deploymentSchemaMigrations = pgTable("deployment_schema_migrations", {
   name: varchar("name", { length: 255 }).primaryKey(),

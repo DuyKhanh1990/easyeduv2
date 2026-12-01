@@ -7,6 +7,7 @@ import {
   locations,
   organizationClientLocations,
   organizationClients,
+  organizationPricingCatalog,
   staff,
 } from "@shared/schema";
 
@@ -35,6 +36,16 @@ const clientSchema = z.object({
 const renewSchema = z.object({
   startDate: z.string().date(),
   durationMonths: z.number().int().positive().max(1200),
+}).strict();
+
+const pricingCategorySchema = z.enum(["shared", "module"]);
+const pricingCatalogSchema = z.object({
+  category: pricingCategorySchema,
+  code: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(255),
+  price: z.coerce.number().finite().min(0).max(999999999999.99),
+  billingType: z.enum(["one_time", "annual"]),
+  notes: z.string().trim().max(5000).nullable().optional(),
 }).strict();
 
 function bangkokToday(): string {
@@ -154,6 +165,53 @@ async function getClientLocationIds(clientId: string) {
 }
 
 export function registerOrganizationClientRoutes(app: Express) {
+  app.get("/api/organization-pricing", async (req: any, res) => {
+    if (req.isStudent) return res.status(403).json({ message: "Tài khoản học viên không được phép truy cập." });
+    try {
+      const permissions = await getPermissions(req);
+      if (!permissions.canView && !permissions.canViewAll) {
+        return res.status(403).json({ message: "Bạn không có quyền xem cấu hình bảng giá tổ chức." });
+      }
+      const parsedCategory = pricingCategorySchema.safeParse(req.query.category);
+      if (!parsedCategory.success) return res.status(400).json({ message: "Nhóm bảng giá không hợp lệ." });
+      const records = await db.select().from(organizationPricingCatalog)
+        .where(eq(organizationPricingCatalog.category, parsedCategory.data))
+        .orderBy(organizationPricingCatalog.code, organizationPricingCatalog.createdAt);
+      return res.json({ records, permissions: { canCreate: permissions.canCreate } });
+    } catch (error) {
+      console.error("[OrganizationPricing] list failed", error);
+      return res.status(500).json({ message: "Không thể tải cấu hình bảng giá." });
+    }
+  });
+
+  app.post("/api/organization-pricing", async (req: any, res) => {
+    if (req.isStudent) return res.status(403).json({ message: "Tài khoản học viên không được phép truy cập." });
+    try {
+      const permissions = await getPermissions(req);
+      if (!permissions.canCreate) return res.status(403).json({ message: "Bạn không có quyền thêm cấu hình bảng giá." });
+      const parsed = pricingCatalogSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Thông tin gói dịch vụ hoặc module chưa hợp lệ.", errors: parsed.error.flatten() });
+      }
+      const data = parsed.data;
+      const [record] = await db.insert(organizationPricingCatalog).values({
+        category: data.category,
+        code: data.code.trim().toUpperCase(),
+        name: data.name.trim(),
+        price: data.price.toFixed(2),
+        billingType: data.billingType,
+        notes: data.notes?.trim() || null,
+        createdBy: req.user.id,
+        updatedBy: req.user.id,
+      }).returning();
+      return res.status(201).json(record);
+    } catch (error: any) {
+      if (error?.code === "23505") return res.status(409).json({ message: "Mã đã tồn tại trong nhóm này." });
+      console.error("[OrganizationPricing] create failed", error);
+      return res.status(500).json({ message: "Không thể lưu cấu hình bảng giá." });
+    }
+  });
+
   app.get("/api/organization-clients/next-code", async (req: any, res) => {
     if (req.isStudent) return res.status(403).json({ message: "Tài khoản học viên không được phép truy cập." });
     try {
