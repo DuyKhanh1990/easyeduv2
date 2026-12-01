@@ -4,17 +4,19 @@ import { db, eq, inArray } from "../storage/base";
 import { invoices, invoiceItems, students } from "../storage/base";
 import { financePromotions, invoicePaymentSchedule } from "@shared/schema";
 import { matbao, type MatBaoAdjustment } from "../lib/matbao.service";
-import { getMatBaoInvoiceQuantity, isCoursePackageType } from "../lib/matbao-invoice-mapping";
+import { getMatBaoInvoiceItemName, getMatBaoInvoiceQuantity, isCoursePackageType } from "../lib/matbao-invoice-mapping";
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 
 const signSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1),
   isPublish: z.boolean(),
+  useNoteAsTuitionItemName: z.boolean().optional().default(false),
 });
 
 const signSchedulesSchema = z.object({
   scheduleIds: z.array(z.string().uuid()).min(1),
   isPublish: z.boolean(),
+  useNoteAsTuitionItemName: z.boolean().optional().default(false),
 });
 
 const configSchema = z.object({
@@ -119,7 +121,7 @@ export function registerEInvoiceRoutes(app: Express) {
     if (!parsed.success) {
       return res.status(400).json({ message: "Dữ liệu gửi không hợp lệ", errors: parsed.error.errors });
     }
-    const { invoiceIds, isPublish } = parsed.data;
+    const { invoiceIds, isPublish, useNoteAsTuitionItemName } = parsed.data;
 
     const invRows = await db
       .select({
@@ -226,7 +228,7 @@ export function registerEInvoiceRoutes(app: Express) {
                 }))
               : [];
             const itemLine = {
-              name: it.packageName,
+              name: getMatBaoInvoiceItemName(it.category || inv.category, it.packageName, inv.note, useNoteAsTuitionItemName),
               price,
               quantity: exportQty,
               unit: isSurchargeLine ? "Khoản" : it.packageType === "buổi" ? "Buổi" : "Khóa",
@@ -236,7 +238,12 @@ export function registerEInvoiceRoutes(app: Express) {
             return [itemLine, ...surchargeLines];
           })
         : [{
-            name: inv.category || inv.description || "Học phí",
+            name: getMatBaoInvoiceItemName(
+              inv.category || inv.description || "Học phí",
+              inv.category || inv.description || "Học phí",
+              inv.note,
+              useNoteAsTuitionItemName,
+            ),
             price: parseFloat(inv.grandTotal ?? "0"),
             quantity: 1,
             unit: "Khóa",
@@ -329,7 +336,7 @@ export function registerEInvoiceRoutes(app: Express) {
     if (!parsed.success) {
       return res.status(400).json({ message: "Dữ liệu gửi không hợp lệ", errors: parsed.error.errors });
     }
-    const { scheduleIds, isPublish } = parsed.data;
+    const { scheduleIds, isPublish, useNoteAsTuitionItemName } = parsed.data;
 
     const schedRows = await db
       .select()
@@ -362,7 +369,13 @@ export function registerEInvoiceRoutes(app: Express) {
       const inv = r.invoice;
       const studentName = r.studentName || (inv as any).subjectName || "Khách lẻ";
       const amount = parseFloat(sched.amount ?? "0");
-      const lineName = `${inv.category || inv.description || "Học phí"} — ${sched.label}`;
+      const baseLineName = inv.category || inv.description || "Học phí";
+      const lineName = `${getMatBaoInvoiceItemName(
+        baseLineName,
+        baseLineName,
+        inv.note,
+        useNoteAsTuitionItemName,
+      )} — ${sched.label}`;
 
       try {
         const out = await matbao.processInvoice(

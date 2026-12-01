@@ -1,3 +1,5 @@
+import { isTuitionInvoiceItemCategory } from "../utils/tuition-wallet";
+
 export function isCoursePackageType(packageType: string | null | undefined): boolean {
   const normalized = String(packageType ?? "")
     .normalize("NFD")
@@ -6,6 +8,18 @@ export function isCoursePackageType(packageType: string | null | undefined): boo
     .toLowerCase();
 
   return normalized === "course" || normalized.includes("khoa");
+}
+
+export function getMatBaoInvoiceItemName(
+  category: string | null | undefined,
+  originalName: string,
+  note: string | null | undefined,
+  useNoteForTuition: boolean,
+): string {
+  const noteText = String(note ?? "").trim();
+  return useNoteForTuition && isTuitionInvoiceItemCategory(category) && noteText
+    ? noteText
+    : originalName;
 }
 
 export function getMatBaoInvoiceQuantity(

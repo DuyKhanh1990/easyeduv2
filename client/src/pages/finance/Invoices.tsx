@@ -1696,6 +1696,7 @@ export default function Invoices() {
   const [zbsSendTarget, setZbsSendTarget] = useState<{ invoiceId: string; scheduleId?: string } | null>(null);
   const [signDialogOpen, setSignDialogOpen] = useState(false);
   const [signConfirmed, setSignConfirmed] = useState(false);
+  const [useNoteAsTuitionItemName, setUseNoteAsTuitionItemName] = useState(false);
   const [signProgress, setSignProgress] = useState<{ done: number; total: number } | null>(null);
   const [isExportingInvoices, setIsExportingInvoices] = useState(false);
 
@@ -1733,7 +1734,7 @@ export default function Invoices() {
   const { toast } = useToast();
 
   const signMutation = useMutation({
-    mutationFn: async (vars: { invoiceIds: string[]; scheduleIds: string[]; isPublish: boolean }) => {
+    mutationFn: async (vars: { invoiceIds: string[]; scheduleIds: string[]; isPublish: boolean; useNoteAsTuitionItemName: boolean }) => {
       const total = vars.invoiceIds.length + vars.scheduleIds.length;
       setSignProgress({ done: 0, total });
       const results: Array<{ id: string; success: boolean; message: string }> = [];
@@ -1743,6 +1744,7 @@ export default function Invoices() {
           const res = await apiRequest("POST", "/api/einvoice/sign", {
             invoiceIds: [id],
             isPublish: vars.isPublish,
+            useNoteAsTuitionItemName: vars.useNoteAsTuitionItemName,
           });
           const data = await res.json();
           const r = data.results?.[0];
@@ -1758,6 +1760,7 @@ export default function Invoices() {
           const res = await apiRequest("POST", "/api/einvoice/sign-schedules", {
             scheduleIds: [id],
             isPublish: vars.isPublish,
+            useNoteAsTuitionItemName: vars.useNoteAsTuitionItemName,
           });
           const data = await res.json();
           const r = data.results?.[0];
@@ -2571,7 +2574,13 @@ export default function Invoices() {
                   variant="outline"
                   size="sm"
                   className="h-9 gap-1.5 rounded-lg border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100 hover:border-violet-400 shadow-sm font-medium disabled:opacity-50 transition-all"
-                  onClick={() => { if (!blocked) { setSignConfirmed(false); setSignDialogOpen(true); } }}
+                  onClick={() => {
+                    if (!blocked) {
+                      setSignConfirmed(false);
+                      setUseNoteAsTuitionItemName(false);
+                      setSignDialogOpen(true);
+                    }
+                  }}
                   disabled={blocked}
                   data-testid="button-send-sign"
                 >
@@ -3796,7 +3805,7 @@ export default function Invoices() {
 
       {/* Sign & Send e-invoice confirmation dialog */}
       <Dialog open={signDialogOpen} onOpenChange={setSignDialogOpen}>
-        <DialogContent className="max-w-lg" data-testid="dialog-sign-einvoice">
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-5xl" data-testid="dialog-sign-einvoice">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <FileSignature className="h-5 w-5 text-purple-600" />
@@ -3823,6 +3832,21 @@ export default function Invoices() {
               />
               <span className="text-sm">
                 {t("finance.signAcknowledgement")}
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <Checkbox
+                checked={useNoteAsTuitionItemName}
+                onCheckedChange={(checked) => setUseNoteAsTuitionItemName(!!checked)}
+                data-testid="checkbox-einvoice-use-note-for-tuition"
+                className="mt-0.5"
+              />
+              <span className="text-sm">
+                <span className="block">{t("finance.einvoiceUseNoteForTuition")}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {t("finance.einvoiceUseNoteForTuitionHint")}
+                </span>
               </span>
             </label>
 
@@ -3871,7 +3895,12 @@ export default function Invoices() {
               variant="outline"
               className="border-amber-300 text-amber-700 hover:bg-amber-50"
               disabled={!signConfirmed || signMutation.isPending}
-              onClick={() => signMutation.mutate({ invoiceIds: Array.from(selectedIds), scheduleIds: Array.from(selectedSchedules.keys()), isPublish: false })}
+              onClick={() => signMutation.mutate({
+                invoiceIds: Array.from(selectedIds),
+                scheduleIds: Array.from(selectedSchedules.keys()),
+                isPublish: false,
+                useNoteAsTuitionItemName,
+              })}
               data-testid="button-sign-draft"
             >
               {t("finance.sendDraftLabel").replace(":", "")}
@@ -3880,7 +3909,12 @@ export default function Invoices() {
               <Button
                 className="bg-purple-600 hover:bg-purple-700"
                 disabled={!signConfirmed || signMutation.isPending}
-                onClick={() => signMutation.mutate({ invoiceIds: Array.from(selectedIds), scheduleIds: Array.from(selectedSchedules.keys()), isPublish: true })}
+                onClick={() => signMutation.mutate({
+                  invoiceIds: Array.from(selectedIds),
+                  scheduleIds: Array.from(selectedSchedules.keys()),
+                  isPublish: true,
+                  useNoteAsTuitionItemName,
+                })}
                 data-testid="button-sign-confirm"
               >
                 {signMutation.isPending ? t("finance.processing") : t("finance.agree").replace(":", "")}
