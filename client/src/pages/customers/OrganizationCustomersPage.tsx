@@ -705,7 +705,7 @@ export function OrganizationCustomersPage() {
             const endDate = record.endDate || (parseDate(record.startDate) && record.durationMonths ? dateString(addMonths(parseDate(record.startDate)!, Number(record.durationMonths))) : "");
             const remaining = record.remainingDays ?? (parseDate(endDate) ? Math.max(0, dayDiff(new Date(), parseDate(endDate)!)) : null);
              return <Fragment key={record.id}>
-               <TableRow className="hover:bg-sky-50/30">
+               <TableRow className="border-b-0 hover:bg-sky-50/30">
                  <TableCell colSpan={12} className="whitespace-nowrap border-b-0 px-3 pb-1 pt-3">
                    <div className="w-max font-semibold text-slate-900">{record.name || "Chưa đặt tên"}</div>
                  </TableCell>
