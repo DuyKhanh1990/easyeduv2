@@ -603,9 +603,34 @@ export function registerStudentsRoutes(app: Express): void {
       res.flushHeaders();
       const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false });
       const worksheet = workbook.addWorksheet("Khach_hang");
-      worksheet.addRow(exportRequest.columns.map((column) => column.label)).commit();
+      const headers = exportRequest.columns.map((column) => column.label);
+      const headerRow = worksheet.addRow(headers);
+      headerRow.height = 22;
+      headerRow.eachCell((cell) => {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FFDDEBFF" },
+        };
+        cell.font = { bold: true, color: { argb: "FF1E3A8A" } };
+        cell.alignment = { vertical: "middle", wrapText: true };
+      });
+      const MAX_EXPORT_COLUMN_WIDTH = 48;
+      const contentWidth = (value: unknown) => String(value ?? "")
+        .split(/\r?\n/)
+        .reduce((max, line) => Math.max(max, Array.from(line).length), 0);
+      const columnWidths = headers.map((header) => Math.min(
+        MAX_EXPORT_COLUMN_WIDTH,
+        Math.max(12, contentWidth(header) + 3),
+      ));
       const classesWithCountsColumn = exportRequest.columns.findIndex((column) => column.id === "classesWithCounts");
-      if (classesWithCountsColumn >= 0) worksheet.getColumn(classesWithCountsColumn + 1).width = 36;
+      if (classesWithCountsColumn >= 0) {
+        columnWidths[classesWithCountsColumn] = Math.max(columnWidths[classesWithCountsColumn], 36);
+      }
+      columnWidths.forEach((width, index) => {
+        worksheet.getColumn(index + 1).width = width;
+      });
+      let headerCommitted = false;
 
       const formatDate = (value: any, includeTime = false) => {
         if (!value) return "";
@@ -641,6 +666,7 @@ export function registerStudentsRoutes(app: Express): void {
         const taskText = (task: any) => task?.dueDate
           ? `${formatDate(task.dueDate, true)}${task.title ? ` — ${task.title}` : ""}`
           : "";
+        const preparedRows: any[][] = [];
         for (const student of batch) {
           const studentTasks = taskMap.get(student.id) || [];
           const now = Date.now();
@@ -714,10 +740,33 @@ export function registerStudentsRoutes(app: Express): void {
               default: return "";
             }
           });
-          const row = worksheet.addRow(values);
-          if (classesWithCountsColumn >= 0) {
-            row.getCell(classesWithCountsColumn + 1).alignment = { wrapText: true, vertical: "top" };
+          preparedRows.push(values);
+        }
+        if (!headerCommitted) {
+          for (const values of preparedRows) {
+            values.forEach((value, index) => {
+              columnWidths[index] = Math.min(
+                MAX_EXPORT_COLUMN_WIDTH,
+                Math.max(columnWidths[index], contentWidth(value) + 2),
+              );
+            });
           }
+          columnWidths.forEach((width, index) => {
+            worksheet.getColumn(index + 1).width = width;
+          });
+          headerRow.commit();
+          headerCommitted = true;
+        }
+        for (const values of preparedRows) {
+          const row = worksheet.addRow(values);
+          values.forEach((value, index) => {
+            if (
+              index === classesWithCountsColumn ||
+              contentWidth(value) > columnWidths[index] - 2
+            ) {
+              row.getCell(index + 1).alignment = { wrapText: true, vertical: "top" };
+            }
+          });
           row.commit();
         }
       };
@@ -741,6 +790,7 @@ export function registerStudentsRoutes(app: Express): void {
           await addBatch(page.students);
         }
       }
+      if (!headerCommitted) headerRow.commit();
       worksheet.commit();
       await workbook.commit();
     } catch (error: any) {
