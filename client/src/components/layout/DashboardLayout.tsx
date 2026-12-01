@@ -202,12 +202,12 @@ export function DashboardLayout({ children, fullscreen }: { children: ReactNode;
             {children}
           </div>
         ) : (
-          <main className={`flex-1 scroll-smooth ${isTeacherProfile ? "overflow-y-auto md:min-h-0 md:overflow-hidden" : "overflow-y-auto"}`}>
+          <main className={`min-w-0 flex-1 scroll-smooth ${isTeacherProfile ? "overflow-y-auto md:min-h-0 md:overflow-hidden" : "overflow-y-auto"}`}>
             <motion.div
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, ease: "easeOut" }}
-              className={`h-full w-full p-4 md:p-6 lg:p-8 ${isTeacherProfile ? "md:min-h-0" : ""}`}
+              className={`h-full min-w-0 w-full p-4 md:p-6 lg:p-8 ${isTeacherProfile ? "md:min-h-0" : ""}`}
             >
               {children}
             </motion.div>

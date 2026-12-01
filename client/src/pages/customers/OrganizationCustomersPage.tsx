@@ -676,14 +676,14 @@ export function OrganizationCustomersPage() {
   const detail = detailQuery.data as ClientRecord | undefined;
 
   return <DashboardLayout>
-    <div className="mx-auto w-full max-w-[1600px]">
+     <div className="mx-auto min-w-0 w-full max-w-[1600px]">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div><div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-sky-700"><Building2 className="h-4 w-4" />Quan hệ tổ chức</div><h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-[28px]">Trung tâm/Doanh nghiệp</h1><p className="mt-1.5 max-w-2xl text-sm text-slate-500">Quản lý hồ sơ, liên hệ và thời hạn sử dụng dịch vụ của các tổ chức.</p></div>
         {canCreate && <Button onClick={openCreate} className="h-10 shrink-0 rounded-lg bg-slate-900 px-4 text-white hover:bg-slate-800"><Plus className="mr-2 h-4 w-4" />Thêm mới</Button>}
       </div>
       <OrganizationSectionNav active="organizations" />
 
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+       <section className="min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div><h2 className="text-sm font-semibold text-slate-800">Danh sách Trung tâm/Doanh nghiệp</h2><p className="mt-1 text-xs text-slate-500">{listQuery.isLoading ? "Đang tải hồ sơ..." : `${records.length} hồ sơ trong danh sách`}</p></div>
           <span className="inline-flex w-fit items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"><span className="h-1.5 w-1.5 rounded-full bg-sky-600" />{records.length} tổ chức</span>
@@ -700,7 +700,7 @@ export function OrganizationCustomersPage() {
         {listQuery.isError ? <div className="flex min-h-[280px] flex-col items-center justify-center px-5 text-center"><AlertCircle className="mb-3 h-8 w-8 text-rose-500" /><h3 className="font-semibold text-slate-800">Không tải được danh sách</h3><p className="mt-1 text-sm text-slate-500">{getErrorMessage(listQuery.error)}</p><Button variant="outline" className="mt-4" onClick={() => listQuery.refetch()}><RefreshCw className="mr-2 h-4 w-4" />Thử lại</Button></div>
           : listQuery.isLoading ? <div className="space-y-3 p-5">{[0, 1, 2, 3].map((item) => <div key={item} className="h-[62px] animate-pulse rounded-lg bg-slate-100" />)}</div>
           : !records.length ? <div className="flex min-h-[280px] flex-col items-center justify-center px-5 py-10 text-center"><div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500"><Building2 className="h-5 w-5" /></div><h3 className="text-sm font-semibold text-slate-800">{search || locationId !== "all" || status !== "all" || tab !== "all" ? "Không tìm thấy hồ sơ phù hợp" : "Chưa có Trung tâm/Doanh nghiệp"}</h3><p className="mt-1 max-w-sm text-sm text-slate-500">{search || locationId !== "all" || status !== "all" || tab !== "all" ? "Thử thay đổi từ khóa hoặc bộ lọc." : "Thêm hồ sơ mới để quản lý tổ chức và gói dịch vụ."}</p>{canCreate && !search && locationId === "all" && tab === "all" && <Button variant="outline" onClick={openCreate} className="mt-4 h-9 rounded-lg"><Plus className="mr-2 h-4 w-4" />Thêm mới</Button>}</div>
-          : <Table containerClassName="w-full"><TableHeader><TableRow className="bg-slate-50/80 hover:bg-slate-50/80">{["Tổ chức", "Cơ sở", "Domain", "Bắt đầu / Kết thúc", "Thời hạn", "Còn lại", "Gói dịch vụ", "Sales bởi", "Quản lý bởi", "Ghi chú", "Liên hệ"].map((head, index) => <TableHead key={head} className={cn("whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wide text-slate-500", index === 0 && "sticky left-0 z-20 min-w-[220px] bg-slate-50")}>{head}</TableHead>)}</TableRow></TableHeader><TableBody>{records.map((record) => {
+          : <Table className="w-max min-w-full" containerClassName="min-w-0 w-full max-w-full overscroll-x-contain"><TableHeader><TableRow className="bg-slate-50/80 hover:bg-slate-50/80">{["Tổ chức", "Cơ sở", "Domain", "Bắt đầu / Kết thúc", "Thời hạn", "Còn lại", "Gói dịch vụ", "Sales bởi", "Quản lý bởi", "Ghi chú", "Liên hệ"].map((head, index) => <TableHead key={head} className={cn("whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wide text-slate-500", index === 0 && "sticky left-0 z-20 min-w-[220px] bg-slate-50")}>{head}</TableHead>)}</TableRow></TableHeader><TableBody>{records.map((record) => {
             const usage = recordUsage(record);
             const endDate = record.endDate || (parseDate(record.startDate) && record.durationMonths ? dateString(addMonths(parseDate(record.startDate)!, Number(record.durationMonths))) : "");
             const remaining = record.remainingDays ?? (parseDate(endDate) ? Math.max(0, dayDiff(new Date(), parseDate(endDate)!)) : null);
