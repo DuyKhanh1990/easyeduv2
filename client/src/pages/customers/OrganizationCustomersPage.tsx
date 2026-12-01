@@ -503,6 +503,22 @@ export function OrganizationCustomersPage() {
     const usage = daysStart > 0 ? "Chưa đến hạn" : daysEnd < 0 ? "Hết hạn" : daysEnd === 0 ? "Đến hạn" : "Đang sử dụng";
     return { endDate: dateString(end), status: usage, remaining: `${Math.max(0, daysEnd)} ngày`, tone: daysStart > 0 ? "future" : daysEnd < 0 ? "expired" : daysEnd === 0 ? "due" : "active" };
   }, [form.startDate, form.durationMonths]);
+  const totalPackagePrice = useMemo(() => {
+    const selectedServicePackage = (servicePackagesQuery.data ?? [])
+      .find((option) => option.name === form.servicePackage);
+    const selectedModules = new Set(form.additionalModuleIds);
+    const modulesTotal = (additionalModulesQuery.data ?? [])
+      .filter((option) => selectedModules.has(option.id))
+      .reduce((total, option) => total + (Number(option.price) || 0), 0);
+    return (Number(selectedServicePackage?.price) || 0) + modulesTotal;
+  }, [
+    servicePackagesQuery.data,
+    additionalModulesQuery.data,
+    form.servicePackage,
+    form.additionalModuleIds,
+  ]);
+  const formattedTotalPackagePrice = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 })
+    .format(totalPackagePrice);
   const statusStyle = computed.tone === "future" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : computed.tone === "active" ? "border-sky-200 bg-sky-50 text-sky-800" : computed.tone === "due" ? "border-amber-200 bg-amber-50 text-amber-800" : computed.tone === "expired" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-slate-200 bg-slate-100 text-slate-500";
   const submitForm = () => {
     if (!form.locationIds.length) { setFormMessage("Chọn ít nhất một cơ sở trước khi tiếp tục."); return; }
@@ -583,26 +599,36 @@ export function OrganizationCustomersPage() {
     </div>
 
     <Dialog open={formOpen} onOpenChange={setFormOpen}><DialogContent className="flex h-[90vh] max-h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-0 overflow-hidden rounded-2xl border-slate-200 bg-white p-0 shadow-2xl">
-      <div className="shrink-0 border-b border-slate-100 px-5 py-5 pr-14 sm:px-9 sm:py-7"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-teal-800">{formMode === "create" ? "Tạo dữ liệu mới" : "Cập nhật hồ sơ"}</p><DialogHeader className="space-y-1 text-left"><DialogTitle className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[28px]">{formMode === "create" ? "Thêm Trung tâm/Doanh nghiệp" : "Chỉnh sửa hồ sơ"}</DialogTitle><DialogDescription className="sr-only">Nhập thông tin tổ chức.</DialogDescription></DialogHeader></div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-9 sm:py-6"><div className="grid grid-cols-1 gap-x-5 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(320px,1.1fr)] lg:gap-x-6">
-        <div className="space-y-5">
-          <Field label="Cơ sở" required hint="Có thể chọn nhiều cơ sở."><LocationPicker locations={locations} selected={form.locationIds} onChange={(ids) => { update("locationIds", ids); if (!codeManuallyEdited && formMode === "create") update("code", ""); }} /></Field>
-          <Field label="Mã trung tâm/doanh nghiệp" hint={codeQuery.isFetching ? "Đang tạo mã tự động..." : "Mã được cấp từ hệ thống; có thể sửa thủ công."}><Input className={inputClass} placeholder="Chọn cơ sở và phân loại để tạo mã" value={form.code} onChange={(event) => { setCodeManuallyEdited(true); update("code", event.target.value); }} /></Field>
-          <Field label="Người liên hệ"><Input className={inputClass} placeholder="Họ và tên" value={form.contactName} onChange={(event) => update("contactName", event.target.value)} /></Field>
-          <Field label="Email"><Input className={inputClass} type="email" placeholder="contact@example.com" value={form.email} onChange={(event) => update("email", event.target.value)} /></Field>
-          <Field label="Ngày bắt đầu sử dụng" required hint="Nhập theo định dạng dd/mm/yyyy."><div className="relative"><DateTextInput className={cn(inputClass, "pr-10")} value={form.startDate} onChange={(value) => update("startDate", value)} /><CalendarDays className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></div></Field>
-          <Field label="Tháng sử dụng" required><DurationPicker value={form.durationMonths} onChange={(value) => update("durationMonths", value)} /></Field>
-          <Field label="Sales bởi" hint="Có thể chọn nhiều nhân sự."><SearchableMultiSelect options={staffOptions} value={form.salesStaffIds} onChange={(ids) => update("salesStaffIds", ids)} placeholder="Chọn sales" searchPlaceholder="Tìm nhân sự..." className="min-h-11 rounded-xl border-slate-200 bg-slate-50/80" compactSelectionLabel="nhân sự" /></Field>
+      <div className="shrink-0 border-b border-slate-100 px-5 py-5 pr-14 sm:px-9 sm:py-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-teal-800">{formMode === "create" ? "Tạo dữ liệu mới" : "Cập nhật hồ sơ"}</p>
+            <DialogHeader className="space-y-1 text-left"><DialogTitle className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[28px]">{formMode === "create" ? "Thêm Trung tâm/Doanh nghiệp" : "Chỉnh sửa hồ sơ"}</DialogTitle><DialogDescription className="sr-only">Nhập thông tin tổ chức.</DialogDescription></DialogHeader>
+          </div>
+          <div className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 sm:min-w-[260px] sm:text-right">
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-800">Tổng cộng</div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums text-emerald-950">{formattedTotalPackagePrice} VNĐ</div>
+            <div className="text-[11px] text-emerald-800">Gói dịch vụ + module lẻ</div>
+          </div>
         </div>
-        <div className="space-y-5">
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-9 sm:py-6"><div className="grid grid-cols-1 gap-x-5 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(320px,1.1fr)] lg:gap-x-6">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-5 md:grid-cols-2 lg:col-span-2">
+          <Field label="Cơ sở" required hint="Có thể chọn nhiều cơ sở."><LocationPicker locations={locations} selected={form.locationIds} onChange={(ids) => { update("locationIds", ids); if (!codeManuallyEdited && formMode === "create") update("code", ""); }} /></Field>
           <Field label="Phân loại" required><Select value={form.classification} onValueChange={(value) => { update("classification", value as Classification); if (!codeManuallyEdited && formMode === "create") update("code", ""); }}><SelectTrigger className="h-11 rounded-xl border-slate-200 bg-slate-50/80 px-3.5 text-sm"><SelectValue placeholder="Chọn loại hình" /></SelectTrigger><SelectContent><SelectItem value="center">Trung tâm</SelectItem><SelectItem value="business">Doanh nghiệp</SelectItem></SelectContent></Select></Field>
+          <Field label="Mã trung tâm/doanh nghiệp" hint={codeQuery.isFetching ? "Đang tạo mã tự động..." : "Mã được cấp từ hệ thống; có thể sửa thủ công."}><Input className={inputClass} placeholder="Chọn cơ sở và phân loại để tạo mã" value={form.code} onChange={(event) => { setCodeManuallyEdited(true); update("code", event.target.value); }} /></Field>
           <Field label="Tên trung tâm/doanh nghiệp" required><Input className={inputClass} placeholder="Nhập tên tổ chức" value={form.name} onChange={(event) => update("name", event.target.value)} /></Field>
+          <Field label="Người liên hệ"><Input className={inputClass} placeholder="Họ và tên" value={form.contactName} onChange={(event) => update("contactName", event.target.value)} /></Field>
           <Field label="Domain"><Input className={inputClass} placeholder="example.easyedu.vn" value={form.domain} onChange={(event) => update("domain", event.target.value)} /></Field>
-          <Field label="Trạng thái"><Select value={form.status} onValueChange={(value) => update("status", value)}><SelectTrigger className="h-11 rounded-xl border-slate-200 bg-slate-50/80 px-3.5 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Đang hoạt động">Đang hoạt động</SelectItem><SelectItem value="Tạm ngưng">Tạm ngưng</SelectItem></SelectContent></Select></Field>
+          <Field label="Email"><Input className={inputClass} type="email" placeholder="contact@example.com" value={form.email} onChange={(event) => update("email", event.target.value)} /></Field>
           <Field label="Số điện thoại"><Input className={inputClass} placeholder="090..." inputMode="tel" value={form.phone} onChange={(event) => update("phone", event.target.value)} /></Field>
+          <Field label="Ngày bắt đầu sử dụng" required hint="Nhập theo định dạng dd/mm/yyyy."><div className="relative"><DateTextInput className={cn(inputClass, "pr-10")} value={form.startDate} onChange={(value) => update("startDate", value)} /><CalendarDays className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /></div></Field>
           <Field label="Ngày kết thúc"><Input className={computedClass} readOnly value={computed.endDate ? displayDate(computed.endDate) : ""} placeholder="Tự động tính" /></Field>
+          <Field label="Tháng sử dụng" required><DurationPicker value={form.durationMonths} onChange={(value) => update("durationMonths", value)} /></Field>
+          <Field label="Trạng thái"><Select value={form.status} onValueChange={(value) => update("status", value)}><SelectTrigger className="h-11 rounded-xl border-slate-200 bg-slate-50/80 px-3.5 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Đang hoạt động">Đang hoạt động</SelectItem><SelectItem value="Tạm ngưng">Tạm ngưng</SelectItem></SelectContent></Select></Field>
           <Field label="Trạng thái sử dụng"><div className={cn("flex h-11 items-center rounded-xl border px-3.5 text-sm font-semibold", statusStyle)}>{computed.status}</div></Field>
           <Field label="Ngày sử dụng còn"><Input className={computedClass} readOnly value={computed.remaining} placeholder="Tự động tính" /></Field>
+          <Field label="Sales bởi" hint="Có thể chọn nhiều nhân sự."><SearchableMultiSelect options={staffOptions} value={form.salesStaffIds} onChange={(ids) => update("salesStaffIds", ids)} placeholder="Chọn sales" searchPlaceholder="Tìm nhân sự..." className="min-h-11 rounded-xl border-slate-200 bg-slate-50/80" compactSelectionLabel="nhân sự" /></Field>
           <Field label="Quản lý bởi" hint="Có thể chọn nhiều nhân sự."><SearchableMultiSelect options={staffOptions} value={form.managerStaffIds} onChange={(ids) => update("managerStaffIds", ids)} placeholder="Chọn quản lý" searchPlaceholder="Tìm nhân sự..." className="min-h-11 rounded-xl border-slate-200 bg-slate-50/80" compactSelectionLabel="nhân sự" /></Field>
         </div>
         <div className="space-y-5">
