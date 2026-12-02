@@ -63,8 +63,8 @@ type Props = {
   onPayRow?: (row: TableRow, totalSalary: number) => void;
 };
 
-const TH_STICKY_LEFT = "bg-slate-100 dark:bg-slate-900";
-const TH_STICKY_RIGHT = "bg-slate-100 dark:bg-slate-900";
+const TH_STICKY_LEFT = "bg-slate-200 dark:bg-gray-800";
+const TH_STICKY_RIGHT = "bg-slate-200 dark:bg-gray-800";
 
 function formatAmount(amount: number): string {
   if (amount === 0) return "0";
@@ -120,7 +120,7 @@ function computeTongSo(
       const uncounted = totalSessions - countedSessions.length;
       return {
         value: display,
-        subtext: uncounted > 0 ? `${uncounted} chưa ĐD` : undefined,
+        subtext: uncounted > 0 ? `${uncounted} chưa điểm danh` : undefined,
       };
     }
     case "theo-buoi":
@@ -133,7 +133,7 @@ function computeTongSo(
       const uncounted = totalSessions - countedSessions.length;
       return {
         value: `${sessionCount} buổi`,
-        subtext: uncounted > 0 ? `${uncounted} chưa ĐD` : undefined,
+        subtext: uncounted > 0 ? `${uncounted} chưa điểm danh` : undefined,
       };
     }
     case "theo-so-hv": {
@@ -141,7 +141,7 @@ function computeTongSo(
       const uncounted = totalSessions - countedSessions.length;
       return {
         value: `${totalHV} hv`,
-        subtext: uncounted > 0 ? `${uncounted} chưa ĐD` : undefined,
+        subtext: uncounted > 0 ? `${uncounted} chưa điểm danh` : undefined,
       };
     }
     default:
@@ -195,7 +195,7 @@ export function TeacherSalaryDetailTable({
       >
         {/* ── THEAD ── */}
         <thead className="sticky top-0 z-20">
-          <tr className="bg-slate-100 dark:bg-slate-900" style={{ boxShadow: "0 1px 0 0 #e2e8f0" }}>
+          <tr className="bg-slate-200 dark:bg-gray-800" style={{ boxShadow: "0 1px 0 0 #e2e8f0" }}>
             {/* Checkbox */}
             <th
               className={cn("sticky z-30 text-left px-3 py-3", TH_STICKY_LEFT)}
@@ -210,27 +210,27 @@ export function TeacherSalaryDetailTable({
             </th>
             {/* Giáo viên */}
             <th
-              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
+              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
               style={{ left: LEFT_TEACHER, width: COL_TEACHER, minWidth: COL_TEACHER, boxShadow: "1px 0 0 0 #e2e8f0" }}
             >
               Giáo viên
             </th>
             {/* Tên lịch */}
             <th
-              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
+              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
               style={{ left: LEFT_CLASS, width: COL_CLASS, minWidth: COL_CLASS, boxShadow: "1px 0 0 0 #e2e8f0" }}
             >
               Tên lịch
             </th>
             {/* Gói lương */}
             <th
-              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
+              className={cn("sticky z-30 text-left px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_LEFT)}
               style={{ left: LEFT_GOI_LUONG, width: COL_GOI_LUONG, minWidth: COL_GOI_LUONG, boxShadow: "1px 0 0 0 #e2e8f0" }}
             >
               Gói lương
             </th>
             {/* Vai trò */}
-            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap" style={{ minWidth: 110 }}>
+            <th className="px-3 py-3 text-left text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap" style={{ minWidth: 110 }}>
               Vai trò
             </th>
 
@@ -240,13 +240,12 @@ export function TeacherSalaryDetailTable({
                   const dow = getDay(date);
                   const label = DOW_LABELS[dow];
                   const dayStr = format(date, "dd/MM");
-                  const isWeekend = dow === 0 || dow === 6;
                   return (
                     <th
                       key={date.toISOString()}
                       className={cn(
                         "px-0 py-2 text-center text-[10px] font-semibold whitespace-nowrap border-l border-slate-200 dark:border-slate-700",
-                        isWeekend ? "text-rose-500" : "text-slate-500 dark:text-slate-400"
+                        "text-slate-900 dark:text-gray-100"
                       )}
                       style={{ width: 80, minWidth: 80 }}
                     >
@@ -258,7 +257,7 @@ export function TeacherSalaryDetailTable({
               : Array.from({ length: 8 }).map((_, i) => (
                   <th
                     key={i}
-                    className="px-0 py-2 text-center text-[10px] font-semibold whitespace-nowrap border-l border-slate-200 dark:border-slate-700 text-slate-400"
+                    className="px-0 py-2 text-center text-[10px] font-semibold whitespace-nowrap border-l border-slate-200 dark:border-slate-700 text-slate-900 dark:text-gray-100"
                     style={{ width: 80, minWidth: 80 }}
                   >
                     --/--
@@ -267,21 +266,21 @@ export function TeacherSalaryDetailTable({
 
             {/* Tổng số */}
             <th
-              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
+              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
               style={{ right: RIGHT_TONG_SO, width: COL_TONG_SO, minWidth: COL_TONG_SO, boxShadow: "-1px 0 0 0 #e2e8f0" }}
             >
               Tổng số
             </th>
             {/* Tổng lương */}
             <th
-              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
+              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
               style={{ right: RIGHT_TONG_LUONG, width: COL_TONG_LUONG, minWidth: COL_TONG_LUONG, boxShadow: "-1px 0 0 0 #e2e8f0" }}
             >
               Tổng lương
             </th>
             {/* Chi lương */}
             <th
-              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
+              className={cn("sticky z-30 text-center px-3 py-3 text-xs font-semibold text-slate-900 dark:text-gray-100 uppercase tracking-wide whitespace-nowrap", TH_STICKY_RIGHT)}
               style={{ right: RIGHT_CHI, width: COL_CHI, minWidth: COL_CHI, boxShadow: "-1px 0 0 0 #e2e8f0" }}
             >
               Chi lương
@@ -756,13 +755,15 @@ export function TeacherSalaryDetailTable({
                     ) : (
                       <div>
                         <span className={cn(
-                          "font-semibold text-xs",
+                          isUnassigned
+                            ? "font-['Roboto'] text-[10px] font-medium"
+                            : "font-semibold text-xs",
                           isUnassigned ? "text-orange-500" : "text-slate-700 dark:text-slate-200"
                         )}>
                           {tongSo.value}
                         </span>
                         {tongSo.subtext && (
-                          <div className="text-[9px] text-orange-500 mt-0.5 font-medium">
+                          <div className="mt-0.5 font-['Roboto'] text-[10px] font-medium text-orange-500">
                             {tongSo.subtext}
                           </div>
                         )}
