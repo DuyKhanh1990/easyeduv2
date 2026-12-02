@@ -39,7 +39,11 @@ import {
   formatEvaluationExclusionViolation,
   getEvaluationExclusionViolation,
 } from "@shared/evaluation-checkbox-limits";
-import { isScoreSheetAssessmentStudentPublished } from "@shared/score-sheet-assessment-publication";
+import {
+  getPublishedScoreSheetAssessmentIds,
+  getPublishedScoreTemplateIds,
+  isScoreSheetAssessmentStudentPublished,
+} from "@shared/score-sheet-assessment-publication";
 import {
   MY_SPACE_CALENDAR_RESOURCE,
   normalizeMySpaceCalendarPermissions,
@@ -120,10 +124,13 @@ async function readScoreConversionTemplates(): Promise<ScoreConversionTemplate[]
 }
 
 async function mutateScoreConversionTemplates(
-  mutate: (templates: ScoreConversionTemplate[]) => {
+  mutate: (templates: ScoreConversionTemplate[], executor: any) => {
     templates: ScoreConversionTemplate[];
     result: ScoreConversionTemplate | null;
-  },
+  } | Promise<{
+    templates: ScoreConversionTemplate[];
+    result: ScoreConversionTemplate | null;
+  }>,
 ): Promise<ScoreConversionTemplate | null> {
   const { systemSettings } = await import("@shared/schema");
   return db.transaction(async (tx) => {
@@ -139,7 +146,7 @@ async function mutateScoreConversionTemplates(
     if (!row) throw new Error("Không thể tải cấu hình bảng điểm quy đổi.");
 
     const templates = parseScoreConversionTemplates(row.value);
-    const result = mutate(templates);
+    const result = await mutate(templates, tx);
     await tx.update(systemSettings)
       .set({ value: JSON.stringify(result.templates), updatedAt: new Date() })
       .where(eq(systemSettings.key, SCORE_CONVERSION_SETTINGS_KEY));
@@ -162,10 +169,13 @@ async function readScoreSheetTemplates(): Promise<ScoreSheetTemplate[]> {
 }
 
 async function mutateScoreSheetTemplates(
-  mutate: (templates: ScoreSheetTemplate[]) => {
+  mutate: (templates: ScoreSheetTemplate[], executor: any) => {
     templates: ScoreSheetTemplate[];
     result: ScoreSheetTemplate | null;
-  },
+  } | Promise<{
+    templates: ScoreSheetTemplate[];
+    result: ScoreSheetTemplate | null;
+  }>,
 ): Promise<ScoreSheetTemplate | null> {
   const { systemSettings } = await import("@shared/schema");
   return db.transaction(async (tx) => {
@@ -181,7 +191,7 @@ async function mutateScoreSheetTemplates(
     if (!row) throw new Error("Không thể tải cấu hình bảng điểm mẫu.");
 
     const templates = parseScoreSheetTemplates(row.value);
-    const result = mutate(templates);
+    const result = await mutate(templates, tx);
     await tx.update(systemSettings)
       .set({ value: JSON.stringify(result.templates), updatedAt: new Date() })
       .where(eq(systemSettings.key, SCORE_SHEET_TEMPLATE_SETTINGS_KEY));
@@ -206,6 +216,8 @@ async function readScoreSheetAssessments(): Promise<ScoreSheetAssessment[]> {
 type ScoreTemplateUsage = {
   scoreSheetTemplateIdsInUse: string[];
   scoreConversionTemplateIdsInUse: string[];
+  scoreSheetTemplateIdsWithPublishedScores: string[];
+  scoreConversionTemplateIdsWithPublishedScores: string[];
 };
 
 async function readScoreTemplateUsage(executor: any = db): Promise<ScoreTemplateUsage> {
@@ -220,6 +232,7 @@ async function readScoreTemplateUsage(executor: any = db): Promise<ScoreTemplate
     : [];
   const assignedRows = await executor.select({
     assessmentId: classSessions.scoreSheetAssessmentId,
+    published: classSessions.scoreSheetAssessmentPublished,
   })
     .from(classSessions)
     .where(sql`${classSessions.scoreSheetAssessmentId} IS NOT NULL`);
@@ -230,6 +243,20 @@ async function readScoreTemplateUsage(executor: any = db): Promise<ScoreTemplate
   );
   const assignedAssessments = assessments.filter((assessment) =>
     assignedAssessmentIds.has(assessment.id));
+  const assessmentIds = assessments.map((assessment) => assessment.id);
+  const attemptRows = assessmentIds.length
+    ? await executor.select({
+        assessmentId: scoreSheetAssessmentStudentAttempts.assessmentId,
+        result: scoreSheetAssessmentStudentAttempts.result,
+      })
+      .from(scoreSheetAssessmentStudentAttempts)
+      .where(inArray(scoreSheetAssessmentStudentAttempts.assessmentId, assessmentIds))
+    : [];
+  const publishedAssessmentIds = getPublishedScoreSheetAssessmentIds(
+    assignedRows as Array<{ assessmentId: string | null; published: boolean }>,
+    attemptRows,
+  );
+  const publishedTemplateIds = getPublishedScoreTemplateIds(assessments, publishedAssessmentIds);
 
   return {
     scoreSheetTemplateIdsInUse: Array.from(new Set(
@@ -240,12 +267,14 @@ async function readScoreTemplateUsage(executor: any = db): Promise<ScoreTemplate
         .map((assessment) => assessment.templateSnapshot.scoreConversionTemplateId)
         .filter((templateId): templateId is string => Boolean(templateId)),
     )),
+    scoreSheetTemplateIdsWithPublishedScores: publishedTemplateIds.scoreSheetTemplateIds,
+    scoreConversionTemplateIdsWithPublishedScores: publishedTemplateIds.scoreConversionTemplateIds,
   };
 }
 
 async function deleteScoreConversionTemplateIfUnassigned(
   id: string,
-): Promise<"deleted" | "in_use" | "not_found"> {
+): Promise<"deleted" | "in_use" | "published" | "not_found"> {
   const { systemSettings } = await import("@shared/schema");
   return db.transaction(async (tx) => {
     await tx.insert(systemSettings)
@@ -261,6 +290,7 @@ async function deleteScoreConversionTemplateIfUnassigned(
     const templates = parseScoreConversionTemplates(row.value);
     if (!templates.some((template) => template.id === id)) return "not_found";
     const usage = await readScoreTemplateUsage(tx);
+    if (usage.scoreConversionTemplateIdsWithPublishedScores.includes(id)) return "published";
     if (usage.scoreConversionTemplateIdsInUse.includes(id)) return "in_use";
 
     await tx.update(systemSettings)
@@ -275,7 +305,7 @@ async function deleteScoreConversionTemplateIfUnassigned(
 
 async function deleteScoreSheetTemplateIfUnassigned(
   id: string,
-): Promise<"deleted" | "in_use" | "not_found"> {
+): Promise<"deleted" | "in_use" | "published" | "not_found"> {
   const { systemSettings } = await import("@shared/schema");
   return db.transaction(async (tx) => {
     await tx.insert(systemSettings)
@@ -291,6 +321,7 @@ async function deleteScoreSheetTemplateIfUnassigned(
     const templates = parseScoreSheetTemplates(row.value);
     if (!templates.some((template) => template.id === id)) return "not_found";
     const usage = await readScoreTemplateUsage(tx);
+    if (usage.scoreSheetTemplateIdsWithPublishedScores.includes(id)) return "published";
     if (usage.scoreSheetTemplateIdsInUse.includes(id)) return "in_use";
 
     await tx.update(systemSettings)
@@ -3612,11 +3643,19 @@ export function registerConfigRoutes(app: Express): void {
         return res.status(403).json({ message: "Bạn không có quyền chỉnh sửa cấu hình bảng điểm quy đổi." });
       }
       const input = scoreConversionTemplateInputSchema.parse(req.body);
-      const updated = await mutateScoreConversionTemplates((templates) => {
+      const updated = await mutateScoreConversionTemplates(async (templates, tx) => {
         const index = templates.findIndex((template) => template.id === req.params.id);
         if (index < 0) return { templates, result: null };
         const previous = templates[index];
         if (!canManageRecord(previous, req, permissions)) return { templates, result: null };
+        const usage = await readScoreTemplateUsage(tx);
+        if (usage.scoreConversionTemplateIdsWithPublishedScores.includes(previous.id)) {
+          const error: any = new Error(
+            "Không thể sửa vì còn bảng điểm liên quan đã công bố. Hãy thu hồi công bố tất cả bảng điểm liên quan trước.",
+          );
+          error.code = "SCORE_CONVERSION_TEMPLATE_HAS_PUBLISHED_SCORES";
+          throw error;
+        }
         if (templates.some((existing) =>
           existing.id !== previous.id && sameScoreConversionType(existing, input))) {
           const error: any = new Error("Đã có bảng quy đổi cho loại này.");
@@ -3639,6 +3678,9 @@ export function registerConfigRoutes(app: Express): void {
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Cấu hình không hợp lệ." });
       if (err?.code === "SCORE_CONVERSION_TYPE_EXISTS") return res.status(409).json({ message: err.message });
+      if (err?.code === "SCORE_CONVERSION_TEMPLATE_HAS_PUBLISHED_SCORES") {
+        return res.status(409).json({ code: err.code, message: err.message });
+      }
       res.status(500).json({ message: err.message });
     }
   });
@@ -3656,6 +3698,12 @@ export function registerConfigRoutes(app: Express): void {
       const result = await deleteScoreConversionTemplateIfUnassigned(req.params.id);
       if (result === "not_found") {
         return res.status(404).json({ message: "Không tìm thấy cấu hình bảng điểm quy đổi." });
+      }
+      if (result === "published") {
+        return res.status(409).json({
+          code: "SCORE_CONVERSION_TEMPLATE_HAS_PUBLISHED_SCORES",
+          message: "Không thể xóa vì còn bảng điểm liên quan đã công bố. Hãy thu hồi công bố tất cả bảng điểm liên quan trước.",
+        });
       }
       if (result === "in_use") {
         return res.status(409).json({
@@ -3731,11 +3779,19 @@ export function registerConfigRoutes(app: Express): void {
       const parsed = scoreSheetTemplateInputSchema.parse(req.body);
       const input = { ...parsed, code: parsed.code.trim().toUpperCase() };
       const conversionTemplates = await readScoreConversionTemplates();
-      const updated = await mutateScoreSheetTemplates((templates) => {
+      const updated = await mutateScoreSheetTemplates(async (templates, tx) => {
         const index = templates.findIndex((template) => template.id === req.params.id);
         if (index < 0) return { templates, result: null };
         const previous = templates[index];
         if (!canManageRecord(previous, req, permissions)) return { templates, result: null };
+        const usage = await readScoreTemplateUsage(tx);
+        if (usage.scoreSheetTemplateIdsWithPublishedScores.includes(previous.id)) {
+          const error: any = new Error(
+            "Không thể sửa vì còn bảng điểm liên quan đã công bố. Hãy thu hồi công bố tất cả bảng điểm liên quan trước.",
+          );
+          error.code = "SCORE_SHEET_TEMPLATE_HAS_PUBLISHED_SCORES";
+          throw error;
+        }
         validateScoreSheetTemplateConversion(
           input,
           conversionTemplates,
@@ -3766,6 +3822,9 @@ export function registerConfigRoutes(app: Express): void {
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Cấu hình không hợp lệ." });
       if (err?.code === "SCORE_SHEET_TEMPLATE_CODE_EXISTS") return res.status(409).json({ message: err.message });
+      if (err?.code === "SCORE_SHEET_TEMPLATE_HAS_PUBLISHED_SCORES") {
+        return res.status(409).json({ code: err.code, message: err.message });
+      }
       if (
         err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING"
         || err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_UNCONFIGURED"
@@ -3791,6 +3850,12 @@ export function registerConfigRoutes(app: Express): void {
       if (result === "not_found") {
         return res.status(404).json({ message: "Không tìm thấy bảng điểm mẫu." });
       }
+      if (result === "published") {
+        return res.status(409).json({
+          code: "SCORE_SHEET_TEMPLATE_HAS_PUBLISHED_SCORES",
+          message: "Không thể xóa vì còn bảng điểm liên quan đã công bố. Hãy thu hồi công bố tất cả bảng điểm liên quan trước.",
+        });
+      }
       if (result === "in_use") {
         return res.status(409).json({
           code: "SCORE_SHEET_TEMPLATE_IN_USE",
@@ -3810,8 +3875,13 @@ export function registerConfigRoutes(app: Express): void {
           getManagedTemplatePermissions(req, SCORE_CONVERSION_CONFIG_PERMISSION),
           getManagedTemplatePermissions(req, SCORE_SHEET_TEMPLATE_PERMISSION),
         ]);
-        if (!conversionPermissions.canDelete && !sheetPermissions.canDelete) {
-          return res.status(403).json({ message: "Bạn không có quyền xóa cấu hình bảng điểm." });
+        if (
+          !conversionPermissions.canEdit
+          && !conversionPermissions.canDelete
+          && !sheetPermissions.canEdit
+          && !sheetPermissions.canDelete
+        ) {
+          return res.status(403).json({ message: "Bạn không có quyền sửa hoặc xóa cấu hình bảng điểm." });
         }
         const [usage, conversionTemplates, scoreSheetTemplates] = await Promise.all([
           readScoreTemplateUsage(),
@@ -3823,6 +3893,10 @@ export function registerConfigRoutes(app: Express): void {
         return res.json({
           scoreSheetTemplateIdsInUse: usage.scoreSheetTemplateIdsInUse.filter((id) => visibleSheetIds.has(id)),
           scoreConversionTemplateIdsInUse: usage.scoreConversionTemplateIdsInUse.filter((id) => visibleConversionIds.has(id)),
+          scoreSheetTemplateIdsWithPublishedScores: usage.scoreSheetTemplateIdsWithPublishedScores
+            .filter((id) => visibleSheetIds.has(id)),
+          scoreConversionTemplateIdsWithPublishedScores: usage.scoreConversionTemplateIdsWithPublishedScores
+            .filter((id) => visibleConversionIds.has(id)),
         });
       }
       const permissions = await getScoreConversionPermissions(req);

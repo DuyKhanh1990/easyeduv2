@@ -247,6 +247,7 @@ export function StaffScoreSheetAssessmentStudentsDialog({
     mutationFn: ({ studentId, published }: { studentId: string; published: boolean }) =>
       updateStudentPublication(studentId, published),
     onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/score-template-usage?manage=1"] });
       queryClient.invalidateQueries({
         queryKey: ["/api/my-space/score-sheet/staff-assessments", assessment?.sessionId, "students"],
       });

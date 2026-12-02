@@ -10,6 +10,48 @@ export function isScoreSheetAssessmentStudentPublished(result: unknown): boolean
     && (metadata as Record<string, unknown>).publishedToStudent === true;
 }
 
+export function getPublishedScoreSheetAssessmentIds(
+  sessionAssignments: Array<{ assessmentId: string | null; published: boolean }>,
+  attempts: Array<{ assessmentId: string; result: unknown }>,
+): Set<string> {
+  const publishedAssessmentIds = new Set<string>(
+    sessionAssignments
+      .filter((assignment) => assignment.published && assignment.assessmentId)
+      .map((assignment) => assignment.assessmentId as string),
+  );
+  for (const attempt of attempts) {
+    if (isScoreSheetAssessmentStudentPublished(attempt.result)) {
+      publishedAssessmentIds.add(attempt.assessmentId);
+    }
+  }
+  return publishedAssessmentIds;
+}
+
+export function getPublishedScoreTemplateIds(
+  assessments: Array<{
+    id: string;
+    scoreSheetTemplateId: string;
+    templateSnapshot: { scoreConversionTemplateId: string | null };
+  }>,
+  publishedAssessmentIds: ReadonlySet<string>,
+): {
+  scoreSheetTemplateIds: string[];
+  scoreConversionTemplateIds: string[];
+} {
+  const publishedAssessments = assessments.filter((assessment) =>
+    publishedAssessmentIds.has(assessment.id));
+  return {
+    scoreSheetTemplateIds: Array.from(new Set(
+      publishedAssessments.map((assessment) => assessment.scoreSheetTemplateId),
+    )),
+    scoreConversionTemplateIds: Array.from(new Set(
+      publishedAssessments
+        .map((assessment) => assessment.templateSnapshot.scoreConversionTemplateId)
+        .filter((templateId): templateId is string => Boolean(templateId)),
+    )),
+  };
+}
+
 export function withScoreSheetAssessmentStudentPublication(
   result: unknown,
   publishedToStudent: boolean,

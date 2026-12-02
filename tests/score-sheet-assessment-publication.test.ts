@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  getPublishedScoreTemplateIds,
+  getPublishedScoreSheetAssessmentIds,
   hasScoreSheetAssessmentFeedback,
   isScoreSheetAssessmentStudentPublished,
   withScoreSheetAssessmentStudentPublication,
@@ -43,6 +45,57 @@ describe("score-sheet assessment individual publication", () => {
 
     expect(result.overallConvertedScore).toBe(92);
     expect(isScoreSheetAssessmentStudentPublished(result)).toBe(false);
+  });
+
+  it("locks only the templates referenced by still-published assessments", () => {
+    const assessments = [
+      {
+        id: "assessment-published",
+        scoreSheetTemplateId: "sheet-a",
+        templateSnapshot: { scoreConversionTemplateId: "conversion-a" },
+      },
+      {
+        id: "assessment-revoked",
+        scoreSheetTemplateId: "sheet-b",
+        templateSnapshot: { scoreConversionTemplateId: "conversion-b" },
+      },
+      {
+        id: "assessment-manual",
+        scoreSheetTemplateId: "sheet-c",
+        templateSnapshot: { scoreConversionTemplateId: null },
+      },
+    ];
+
+    expect(getPublishedScoreTemplateIds(
+      assessments,
+      new Set(["assessment-published", "assessment-manual"]),
+    )).toEqual({
+      scoreSheetTemplateIds: ["sheet-a", "sheet-c"],
+      scoreConversionTemplateIds: ["conversion-a"],
+    });
+    expect(getPublishedScoreTemplateIds(assessments, new Set())).toEqual({
+      scoreSheetTemplateIds: [],
+      scoreConversionTemplateIds: [],
+    });
+  });
+
+  it("counts either session-wide or individual student publication and ignores revoked results", () => {
+    expect(getPublishedScoreSheetAssessmentIds(
+      [
+        { assessmentId: "whole-session", published: true },
+        { assessmentId: "unpublished-session", published: false },
+      ],
+      [
+        {
+          assessmentId: "individual-release",
+          result: { __scoreSheetPublication: { publishedToStudent: true } },
+        },
+        {
+          assessmentId: "revoked-release",
+          result: { __scoreSheetPublication: { publishedToStudent: false } },
+        },
+      ],
+    )).toEqual(new Set(["whole-session", "individual-release"]));
   });
 
   it("counts any written comment or checked evaluation item as feedback", () => {

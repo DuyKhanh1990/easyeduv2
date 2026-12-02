@@ -97,6 +97,8 @@ const ASSIGNED_SCORE_SHEET_STUDENTS_ENDPOINT = "/api/score-sheet-assessments/ass
 type ScoreTemplateUsage = {
   scoreSheetTemplateIdsInUse: string[];
   scoreConversionTemplateIdsInUse: string[];
+  scoreSheetTemplateIdsWithPublishedScores: string[];
+  scoreConversionTemplateIdsWithPublishedScores: string[];
 };
 
 type PendingTemplateDelete =
@@ -471,7 +473,11 @@ export default function ScoreConversion() {
   });
   const templateUsageQuery = useQuery<ScoreTemplateUsage>({
     queryKey: TEMPLATE_USAGE_QUERY_KEY,
-    enabled: canDeleteConversionConfig || canDeleteScoreSheetTemplate,
+    enabled:
+      canEditConversionConfig
+      || canDeleteConversionConfig
+      || canEditScoreSheetTemplate
+      || canDeleteScoreSheetTemplate,
     queryFn: async () => {
       const response = await apiRequest("GET", TEMPLATE_USAGE_ENDPOINT);
       return response.json();
@@ -896,6 +902,12 @@ export default function ScoreConversion() {
   const scoreSheetTemplateIdsInUse = new Set(
     templateUsageQuery.data?.scoreSheetTemplateIdsInUse ?? [],
   );
+  const conversionTemplateIdsWithPublishedScores = new Set(
+    templateUsageQuery.data?.scoreConversionTemplateIdsWithPublishedScores ?? [],
+  );
+  const scoreSheetTemplateIdsWithPublishedScores = new Set(
+    templateUsageQuery.data?.scoreSheetTemplateIdsWithPublishedScores ?? [],
+  );
   const templateUsageUnavailable =
     !templateUsageQuery.isSuccess || !templateUsageQuery.data;
 
@@ -1054,6 +1066,20 @@ export default function ScoreConversion() {
                                       variant="ghost"
                                       size="icon"
                                       aria-label={`Sửa bảng ${template.typeName}`}
+                                      title={
+                                        templateUsageQuery.isError
+                                          ? "Không thể xác nhận trạng thái công bố."
+                                          : templateUsageUnavailable
+                                            ? "Đang kiểm tra trạng thái công bố."
+                                            : conversionTemplateIdsWithPublishedScores.has(template.id)
+                                              ? "Thu hồi tất cả bảng điểm đã công bố liên quan trước khi sửa."
+                                              : "Sửa bảng quy đổi"
+                                      }
+                                      disabled={
+                                        templateUsageUnavailable
+                                        || conversionTemplateIdsWithPublishedScores.has(template.id)
+                                        || saveMutation.isPending
+                                      }
                                       onClick={() => openEditDialog(template)}
                                     >
                                       <Pencil className="h-4 w-4" />
@@ -1067,15 +1093,18 @@ export default function ScoreConversion() {
                                       aria-label={`Xóa bảng ${template.typeName}`}
                                       title={
                                         templateUsageQuery.isError
-                                          ? "Không thể kiểm tra bảng này có đang được gán hay không."
+                                            ? "Không thể xác nhận trạng thái công bố."
                                           : templateUsageUnavailable
                                             ? "Đang kiểm tra trạng thái sử dụng."
-                                            : conversionTemplateIdsInUse.has(template.id)
+                                              : conversionTemplateIdsWithPublishedScores.has(template.id)
+                                                ? "Thu hồi tất cả bảng điểm đã công bố liên quan trước khi xóa."
+                                                : conversionTemplateIdsInUse.has(template.id)
                                               ? "Đang được gán vào lịch học nên không thể xóa."
                                               : "Xóa cấu hình điểm quy đổi"
                                       }
                                       disabled={
                                         templateUsageUnavailable ||
+                                        conversionTemplateIdsWithPublishedScores.has(template.id) ||
                                         conversionTemplateIdsInUse.has(template.id) ||
                                         deleteConversionTemplateMutation.isPending
                                       }
@@ -1182,6 +1211,20 @@ export default function ScoreConversion() {
                                         variant="ghost"
                                         size="icon"
                                         aria-label={`Sửa bảng điểm mẫu ${template.name}`}
+                                        title={
+                                          templateUsageQuery.isError
+                                            ? "Không thể xác nhận trạng thái công bố."
+                                            : templateUsageUnavailable
+                                              ? "Đang kiểm tra trạng thái công bố."
+                                              : scoreSheetTemplateIdsWithPublishedScores.has(template.id)
+                                                ? "Thu hồi tất cả bảng điểm đã công bố liên quan trước khi sửa."
+                                                : "Sửa bảng điểm mẫu"
+                                        }
+                                        disabled={
+                                          templateUsageUnavailable
+                                          || scoreSheetTemplateIdsWithPublishedScores.has(template.id)
+                                          || saveScoreSheetTemplateMutation.isPending
+                                        }
                                         onClick={() => openEditScoreSheetTemplateDialog(template)}
                                       >
                                         <Pencil className="h-4 w-4" />
@@ -1195,15 +1238,18 @@ export default function ScoreConversion() {
                                         aria-label={`Xóa bảng điểm mẫu ${template.name}`}
                                         title={
                                           templateUsageQuery.isError
-                                            ? "Không thể kiểm tra bảng này có đang được gán hay không."
+                                              ? "Không thể xác nhận trạng thái công bố."
                                             : templateUsageUnavailable
                                               ? "Đang kiểm tra trạng thái sử dụng."
-                                              : scoreSheetTemplateIdsInUse.has(template.id)
+                                                : scoreSheetTemplateIdsWithPublishedScores.has(template.id)
+                                                  ? "Thu hồi tất cả bảng điểm đã công bố liên quan trước khi xóa."
+                                                  : scoreSheetTemplateIdsInUse.has(template.id)
                                                 ? "Đang được gán vào lịch học nên không thể xóa."
                                                 : "Xóa bảng điểm mẫu"
                                         }
                                         disabled={
                                           templateUsageUnavailable ||
+                                            scoreSheetTemplateIdsWithPublishedScores.has(template.id) ||
                                           scoreSheetTemplateIdsInUse.has(template.id) ||
                                           deleteScoreSheetTemplateMutation.isPending
                                         }
@@ -2344,6 +2390,7 @@ export default function ScoreConversion() {
         onSaved={() => {
           void assignedScoreSheetStudentsQuery.refetch();
           void assignedScoreSheetAssessmentsQuery.refetch();
+          void queryClient.invalidateQueries({ queryKey: TEMPLATE_USAGE_QUERY_KEY });
         }}
       />
     </DashboardLayout>
