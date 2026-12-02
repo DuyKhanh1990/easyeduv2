@@ -265,8 +265,16 @@ function hasFullRawScoreCoverage(
 export function hasFullRawScoreCoverageForEverySection(
   template: Pick<ScoreConversionTemplate, "sections">,
 ): boolean {
-  return template.sections.length > 0
-    && template.sections.every(hasFullRawScoreCoverage);
+  return getIncompleteRawScoreSections(template).length === 0;
+}
+
+export function getIncompleteRawScoreSections(
+  template: Pick<ScoreConversionTemplate, "sections">,
+): string[] {
+  if (template.sections.length === 0) return ["Không có phần thi"];
+  return template.sections
+    .filter((section) => !hasFullRawScoreCoverage(section))
+    .map((section) => section.name);
 }
 
 export function parseScoreConversionTemplatesJson(value: string): ScoreConversionTemplate[] {

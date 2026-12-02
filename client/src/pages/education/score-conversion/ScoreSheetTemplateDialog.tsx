@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
 import {
+  getIncompleteRawScoreSections,
   hasFullRawScoreCoverageForEverySection,
   type ScoreConversionTemplate,
 } from "@shared/score-conversion";
@@ -555,7 +556,8 @@ export function ScoreSheetTemplateDialog({
                             Không áp dụng
                           </CommandItem>
                           {conversionTemplates.map((conversion) => {
-                            const isConfigured = hasFullRawScoreCoverageForEverySection(conversion);
+                            const incompleteSections = getIncompleteRawScoreSections(conversion);
+                            const isConfigured = incompleteSections.length === 0;
                             const isSelected = draft.scoreConversionTemplateId === conversion.id;
                             return (
                               <CommandItem
@@ -570,7 +572,12 @@ export function ScoreSheetTemplateDialog({
                                 <Check className={`h-4 w-4 ${isSelected ? "opacity-100" : "opacity-0"}`} />
                                 <span className="flex-1">{conversion.typeName}</span>
                                 {!isConfigured && (
-                                  <span className="text-xs text-muted-foreground">Chưa phủ kín</span>
+                                  <span
+                                    className="max-w-[55%] truncate text-xs text-muted-foreground"
+                                    title={`Chưa phủ kín: ${incompleteSections.join(", ")}`}
+                                  >
+                                    Thiếu: {incompleteSections.join(", ")}
+                                  </span>
                                 )}
                               </CommandItem>
                             );
@@ -582,7 +589,8 @@ export function ScoreSheetTemplateDialog({
                 </Popover>
                 {!hasFullRawScoreCoverageForEverySection(selectedConversion ?? { sections: [] }) && selectedConversion && (
                   <p className="text-xs text-amber-700">
-                    Bảng quy đổi này chưa phủ kín thang điểm thô hoặc có khoảng chồng lấn. Đánh giá có thể gặp điểm không quy đổi được; hãy kiểm tra lại các khoảng.
+                    Chưa phủ kín hoặc có khoảng chồng lấn ở: {getIncompleteRawScoreSections(selectedConversion).join(", ")}.
+                    Hãy kiểm tra các phần thi này.
                   </p>
                 )}
                 {conversionTemplatesLoading && (

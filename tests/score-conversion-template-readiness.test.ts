@@ -49,6 +49,20 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
     })).toBe(true);
   });
 
+  it("accepts every integer point when rawStep is zero", () => {
+    const mappings = Array.from({ length: 31 }, (_, index) => {
+      const score = 30 - index;
+      return mapping(
+        score,
+        score,
+        `00000000-0000-4000-8000-${String(index + 2).padStart(12, "0")}`,
+      );
+    });
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section(mappings, { rawMaxScore: 30, rawStep: 0 })],
+    })).toBe(true);
+  });
+
   it("rejects shared endpoints, gaps, and missing scale boundaries", () => {
     expect(hasFullRawScoreCoverageForEverySection({
       sections: [section([
