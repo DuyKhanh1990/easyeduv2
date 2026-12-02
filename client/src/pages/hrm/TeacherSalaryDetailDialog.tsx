@@ -44,8 +44,9 @@ export function TeacherSalaryDetailDialog({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedRows, setSelectedRows] = useState<string[]>([]);
-  const [filterTeacher, setFilterTeacher] = useState("all");
-  const [filterPackage, setFilterPackage] = useState("all");
+  const [filterLocation, setFilterLocation] = useState<string[]>([]);
+  const [filterTeacher, setFilterTeacher] = useState<string[]>([]);
+  const [filterPackage, setFilterPackage] = useState<string[]>([]);
   const [searchText, setSearchText] = useState("");
   const [rowPackages, setRowPackages] = useState<Record<string, string>>({});
   const [sessionPackages, setSessionPackages] = useState<Record<string, string>>({});
@@ -141,6 +142,11 @@ export function TeacherSalaryDetailDialog({
   };
 
   useEffect(() => {
+    setSelectedRows([]);
+    setFilterLocation([]);
+    setFilterTeacher([]);
+    setFilterPackage([]);
+    setSearchText("");
     setRowPaidAmounts({});
     setRowInvoiceIds({});
   }, [salaryTableId]);
@@ -231,10 +237,11 @@ export function TeacherSalaryDetailDialog({
 
   const filteredRows = useMemo(() => {
     return tableRows.filter((row) => {
-      if (filterTeacher !== "all" && row.teacherId !== filterTeacher) return false;
-      if (filterPackage !== "all") {
+      if (filterLocation.length > 0 && !filterLocation.includes(row.locationId)) return false;
+      if (filterTeacher.length > 0 && !filterTeacher.includes(row.teacherId)) return false;
+      if (filterPackage.length > 0) {
         const pkg = rowPackages[row.rowKey] ?? "";
-        if (pkg !== filterPackage) return false;
+        if (!filterPackage.includes(pkg)) return false;
       }
       if (searchText.trim()) {
         const q = searchText.toLowerCase();
@@ -247,7 +254,7 @@ export function TeacherSalaryDetailDialog({
       }
       return true;
     });
-  }, [tableRows, filterTeacher, filterPackage, rowPackages, searchText]);
+  }, [tableRows, filterLocation, filterTeacher, filterPackage, rowPackages, searchText]);
 
   const toggleRow = (key: string) => {
     setSelectedRows((prev) =>
@@ -558,6 +565,8 @@ export function TeacherSalaryDetailDialog({
       {/* ── FILTERS ── */}
       <TeacherSalaryDetailFilters
         rows={detailRows}
+        filterLocation={filterLocation}
+        setFilterLocation={setFilterLocation}
         filterTeacher={filterTeacher}
         setFilterTeacher={setFilterTeacher}
         filterPackage={filterPackage}

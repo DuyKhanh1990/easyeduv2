@@ -1,22 +1,18 @@
 import { Filter, Search, Send } from "lucide-react";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { MultiSelect } from "@/components/ui/multi-select";
 import type { TeacherSalaryDetailRow } from "@/hooks/use-teacher-salary";
 import type { TeacherSalaryPackage } from "@/hooks/use-teacher-salary-packages";
 
 type Props = {
   rows: TeacherSalaryDetailRow[];
-  filterTeacher: string;
-  setFilterTeacher: (v: string) => void;
-  filterPackage: string;
-  setFilterPackage: (v: string) => void;
+  filterLocation: string[];
+  setFilterLocation: (v: string[]) => void;
+  filterTeacher: string[];
+  setFilterTeacher: (v: string[]) => void;
+  filterPackage: string[];
+  setFilterPackage: (v: string[]) => void;
   searchText: string;
   setSearchText: (v: string) => void;
   packages: TeacherSalaryPackage[];
@@ -27,6 +23,8 @@ type Props = {
 
 export function TeacherSalaryDetailFilters({
   rows,
+  filterLocation,
+  setFilterLocation,
   filterTeacher,
   setFilterTeacher,
   filterPackage,
@@ -40,7 +38,13 @@ export function TeacherSalaryDetailFilters({
 }: Props) {
   const uniqueTeachers = Array.from(
     new Map(rows.map((r) => [r.teacherId, { id: r.teacherId, name: r.teacherName }])).values()
-  );
+  ).sort((a, b) => a.name.localeCompare(b.name, "vi"));
+  const uniqueLocations = Array.from(
+    new Map(rows.map((r) => [r.locationId, { id: r.locationId, name: r.locationName }])).values()
+  ).sort((a, b) => a.name.localeCompare(b.name, "vi"));
+  const packageOptions = packages
+    .map((pkg) => ({ value: pkg.id, label: pkg.name }))
+    .sort((a, b) => a.label.localeCompare(b.label, "vi"));
 
   return (
     <div className="border-b border-slate-200 dark:border-gray-800 px-5 py-2 bg-white dark:bg-gray-950 shrink-0">
@@ -50,39 +54,41 @@ export function TeacherSalaryDetailFilters({
           <span className="font-semibold uppercase tracking-wide">Lọc:</span>
         </div>
 
-        <Select value={filterTeacher} onValueChange={setFilterTeacher}>
-          <SelectTrigger
-            className="h-8 w-[175px] text-xs bg-slate-50 dark:bg-gray-900 border-slate-200 dark:border-gray-700 hover:border-indigo-300 focus:ring-indigo-500 transition-colors"
-            data-testid="filter-teacher"
-          >
-            <SelectValue placeholder="Tất cả giáo viên" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Tất cả giáo viên</SelectItem>
-            {uniqueTeachers.map((t) => (
-              <SelectItem key={t.id} value={t.id}>
-                {t.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <MultiSelect
+          options={uniqueLocations.map((location) => ({ value: location.id, label: location.name }))}
+          defaultValue={filterLocation}
+          onValueChange={setFilterLocation}
+          placeholder="Tất cả cơ sở"
+          searchPlaceholder="Tìm cơ sở..."
+          maxCount={Math.max(uniqueLocations.length, 1)}
+          modalPopover
+          className="w-[220px] min-w-[220px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          data-testid="filter-location"
+        />
 
-        <Select value={filterPackage} onValueChange={setFilterPackage}>
-          <SelectTrigger
-            className="h-8 w-[165px] text-xs bg-slate-50 dark:bg-gray-900 border-slate-200 dark:border-gray-700 hover:border-indigo-300 focus:ring-indigo-500 transition-colors"
-            data-testid="filter-salary-package"
-          >
-            <SelectValue placeholder="Tất cả gói lương" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Tất cả gói lương</SelectItem>
-            {packages.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <MultiSelect
+          options={uniqueTeachers.map((teacher) => ({ value: teacher.id, label: teacher.name }))}
+          defaultValue={filterTeacher}
+          onValueChange={setFilterTeacher}
+          placeholder="Tất cả giáo viên"
+          searchPlaceholder="Tìm giáo viên..."
+          maxCount={Math.max(uniqueTeachers.length, 1)}
+          modalPopover
+          className="w-[240px] min-w-[240px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          data-testid="filter-teacher"
+        />
+
+        <MultiSelect
+          options={packageOptions}
+          defaultValue={filterPackage}
+          onValueChange={setFilterPackage}
+          placeholder="Tất cả gói lương"
+          searchPlaceholder="Tìm gói lương..."
+          maxCount={Math.max(packageOptions.length, 1)}
+          modalPopover
+          className="w-[240px] min-w-[240px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          data-testid="filter-salary-package"
+        />
 
         <div className="relative ml-auto flex items-center gap-2">
           <div className="relative">

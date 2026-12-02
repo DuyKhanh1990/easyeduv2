@@ -49,6 +49,7 @@ interface MultiSelectProps
   onValueChange: (value: string[]) => void;
   defaultValue?: string[];
   placeholder?: string;
+  searchPlaceholder?: string;
   animation?: number;
   maxCount?: number;
   modalPopover?: boolean;
@@ -67,6 +68,7 @@ export const MultiSelect = React.forwardRef<
       variant,
       defaultValue = EMPTY_DEFAULT_VALUE,
       placeholder = "Select options",
+      searchPlaceholder = "Search...",
       animation = 0,
       maxCount = 3,
       modalPopover = false,
@@ -220,7 +222,7 @@ export const MultiSelect = React.forwardRef<
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search..."
+                placeholder={searchPlaceholder}
                 className="flex h-11 w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
               />
             </div>
