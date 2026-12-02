@@ -36,24 +36,45 @@ function defaultCurrentMonth(): { from: Date; to: Date } {
 }
 
 const TAB_FILTERS = new Set(["unpaid", "paid", "confirmed", "debt"]);
+const INVOICE_DATE_SORT_STORAGE_KEY = "edumanage:invoices:date-sort-mode";
+
+function readSavedDateSortMode(): "createdAt" | "updatedAt" {
+  if (typeof window === "undefined") return "createdAt";
+  try {
+    return window.localStorage.getItem(INVOICE_DATE_SORT_STORAGE_KEY) === "updatedAt"
+      ? "updatedAt"
+      : "createdAt";
+  } catch {
+    return "createdAt";
+  }
+}
 
 export function useInvoiceFilters(activeTab: string) {
   const isDebtTab = activeTab === "debt";
+  const [initialDateSortMode] = useState(readSavedDateSortMode);
   const [search, setSearchRaw]               = useState("");
   const [createdDateRange, setCreatedDateRange] = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
   const [dueDateRange, setDueDateRange]         = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
   const [calendarOpen, setCalendarOpen]      = useState(false);
   const [paidAtRange, setPaidAtRangeRaw]     = useState<{ from?: Date; to?: Date }>({});
   const [paidAtCalendarOpen, setPaidAtCalendarOpen] = useState(false);
-  const [sortKey, setSortKey]                = useState<SortKey>("createdAt");
+  const [sortKey, setSortKey]                = useState<SortKey>(initialDateSortMode);
   const [sortDir, setSortDir]                = useState<"asc" | "desc">("desc");
-  const [displayDateSortMode, setDisplayDateSortMode] = useState<"createdAt" | "updatedAt">("createdAt");
+  const [displayDateSortMode, setDisplayDateSortMode] = useState<"createdAt" | "updatedAt">(initialDateSortMode);
   const [filters, setFiltersRaw]             = useState<InvoiceFilters>(DEFAULT_FILTERS);
   const [filterOpen, setFilterOpen]          = useState(false);
   const [page, setPage]                      = useState(1);
   const [pageSize, setPageSizeRaw]           = useState(20);
 
   const resetPage = useCallback(() => setPage(1), []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(INVOICE_DATE_SORT_STORAGE_KEY, displayDateSortMode);
+    } catch {
+      // Keep sorting usable if browser storage is unavailable.
+    }
+  }, [displayDateSortMode]);
 
   const setSearch = useCallback((v: string) => { setSearchRaw(v); resetPage(); }, [resetPage]);
   const dateRange = isDebtTab ? dueDateRange : createdDateRange;
