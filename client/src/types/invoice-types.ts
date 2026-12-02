@@ -65,6 +65,7 @@ export const EINVOICE_STATUS_CONFIG: Record<string, { label: string; className: 
 
 export interface ScheduleItem {
   id: string;
+  invoiceId?: string | null;
   locationId?: string | null;
   label: string;
   code?: string | null;

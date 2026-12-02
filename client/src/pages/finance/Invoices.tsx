@@ -66,6 +66,12 @@ import { InvoiceTemplateList } from "./InvoiceTemplateList";
 import { InvoicePrintPreview } from "./InvoicePrintPreview";
 import { InvoiceQRDialog } from "./components/InvoiceQRDialog";
 import { ScheduleProgressPopover } from "./components/ScheduleProgressPopover";
+import {
+  EInvoiceSigningPreview,
+  type EInvoicePreviewInvoice,
+  type EInvoicePreviewPromotion,
+  type EInvoicePreviewTarget,
+} from "./components/EInvoiceSigningPreview";
 import { InvoiceHistoryTab } from "./components/InvoiceHistoryTab";
 import { InvoiceZbsSendDialog } from "./components/InvoiceZbsSendAction";
 import { InvoiceListErrorRow } from "./components/InvoiceListErrorRow";
@@ -2272,10 +2278,57 @@ export default function Invoices() {
   );
   const selectedParentInvoiceIds = Array.from(new Set([
     ...Array.from(selectedIds),
+    ...Array.from(selectedSchedules.values())
+      .map(schedule => schedule.invoiceId)
+      .filter((id): id is string => !!id),
     ...selectedScheduleRows
       .map(invoice => invoice.parentInvoice?.id)
       .filter((id): id is string => !!id),
   ]));
+  const signingPreviewTargets: EInvoicePreviewTarget[] = [
+    ...Array.from(selectedIds).map(invoiceId => ({
+      key: `invoice-${invoiceId}`,
+      invoiceId,
+    })),
+    ...Array.from(selectedSchedules.values())
+      .filter(schedule => !!schedule.invoiceId)
+      .map(schedule => ({
+        key: `schedule-${schedule.id}`,
+        invoiceId: schedule.invoiceId!,
+        scheduleLabel: schedule.label,
+      })),
+  ];
+  const signingPreviewInvoicesQuery = useQuery<Record<string, EInvoicePreviewInvoice>>({
+    queryKey: ["/api/einvoice/sign-preview/invoices", [...selectedParentInvoiceIds].sort()],
+    queryFn: async () => {
+      const entries = await Promise.all(selectedParentInvoiceIds.map(async invoiceId => {
+        const response = await apiRequest("GET", `/api/finance/invoices/${invoiceId}`);
+        const invoice = await response.json() as EInvoicePreviewInvoice;
+        return [invoiceId, invoice] as const;
+      }));
+      return Object.fromEntries(entries);
+    },
+    enabled: signDialogOpen && selectedParentInvoiceIds.length > 0,
+    staleTime: 0,
+  });
+  const signingPreviewPromotionsQuery = useQuery<EInvoicePreviewPromotion[]>({
+    queryKey: ["/api/einvoice/sign-preview/promotions"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/api/finance/promotions");
+      return response.json();
+    },
+    enabled: signDialogOpen,
+    staleTime: 5 * 60_000,
+  });
+  const isSignPreviewLoading =
+    signDialogOpen &&
+    (signingPreviewInvoicesQuery.isLoading || signingPreviewPromotionsQuery.isLoading);
+  const isSignPreviewError =
+    signingPreviewInvoicesQuery.isError ||
+    signingPreviewPromotionsQuery.isError ||
+    signingPreviewTargets.length === 0 ||
+    signingPreviewTargets.length !== selectedIds.size + selectedSchedules.size ||
+    signingPreviewTargets.some(target => !signingPreviewInvoicesQuery.data?.[target.invoiceId]);
   const selectedBusinessTypes = [
     ...invoices.filter(invoice => selectedIds.has(invoice.id)).map(invoice => invoice.type),
     ...selectedScheduleRows.map(invoice => invoice.parentInvoice?.type ?? invoice.type),
@@ -2301,6 +2354,7 @@ export default function Invoices() {
       return [{
         ...schedule,
         locationId: row.parentInvoice?.locationId ?? row.locationId,
+        invoiceId: row.parentInvoice?.id ?? row.id,
       }];
     });
     setSelectedIds(new Set(parentIds));
@@ -2956,7 +3010,11 @@ export default function Invoices() {
                           onCheckedChange={checked => {
                             const nextChecked = checked === true;
                             if (isScheduleRow && schedule) {
-                              toggleSchedule({ ...schedule, locationId: invoiceLocationId }, nextChecked);
+                              toggleSchedule({
+                                ...schedule,
+                                locationId: invoiceLocationId,
+                                invoiceId: parentInvoice.id,
+                              }, nextChecked);
                               if (nextChecked) reopenActionMenuAfterCheckboxClick();
                             }
                             else {
@@ -3164,7 +3222,11 @@ export default function Invoices() {
                       }}
                       selectedScheduleIds={selectedScheduleIdSet}
                       onToggleSchedule={(schedule, checked) =>
-                        toggleSchedule({ ...schedule, locationId: inv.locationId }, checked)
+                       toggleSchedule({
+                         ...schedule,
+                         locationId: inv.locationId,
+                         invoiceId: parentInvoice.id,
+                       }, checked)
                       }
                       canSelect={invPerm.canDelete || invPerm.canEdit}
                       canDelete={invPerm.canDelete}
@@ -3855,7 +3917,7 @@ export default function Invoices() {
 
           <div className="space-y-3 text-sm">
             <p>
-              {t("finance.signDialogDescription", { count: selectedIds.size })}
+              {t("finance.signDialogDescription", { count: totalSelectedCount })}
             </p>
 
             <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800 text-xs leading-relaxed">
@@ -3863,47 +3925,60 @@ export default function Invoices() {
               {t("finance.signWarning")}
             </div>
 
-            <label className="flex items-start gap-2 cursor-pointer select-none">
-              <Checkbox
-                checked={signConfirmed}
-                onCheckedChange={(v) => setSignConfirmed(!!v)}
-                data-testid="checkbox-sign-confirm"
-                className="mt-0.5"
-              />
-              <span className="text-sm">
-                {t("finance.signAcknowledgement")}
-              </span>
-            </label>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-3">
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <Checkbox
+                    checked={signConfirmed}
+                    onCheckedChange={(v) => setSignConfirmed(!!v)}
+                    data-testid="checkbox-sign-confirm"
+                    className="mt-0.5"
+                  />
+                  <span className="text-sm">
+                    {t("finance.signAcknowledgement")}
+                  </span>
+                </label>
 
-            <label className="flex items-start gap-2 cursor-pointer select-none">
-              <Checkbox
-                checked={useNoteAsTuitionItemName}
-                onCheckedChange={(checked) => setUseNoteAsTuitionItemName(!!checked)}
-                data-testid="checkbox-einvoice-use-note-for-tuition"
-                className="mt-0.5"
-              />
-              <span className="text-sm">
-                <span className="block">{t("finance.einvoiceUseNoteForTuition")}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {t("finance.einvoiceUseNoteForTuitionHint")}
-                </span>
-              </span>
-            </label>
+                <label className="flex items-start gap-2 cursor-pointer select-none">
+                  <Checkbox
+                    checked={useNoteAsTuitionItemName}
+                    onCheckedChange={(checked) => setUseNoteAsTuitionItemName(!!checked)}
+                    data-testid="checkbox-einvoice-use-note-for-tuition"
+                    className="mt-0.5"
+                  />
+                  <span className="text-sm">
+                    <span className="block">{t("finance.einvoiceUseNoteForTuition")}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t("finance.einvoiceUseNoteForTuitionHint")}
+                    </span>
+                  </span>
+                </label>
 
-            <div className="border-t pt-3 space-y-1.5 text-xs italic text-muted-foreground">
-              <div className="font-medium not-italic text-foreground mb-1">{t("finance.explanation")}</div>
-              <div>
-                <span className="not-italic font-semibold text-emerald-700">{t("finance.agree")}</span>{" "}
-                {t("finance.signImmediately")}
+                <div className="border-t pt-3 space-y-1.5 text-xs italic text-muted-foreground">
+                  <div className="font-medium not-italic text-foreground mb-1">{t("finance.explanation")}</div>
+                  <div>
+                    <span className="not-italic font-semibold text-emerald-700">{t("finance.agree")}</span>{" "}
+                    {t("finance.signImmediately")}
+                  </div>
+                  <div>
+                    <span className="not-italic font-semibold text-amber-700">{t("finance.sendDraftLabel")}</span>{" "}
+                    {t("finance.draftExplanation")}
+                  </div>
+                  <div>
+                    <span className="not-italic font-semibold text-gray-700">{t("finance.cancelLabel")}</span>{" "}
+                    {t("finance.cancelExplanation")}
+                  </div>
+                </div>
               </div>
-              <div>
-                <span className="not-italic font-semibold text-amber-700">{t("finance.sendDraftLabel")}</span>{" "}
-                {t("finance.draftExplanation")}
-              </div>
-              <div>
-                <span className="not-italic font-semibold text-gray-700">{t("finance.cancelLabel")}</span>{" "}
-                {t("finance.cancelExplanation")}
-              </div>
+
+              <EInvoiceSigningPreview
+                targets={signingPreviewTargets}
+                invoicesById={signingPreviewInvoicesQuery.data ?? {}}
+                promotions={signingPreviewPromotionsQuery.data ?? []}
+                useNoteAsTuitionItemName={useNoteAsTuitionItemName}
+                isLoading={isSignPreviewLoading}
+                error={isSignPreviewError}
+              />
             </div>
           </div>
 
@@ -3934,7 +4009,7 @@ export default function Invoices() {
             <Button
               variant="outline"
               className="border-amber-300 text-amber-700 hover:bg-amber-50"
-              disabled={!signConfirmed || signMutation.isPending}
+              disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError}
               onClick={() => signMutation.mutate({
                 invoiceIds: Array.from(selectedIds),
                 scheduleIds: Array.from(selectedSchedules.keys()),
@@ -3948,7 +4023,7 @@ export default function Invoices() {
             {!isUsbSigning && (
               <Button
                 className="bg-purple-600 hover:bg-purple-700"
-                disabled={!signConfirmed || signMutation.isPending}
+                disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError}
                 onClick={() => signMutation.mutate({
                   invoiceIds: Array.from(selectedIds),
                   scheduleIds: Array.from(selectedSchedules.keys()),
