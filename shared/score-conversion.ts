@@ -238,6 +238,31 @@ function isSameScore(left: number, right: number): boolean {
   return Math.abs(left - right) <= SCORE_RANGE_EPSILON;
 }
 
+function getConfiguredRawScoreIncrement(
+  section: ScoreConversionTemplate["sections"][number],
+): number {
+  const scores = [
+    section.rawMinScore,
+    section.rawMaxScore,
+    ...section.mappings.flatMap((mapping) => [mapping.rawFrom, mapping.rawTo]),
+  ];
+  if (scores.every(Number.isInteger)) return 1;
+
+  const scale = 1_000_000;
+  const scaledScores = scores.map((score) => Math.round(score * scale));
+  if (scaledScores.some((score) => !Number.isSafeInteger(score))) return 1;
+  let increment = 0;
+  for (const score of scaledScores) {
+    let left = increment;
+    let right = Math.abs(score);
+    while (right !== 0) {
+      [left, right] = [right, left % right];
+    }
+    increment = left;
+  }
+  return increment > 0 ? increment / scale : 1;
+}
+
 function hasFullRawScoreCoverage(
   section: ScoreConversionTemplate["sections"][number],
 ): boolean {
@@ -253,7 +278,9 @@ function hasFullRawScoreCoverage(
     return false;
   }
 
-  const rawScoreIncrement = getRawScoreIncrement(section.rawStep);
+  // rawStep is only a convenience for generating rows; readiness is derived
+  // from the actual score scale and configured mapping values.
+  const rawScoreIncrement = getConfiguredRawScoreIncrement(section);
   return mappings.every((mapping, index) => {
     if (index === 0) return true;
     const previous = mappings[index - 1];

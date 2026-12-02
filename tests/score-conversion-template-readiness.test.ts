@@ -102,7 +102,7 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
     })).toBe(false);
   });
 
-  it("uses a configured half-point increment on fractional scales", () => {
+  it("infers half-point coverage from entered ranges, not rawStep", () => {
     expect(hasFullRawScoreCoverageForEverySection({
       sections: [section(
         [
@@ -118,7 +118,7 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
           mapping(0, 1, "00000000-0000-4000-8000-000000000002"),
           mapping(1.5, 2.5, "00000000-0000-4000-8000-000000000003"),
         ],
-        { rawMaxScore: 2.5, rawStep: 2.5 },
+        { rawMaxScore: 2.5, rawStep: 0 },
       )],
     })).toBe(true);
   });
