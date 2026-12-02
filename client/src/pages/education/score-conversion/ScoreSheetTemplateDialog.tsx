@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
 import {
-  getIncompleteRawScoreSections,
+  getRawScoreCoverageIssues,
   hasFullRawScoreCoverageForEverySection,
   type ScoreConversionTemplate,
 } from "@shared/score-conversion";
@@ -556,9 +556,12 @@ export function ScoreSheetTemplateDialog({
                             Không áp dụng
                           </CommandItem>
                           {conversionTemplates.map((conversion) => {
-                            const incompleteSections = getIncompleteRawScoreSections(conversion);
-                            const isConfigured = incompleteSections.length === 0;
+                            const coverageIssues = getRawScoreCoverageIssues(conversion);
+                            const isConfigured = coverageIssues.length === 0;
                             const isSelected = draft.scoreConversionTemplateId === conversion.id;
+                            const issueSummary = coverageIssues
+                              .map(({ sectionName, issue }) => `${sectionName}: ${issue}`)
+                              .join("; ");
                             return (
                               <CommandItem
                                 key={conversion.id}
@@ -573,10 +576,10 @@ export function ScoreSheetTemplateDialog({
                                 <span className="flex-1">{conversion.typeName}</span>
                                 {!isConfigured && (
                                   <span
-                                    className="max-w-[55%] truncate text-xs text-muted-foreground"
-                                    title={`Chưa phủ kín: ${incompleteSections.join(", ")}`}
+                                    className="max-w-[60%] truncate text-xs text-muted-foreground"
+                                    title={issueSummary}
                                   >
-                                    Thiếu: {incompleteSections.join(", ")}
+                                    {issueSummary}
                                   </span>
                                 )}
                               </CommandItem>
@@ -589,8 +592,9 @@ export function ScoreSheetTemplateDialog({
                 </Popover>
                 {!hasFullRawScoreCoverageForEverySection(selectedConversion ?? { sections: [] }) && selectedConversion && (
                   <p className="text-xs text-amber-700">
-                    Chưa phủ kín hoặc có khoảng chồng lấn ở: {getIncompleteRawScoreSections(selectedConversion).join(", ")}.
-                    Hãy kiểm tra các phần thi này.
+                    {getRawScoreCoverageIssues(selectedConversion)
+                      .map(({ sectionName, issue }) => `${sectionName}: ${issue}`)
+                      .join("; ")}
                   </p>
                 )}
                 {conversionTemplatesLoading && (

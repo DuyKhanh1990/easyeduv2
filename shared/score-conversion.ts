@@ -263,45 +263,64 @@ function getConfiguredRawScoreIncrement(
   return increment > 0 ? increment / scale : 1;
 }
 
-function hasFullRawScoreCoverage(
+function getRawScoreCoverageIssue(
   section: ScoreConversionTemplate["sections"][number],
-): boolean {
-  if (section.mappings.length === 0) return false;
+): string | null {
+  if (section.mappings.length === 0) return "chưa có khoảng quy đổi";
 
   const mappings = [...section.mappings].sort(
     (left, right) => left.rawFrom - right.rawFrom || left.rawTo - right.rawTo,
   );
-  if (
-    !isSameScore(mappings[0].rawFrom, section.rawMinScore)
-    || !isSameScore(mappings[mappings.length - 1].rawTo, section.rawMaxScore)
-  ) {
-    return false;
-  }
-
   // rawStep is only a convenience for generating rows; readiness is derived
   // from the actual score scale and configured mapping values.
   const rawScoreIncrement = getConfiguredRawScoreIncrement(section);
-  return mappings.every((mapping, index) => {
-    if (index === 0) return true;
+  if (!isSameScore(mappings[0].rawFrom, section.rawMinScore)) {
+    return mappings[0].rawFrom > section.rawMinScore
+      ? `thiếu điểm đầu ${section.rawMinScore}–${mappings[0].rawFrom - rawScoreIncrement}`
+      : `khoảng đầu nằm ngoài giới hạn (${mappings[0].rawFrom} < ${section.rawMinScore})`;
+  }
+  const lastMapping = mappings[mappings.length - 1];
+  if (!isSameScore(lastMapping.rawTo, section.rawMaxScore)) {
+    return lastMapping.rawTo < section.rawMaxScore
+      ? `thiếu điểm cuối ${lastMapping.rawTo + rawScoreIncrement}–${section.rawMaxScore}`
+      : `khoảng cuối nằm ngoài giới hạn (${lastMapping.rawTo} > ${section.rawMaxScore})`;
+  }
+
+  for (let index = 1; index < mappings.length; index += 1) {
     const previous = mappings[index - 1];
-    if (mapping.rawFrom <= previous.rawTo + SCORE_RANGE_EPSILON) return false;
-    return isSameScore(mapping.rawFrom, previous.rawTo + rawScoreIncrement);
-  });
+    const current = mappings[index];
+    if (current.rawFrom <= previous.rawTo + SCORE_RANGE_EPSILON) {
+      return isSameScore(current.rawFrom, previous.rawTo)
+        ? `dùng chung mốc ${current.rawFrom}`
+        : `chồng lấn quanh điểm ${current.rawFrom}–${previous.rawTo}`;
+    }
+    const expectedStart = previous.rawTo + rawScoreIncrement;
+    if (!isSameScore(current.rawFrom, expectedStart)) {
+      const missingEnd = current.rawFrom - rawScoreIncrement;
+      return `hở khoảng ${expectedStart}–${missingEnd}`;
+    }
+  }
+  return null;
 }
 
 export function hasFullRawScoreCoverageForEverySection(
   template: Pick<ScoreConversionTemplate, "sections">,
 ): boolean {
-  return getIncompleteRawScoreSections(template).length === 0;
+  return getRawScoreCoverageIssues(template).length === 0;
 }
 
-export function getIncompleteRawScoreSections(
+export function getRawScoreCoverageIssues(
   template: Pick<ScoreConversionTemplate, "sections">,
-): string[] {
-  if (template.sections.length === 0) return ["Không có phần thi"];
+): Array<{ sectionName: string; issue: string }> {
+  if (template.sections.length === 0) {
+    return [{ sectionName: "Bảng điểm", issue: "không có phần thi" }];
+  }
   return template.sections
-    .filter((section) => !hasFullRawScoreCoverage(section))
-    .map((section) => section.name);
+    .map((section) => ({
+      sectionName: section.name,
+      issue: getRawScoreCoverageIssue(section),
+    }))
+    .filter((result): result is { sectionName: string; issue: string } => result.issue !== null);
 }
 
 export function parseScoreConversionTemplatesJson(value: string): ScoreConversionTemplate[] {

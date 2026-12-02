@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   hasFullRawScoreCoverageForEverySection,
+  getRawScoreCoverageIssues,
   scoreConversionTemplateInputSchema,
   scoreConversionTemplateSchema,
   type ScoreConversionTemplate,
@@ -88,6 +89,16 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
         mapping(11, 35, "00000000-0000-4000-8000-000000000003"),
       ])],
     })).toBe(false);
+  });
+
+  it("reports the specific missing point interval for a section", () => {
+    const issues = getRawScoreCoverageIssues({
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(12, 36, "00000000-0000-4000-8000-000000000003"),
+      ])],
+    });
+    expect(issues).toEqual([{ sectionName: "Writing", issue: "hở khoảng 11–11" }]);
   });
 
   it("requires complete coverage for every section", () => {
