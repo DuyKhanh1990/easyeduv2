@@ -129,7 +129,7 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="w-[calc(100vw-2rem)] min-w-0 sm:max-w-[960px]">
         <DialogHeader>
           <DialogTitle>{editItem ? "Chỉnh sửa bảng lương" : "Thêm bảng lương mới"}</DialogTitle>
           <DialogDescription>
@@ -138,12 +138,12 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          <form onSubmit={form.handleSubmit(onSubmit)} className="w-full min-w-0 space-y-4">
             <FormField
               control={form.control}
               name="locationIds"
               render={({ field }) => (
-                <FormItem>
+                <FormItem className="min-w-0">
                   <FormLabel>Cơ sở</FormLabel>
                   <FormControl>
                     <MultiSelect
@@ -156,6 +156,7 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
                       placeholder="Chọn một hoặc nhiều cơ sở"
                       maxCount={4}
                       modalPopover
+                      className="w-full min-w-0 max-w-full"
                       data-testid="select-location"
                     />
                   </FormControl>
@@ -168,7 +169,7 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
               control={form.control}
               name="name"
               render={({ field }) => (
-                <FormItem>
+                <FormItem className="min-w-0">
                   <FormLabel>Tên bảng lương</FormLabel>
                   <FormControl>
                     <Input
@@ -182,12 +183,12 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
               )}
             />
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid min-w-0 grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="startDate"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Ngày bắt đầu</FormLabel>
                     <FormControl>
                       <Input
@@ -205,7 +206,7 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
                 control={form.control}
                 name="endDate"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className="min-w-0">
                     <FormLabel>Ngày kết thúc</FormLabel>
                     <FormControl>
                       <Input
