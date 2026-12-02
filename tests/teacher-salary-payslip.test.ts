@@ -87,6 +87,8 @@ describe("teacher salary payslip selection", () => {
     expect(html).toContain("200.000 đ");
     expect(html).toContain("h: giờ · b: buổi · hv: học viên");
     expect(html).toContain('font-family: "Times New Roman", Times, serif');
+    expect(html).toContain("@page { margin: 12mm; }");
+    expect(html).not.toContain("A4 portrait");
     expect(html).toContain("background-color: #fff !important");
     expect(html).not.toContain('class="brand"');
     expect(html).not.toContain("Bộ môn:");

@@ -352,7 +352,7 @@ export function buildTeacherSalaryPayslipHtml(options: ExportTeacherSalaryPaysli
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <title>Phiếu xác nhận lương đứng lớp - ${html(teacher.teacherName)}</title>
       <style>
-        @page { size: A4 portrait; margin: 12mm; }
+        @page { margin: 12mm; }
         * { box-sizing: border-box; }
         body { margin: 0; color: #142a4f; background: #eef4fc; font-family: "Times New Roman", Times, serif; }
         .toolbar { display: flex; justify-content: flex-end; gap: 8px; max-width: 210mm; margin: 16px auto 8px; }
