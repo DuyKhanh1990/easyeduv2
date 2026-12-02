@@ -10,9 +10,11 @@ import {
 } from "@shared/schema";
 import type { TeacherSalaryTable, InsertTeacherSalaryTable } from "@shared/schema";
 import { getPreferredSystemTrainingTeacherRoleId } from "@shared/teacher-role-priority";
+import { resolveTeacherSalaryLocationIds } from "@shared/teacher-salary";
 
 export type TeacherSalaryTableWithRelations = TeacherSalaryTable & {
   location?: { id: string; name: string } | null;
+  locations?: { id: string; name: string }[];
   creator?: { id: string; username: string } | null;
   creatorName?: string | null;
 };
@@ -38,6 +40,8 @@ export type TeacherSalaryDetailRow = {
   teacherId: string;
   teacherName: string;
   teacherCode: string;
+  locationId: string;
+  locationName: string;
   classId: string;
   className: string;
   courseId: string | null;
@@ -88,6 +92,7 @@ export async function getTeacherSalaryTables(
     .select({
       id: teacherSalaryTables.id,
       locationId: teacherSalaryTables.locationId,
+      locationIds: teacherSalaryTables.locationIds,
       name: teacherSalaryTables.name,
       startDate: teacherSalaryTables.startDate,
       endDate: teacherSalaryTables.endDate,
@@ -102,22 +107,39 @@ export async function getTeacherSalaryTables(
     .leftJoin(users, eq(teacherSalaryTables.createdBy, users.id))
     .orderBy(teacherSalaryTables.createdAt);
 
-  const filtered = isSuperAdmin
+  const visibleRows = isSuperAdmin
     ? rows
-    : rows.filter((r) => allowedLocationIds.includes(r.locationId));
+    : rows.filter((row) => resolveTeacherSalaryLocationIds(row.locationIds, row.locationId)
+      .every((locationId) => allowedLocationIds.includes(locationId)));
+  const allLocationIds = Array.from(new Set(visibleRows.flatMap((row) =>
+    resolveTeacherSalaryLocationIds(row.locationIds, row.locationId))));
+  const locationRows = allLocationIds.length > 0
+    ? await db.select({ id: locations.id, name: locations.name })
+      .from(locations)
+      .where(inArray(locations.id, allLocationIds))
+    : [];
+  const locationById = new Map(locationRows.map((location) => [location.id, location]));
 
-  return filtered.map((r) => ({
-    id: r.id,
-    locationId: r.locationId,
-    name: r.name,
-    startDate: r.startDate,
-    endDate: r.endDate,
-    createdBy: r.createdBy ?? null,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-    location: r.locationName ? { id: r.locationId, name: r.locationName } : null,
-    creatorName: r.creatorUsername ?? null,
-  }));
+  return visibleRows.map((r) => {
+    const locationIds = resolveTeacherSalaryLocationIds(r.locationIds, r.locationId);
+    return {
+      id: r.id,
+      locationId: r.locationId,
+      locationIds,
+      name: r.name,
+      startDate: r.startDate,
+      endDate: r.endDate,
+      createdBy: r.createdBy ?? null,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      location: r.locationName ? { id: r.locationId, name: r.locationName } : null,
+      locations: locationIds.flatMap((id) => {
+        const location = locationById.get(id);
+        return location ? [{ id: location.id, name: location.name }] : [];
+      }),
+      creatorName: r.creatorUsername ?? null,
+    };
+  });
 }
 
 export async function getTeacherSalaryTable(id: string): Promise<TeacherSalaryTable | undefined> {
@@ -206,7 +228,10 @@ export async function getTeacherSalaryDetailRows(
   const table = await getTeacherSalaryTable(salaryTableId);
   if (!table) return [];
 
-  const { locationId, startDate, endDate } = table;
+  const locationIds = resolveTeacherSalaryLocationIds(table.locationIds, table.locationId);
+  if (locationIds.length === 0) return [];
+  const { startDate, endDate } = table;
+  const locationIdList = sql.join(locationIds.map((id) => sql`${id}::uuid`), sql`, `);
 
   const result = await db.execute(sql`
     SELECT
@@ -216,6 +241,8 @@ export async function getTeacherSalaryDetailRows(
       c.id          AS class_id,
       c.name        AS class_name,
       c.course_id   AS course_id,
+      l.id          AS location_id,
+      l.name        AS location_name,
        c.teachers_config_json AS teachers_config,
       cs.id            AS session_id,
       cs.session_date,
@@ -229,15 +256,16 @@ export async function getTeacherSalaryDetailRows(
       ta.check_out_at
     FROM class_sessions cs
     JOIN classes c ON c.id = cs.class_id
+    JOIN locations l ON l.id = c.location_id
     JOIN staff  s ON s.id = ANY(cs.teacher_ids)
     JOIN shift_templates st ON st.id = cs.shift_template_id
     LEFT JOIN student_sessions ss ON ss.class_session_id = cs.id
     LEFT JOIN teacher_attendance ta ON ta.class_session_id = cs.id AND ta.staff_id = s.id
-    WHERE c.location_id = ${locationId}::uuid
+    WHERE c.location_id IN (${locationIdList})
       AND cs.session_date >= ${startDate}::date
       AND cs.session_date <= ${endDate}::date
       AND cs.status != 'cancelled'
-    GROUP BY s.id, s.full_name, s.code, c.id, c.name, c.course_id, cs.id, cs.session_date, st.start_time, st.end_time, ta.check_in_at, ta.check_out_at
+    GROUP BY s.id, s.full_name, s.code, c.id, c.name, c.course_id, l.id, l.name, cs.id, cs.session_date, st.start_time, st.end_time, ta.check_in_at, ta.check_out_at
     ORDER BY s.full_name, c.name, cs.session_date
   `);
 
@@ -248,10 +276,11 @@ export async function getTeacherSalaryDetailRows(
       .select({
         staffId: staffAssignments.staffId,
         roleId: staffAssignments.roleId,
+        locationId: staffAssignments.locationId,
       })
       .from(staffAssignments)
       .where(and(
-        eq(staffAssignments.locationId, locationId),
+        inArray(staffAssignments.locationId, locationIds),
         inArray(staffAssignments.staffId, teacherIds),
       ))
     : [];
@@ -295,9 +324,10 @@ export async function getTeacherSalaryDetailRows(
     if (!assignment.roleId) continue;
     const role = roleById.get(assignment.roleId);
     if (!role) continue;
-    const options = roleOptionsByStaffId.get(assignment.staffId) ?? [];
+    const key = `${assignment.staffId}::${assignment.locationId}`;
+    const options = roleOptionsByStaffId.get(key) ?? [];
     if (!options.some((option) => option.id === role.id)) options.push(role);
-    roleOptionsByStaffId.set(assignment.staffId, options);
+    roleOptionsByStaffId.set(key, options);
   }
 
   const configuredRoleByTeacherClass = new Map<string, string>();
@@ -322,6 +352,8 @@ export async function getTeacherSalaryDetailRows(
         teacherId: row.teacher_id,
         teacherName: row.teacher_name,
         teacherCode: row.teacher_code,
+        locationId: row.location_id,
+        locationName: row.location_name,
         classId: row.class_id,
         className: row.class_name,
         courseId: row.course_id ?? null,
@@ -332,7 +364,7 @@ export async function getTeacherSalaryDetailRows(
       });
     }
 
-    const staffRoles = roleOptionsByStaffId.get(row.teacher_id) ?? [];
+    const staffRoles = roleOptionsByStaffId.get(`${row.teacher_id}::${row.location_id}`) ?? [];
     const preferredTrainingRoleId = getPreferredSystemTrainingTeacherRoleId(
       staffRoles.map((role) => ({
         id: role.id,

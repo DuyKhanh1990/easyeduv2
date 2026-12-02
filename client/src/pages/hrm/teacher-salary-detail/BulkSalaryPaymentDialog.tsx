@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DollarSign, Loader2 } from "lucide-react";
 import type { SalaryPaymentInfo } from "./SalaryPaymentDialog";
+import { groupTeacherSalaryRowsByLocation } from "@shared/teacher-salary";
 
 interface BulkSalaryPaymentDialogProps {
   open: boolean;
@@ -68,19 +69,32 @@ export function BulkSalaryPaymentDialog({
     .filter(Boolean)
     .join(", ");
 
-  const buildCombinedDescription = () => {
-    if (items.length === 0) return "";
-    const names = [...new Set(items.map((i) => i.teacherCode ? `${i.teacherName} (${i.teacherCode})` : i.teacherName))];
-    const classAmounts = items
+  const buildCombinedDescription = (
+    targetItems: SalaryPaymentInfo[] = items,
+    targetLocationName: string | undefined = locationName,
+  ) => {
+    if (targetItems.length === 0) return "";
+    const names = [...new Set(targetItems.map((i) => i.teacherCode ? `${i.teacherName} (${i.teacherCode})` : i.teacherName))];
+    const classAmounts = targetItems
       .map((i) => `${i.className}: ${formatMoney(i.totalSalary - i.alreadyPaid)}`)
       .join(", ");
-    return `Chi lương Giáo viên ${names.join(", ")} - Lớp ${classAmounts}\nBảng lương: ${tableLabel}`;
+    const centerLabel = [
+      salaryTableName,
+      targetLocationName,
+      startDate && endDate ? `${fmtDate(startDate)} – ${fmtDate(endDate)}` : null,
+    ].filter(Boolean).join(", ");
+    return `Chi lương Giáo viên ${names.join(", ")} - Lớp ${classAmounts}\nBảng lương: ${centerLabel || tableLabel}`;
   };
 
   const buildSplitDescription = (item: SalaryPaymentInfo) => {
     const name = item.teacherCode ? `${item.teacherName} (${item.teacherCode})` : item.teacherName;
     const remaining = item.totalSalary - item.alreadyPaid;
-    return `Chi lương Giáo viên ${name} - Lớp ${item.className}: ${formatMoney(remaining)}\nBảng lương: ${tableLabel}`;
+    const itemTableLabel = [
+      salaryTableName,
+      item.locationName || locationName,
+      startDate && endDate ? `${fmtDate(startDate)} – ${fmtDate(endDate)}` : null,
+    ].filter(Boolean).join(", ");
+    return `Chi lương Giáo viên ${name} - Lớp ${item.className}: ${formatMoney(remaining)}\nBảng lương: ${itemTableLabel || tableLabel}`;
   };
 
   useEffect(() => {
@@ -97,55 +111,63 @@ export function BulkSalaryPaymentDialog({
     const errors: string[] = [];
 
     if (!splitMode) {
-      // Gộp: 1 phiếu chi tổng, không gắn classId cụ thể
-      const desc = description.trim() || buildCombinedDescription();
-      const subjectNames = [...new Set(items.map((i) => `${i.teacherCode} - ${i.teacherName}`))].join(", ");
-      try {
-        const res = await apiRequest("POST", "/api/finance/invoices", {
-          type: "Chi",
-          locationId: locationId || null,
-          category: "Chi lương",
-          classId: null,
-          salaryTableId: salaryTableId || null,
-          studentId: null,
-          subjectName: subjectNames,
-          account: "334",
-          counterAccount: "641",
-          totalAmount: String(totalAmount),
-          totalPromotion: "0",
-          totalSurcharge: "0",
-          grandTotal: String(totalAmount),
-          paidAmount: String(totalAmount),
-          remainingAmount: "0",
-          description: desc,
-          note: desc,
-          status: "paid",
-          items: items.map((info) => {
+      // Phiếu chi chỉ thuộc một cơ sở; tách hóa đơn theo từng cơ sở để giữ đúng sổ sách.
+      const groups = groupTeacherSalaryRowsByLocation(items, locationId);
+      await Promise.all(groups.map(async (groupItems) => {
+        const groupLocationId = groupItems[0]?.locationId || locationId || "";
+        const groupTotal = groupItems.reduce((sum, info) => sum + info.totalSalary - info.alreadyPaid, 0);
+        const groupLocationName = groupItems[0]?.locationName || locationName;
+        const desc = groups.length === 1
+          ? (description.trim() || buildCombinedDescription(groupItems, groupLocationName))
+          : buildCombinedDescription(groupItems, groupLocationName);
+        const subjectNames = [...new Set(groupItems.map((i) => `${i.teacherCode} - ${i.teacherName}`))].join(", ");
+        try {
+          const res = await apiRequest("POST", "/api/finance/invoices", {
+            type: "Chi",
+            locationId: groupLocationId || null,
+            category: "Chi lương",
+            classId: null,
+            salaryTableId: salaryTableId || null,
+            studentId: null,
+            subjectName: subjectNames,
+            account: "334",
+            counterAccount: "641",
+            totalAmount: String(groupTotal),
+            totalPromotion: "0",
+            totalSurcharge: "0",
+            grandTotal: String(groupTotal),
+            paidAmount: String(groupTotal),
+            remainingAmount: "0",
+            description: desc,
+            note: desc,
+            status: "paid",
+            items: groupItems.map((info) => {
+              const remaining = info.totalSalary - info.alreadyPaid;
+              const itemDesc = buildSplitDescription(info);
+              return {
+                packageName: itemDesc,
+                packageId: null,
+                packageType: null,
+                unitPrice: String(remaining),
+                quantity: 1,
+                promotionKeys: [],
+                surchargeKeys: [],
+                promotionAmount: "0",
+                surchargeAmount: "0",
+                subtotal: String(remaining),
+              };
+            }),
+            paymentSchedule: [],
+          });
+          const data = await res.json();
+          for (const info of groupItems) {
             const remaining = info.totalSalary - info.alreadyPaid;
-            const itemDesc = buildSplitDescription(info);
-            return {
-              packageName: itemDesc,
-              packageId: null,
-              packageType: null,
-              unitPrice: String(remaining),
-              quantity: 1,
-              promotionKeys: [],
-              surchargeKeys: [],
-              promotionAmount: "0",
-              surchargeAmount: "0",
-              subtotal: String(remaining),
-            };
-          }),
-          paymentSchedule: [],
-        });
-        const data = await res.json();
-        for (const info of items) {
-          const remaining = info.totalSalary - info.alreadyPaid;
-          results.push({ rowKey: info.rowKey, paidAmount: remaining, invoiceId: data.id });
+            results.push({ rowKey: info.rowKey, paidAmount: remaining, invoiceId: data.id });
+          }
+        } catch (err: any) {
+          errors.push(`${groupLocationName ?? "Cơ sở"}: ${err.message}`);
         }
-      } catch (err: any) {
-        errors.push(err.message);
-      }
+      }));
     } else {
       // Riêng lẻ: mỗi gói 1 phiếu chi song song
       await Promise.all(
@@ -164,7 +186,7 @@ export function BulkSalaryPaymentDialog({
             } else {
               const res = await apiRequest("POST", "/api/finance/invoices", {
                 type: "Chi",
-                locationId: locationId || null,
+                locationId: info.locationId || locationId || null,
                 category: "Chi lương",
                 classId: info.classId || null,
                 salaryTableId: salaryTableId || null,

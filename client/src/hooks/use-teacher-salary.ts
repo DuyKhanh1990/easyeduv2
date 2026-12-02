@@ -7,6 +7,7 @@ const QUERY_KEY = "/api/teacher-salary-tables";
 
 export type TeacherSalaryTableWithRelations = TeacherSalaryTable & {
   location?: { id: string; name: string } | null;
+  locations?: { id: string; name: string }[];
   creatorName?: string | null;
 };
 
@@ -29,6 +30,8 @@ export type TeacherSalaryDetailRow = {
   teacherId: string;
   teacherName: string;
   teacherCode: string;
+  locationId: string;
+  locationName: string;
   classId: string;
   className: string;
   courseId: string | null;

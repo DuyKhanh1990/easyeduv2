@@ -1,5 +1,6 @@
 import type { Express } from "express";
-import { insertTeacherSalaryTableSchema, staffSalaryConfigs } from "@shared/schema";
+import { insertTeacherSalaryTableSchema, locations, staffSalaryConfigs } from "@shared/schema";
+import { z } from "zod";
 import { db } from "../db";
 import { eq, inArray } from "drizzle-orm";
 import {
@@ -26,6 +27,31 @@ export async function registerTeacherSalaryRoutes(app: Express): Promise<void> {
   await ensureTeacherSalaryRowPackagesTable();
   await ensureTeacherSalarySessionPackagesTable();
   await ensureTeacherSalaryPublishedRowsTable();
+
+  const validateSalaryLocations = async (req: any, res: any, value: unknown) => {
+    const parsed = z.array(z.string().uuid()).min(1).safeParse(value);
+    if (!parsed.success) {
+      res.status(400).json({ message: "Vui lòng chọn ít nhất một cơ sở hợp lệ." });
+      return null;
+    }
+    const locationIds = [...new Set(parsed.data)];
+    if (!req.isSuperAdmin) {
+      const allowedLocationIds = req.allowedLocationIds ?? [];
+      if (locationIds.some((id) => !allowedLocationIds.includes(id))) {
+        res.status(403).json({ message: "Bạn không có quyền tạo bảng lương cho một hoặc nhiều cơ sở đã chọn." });
+        return null;
+      }
+    }
+    const existingLocations = await db
+      .select({ id: locations.id })
+      .from(locations)
+      .where(inArray(locations.id, locationIds));
+    if (existingLocations.length !== locationIds.length) {
+      res.status(400).json({ message: "Một hoặc nhiều cơ sở không tồn tại." });
+      return null;
+    }
+    return locationIds;
+  };
 
   app.get("/api/teacher-salary-tables", async (req, res) => {
     try {
@@ -163,8 +189,16 @@ export async function registerTeacherSalaryRoutes(app: Express): Promise<void> {
 
   app.post("/api/teacher-salary-tables", async (req, res) => {
     try {
+      const locationIds = await validateSalaryLocations(
+        req,
+        res,
+        req.body?.locationIds ?? (req.body?.locationId ? [req.body.locationId] : []),
+      );
+      if (!locationIds) return;
       const parsed = insertTeacherSalaryTableSchema.safeParse({
         ...req.body,
+        locationId: locationIds[0],
+        locationIds,
         createdBy: (req.user as any)?.id ?? null,
       });
       if (!parsed.success) {
@@ -182,7 +216,18 @@ export async function registerTeacherSalaryRoutes(app: Express): Promise<void> {
       const existing = await getTeacherSalaryTable(req.params.id);
       if (!existing) return res.status(404).json({ message: "Không tìm thấy bảng lương" });
 
-      const parsed = insertTeacherSalaryTableSchema.partial().safeParse(req.body);
+      const updateData = { ...req.body };
+      if (req.body?.locationIds !== undefined || req.body?.locationId !== undefined) {
+        const locationIds = await validateSalaryLocations(
+          req,
+          res,
+          req.body?.locationIds ?? [req.body.locationId],
+        );
+        if (!locationIds) return;
+        updateData.locationId = locationIds[0];
+        updateData.locationIds = locationIds;
+      }
+      const parsed = insertTeacherSalaryTableSchema.partial().safeParse(updateData);
       if (!parsed.success) {
         return res.status(400).json({ message: "Dữ liệu không hợp lệ", errors: parsed.error.errors });
       }

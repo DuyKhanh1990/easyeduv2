@@ -17,6 +17,8 @@ export interface SalaryPaymentInfo {
   rowKey: string;
   teacherCode: string;
   teacherName: string;
+  locationId?: string;
+  locationName?: string;
   role: string;
   className: string;
   classId: string;
@@ -157,7 +159,7 @@ export function SalaryPaymentDialog({
 
     createMutation.mutate({
       type: "Chi",
-      locationId: locationId || null,
+      locationId: info.locationId || locationId || null,
       category: "Chi lương",
       classId: info.classId || null,
       salaryTableId: salaryTableId || null,

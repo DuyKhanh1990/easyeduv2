@@ -19,22 +19,17 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { MultiSelect } from "@/components/ui/multi-select";
 import { useLocations } from "@/hooks/use-locations";
 import { useCreateTeacherSalaryTable, useUpdateTeacherSalaryTable } from "@/hooks/use-teacher-salary";
 import type { TeacherSalaryTableWithRelations } from "@/hooks/use-teacher-salary";
 import { useToast } from "@/hooks/use-toast";
+import { resolveTeacherSalaryLocationIds } from "@shared/teacher-salary";
 
 const formSchema = z.object({
-  locationId: z.string().uuid("Vui lòng chọn cơ sở"),
+  locationIds: z.array(z.string().uuid()).min(1, "Vui lòng chọn ít nhất một cơ sở"),
   name: z.string().min(1, "Tên bảng lương không được để trống"),
   startDate: z.string().min(1, "Vui lòng chọn ngày bắt đầu"),
   endDate: z.string().min(1, "Vui lòng chọn ngày kết thúc"),
@@ -46,13 +41,21 @@ interface TeacherSalaryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editItem?: TeacherSalaryTableWithRelations | null;
-  onCreated?: (item: { id: string; name: string; startDate: string; endDate: string; locationName?: string }) => void;
+  onCreated?: (item: {
+    id: string;
+    name: string;
+    startDate: string;
+    endDate: string;
+    locationId: string;
+    locationIds: string[];
+    locationName: string;
+  }) => void;
 }
 
 function getFreshDefaultValues(): FormValues {
   const now = new Date();
   return {
-    locationId: "",
+    locationIds: [],
     name: "",
     startDate: format(startOfMonth(now), "yyyy-MM-dd"),
     endDate: format(endOfMonth(now), "yyyy-MM-dd"),
@@ -74,7 +77,7 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
     if (open) {
       if (editItem) {
         form.reset({
-          locationId: editItem.locationId,
+          locationIds: resolveTeacherSalaryLocationIds(editItem.locationIds, editItem.locationId),
           name: editItem.name,
           startDate: editItem.startDate,
           endDate: editItem.endDate,
@@ -87,17 +90,31 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
 
   const onSubmit = async (values: FormValues) => {
     try {
+      const locationIds = [...new Set(values.locationIds)];
+      const locationId = locationIds[0];
+      const data = { ...values, locationId, locationIds };
       if (editItem) {
-        await updateMutation.mutateAsync({ id: editItem.id, data: values });
+        await updateMutation.mutateAsync({ id: editItem.id, data });
         toast({ title: "Thành công", description: "Cập nhật bảng lương thành công" });
         onOpenChange(false);
       } else {
-        const created = await createMutation.mutateAsync(values);
+        const created = await createMutation.mutateAsync(data);
         const createdData = await created.json();
         toast({ title: "Thành công", description: "Tạo bảng lương thành công" });
         onOpenChange(false);
-        const locationName = locations?.find((l) => l.id === values.locationId)?.name;
-        onCreated?.({ id: createdData.id, name: values.name, startDate: values.startDate, endDate: values.endDate, locationName });
+        const locationName = locationIds
+          .map((id) => locations?.find((location) => location.id === id)?.name)
+          .filter(Boolean)
+          .join(", ");
+        onCreated?.({
+          id: createdData.id,
+          name: values.name,
+          startDate: values.startDate,
+          endDate: values.endDate,
+          locationId,
+          locationIds,
+          locationName,
+        });
       }
     } catch (error: any) {
       toast({
@@ -124,24 +141,24 @@ export function TeacherSalaryDialog({ open, onOpenChange, editItem, onCreated }:
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <FormField
               control={form.control}
-              name="locationId"
+              name="locationIds"
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Cơ sở</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger data-testid="select-location">
-                        <SelectValue placeholder="Chọn cơ sở" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {locations?.map((loc) => (
-                        <SelectItem key={loc.id} value={loc.id}>
-                          {loc.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <FormControl>
+                    <MultiSelect
+                      options={(locations ?? []).map((location) => ({
+                        value: location.id,
+                        label: location.name,
+                      }))}
+                      defaultValue={field.value}
+                      onValueChange={field.onChange}
+                      placeholder="Chọn một hoặc nhiều cơ sở"
+                      maxCount={4}
+                      modalPopover
+                      data-testid="select-location"
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}

@@ -380,6 +380,12 @@ export function TeacherSalaryDetailTable({
                     {row.teacherCode && (
                       <div className="text-[10px] text-slate-400 mt-0.5 font-mono">{row.teacherCode}</div>
                     )}
+                    <div
+                      className="mt-0.5 max-w-[115px] truncate text-[10px] text-slate-500 dark:text-slate-400"
+                      title={row.locationName}
+                    >
+                      {row.locationName}
+                    </div>
                   </td>
 
                   {/* Tên lịch */}

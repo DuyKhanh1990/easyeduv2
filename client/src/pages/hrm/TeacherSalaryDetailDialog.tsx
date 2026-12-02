@@ -303,6 +303,8 @@ export function TeacherSalaryDetailDialog({
       rowKey: row.rowKey,
       teacherCode: row.teacherCode,
       teacherName: row.teacherName,
+      locationId: row.locationId,
+      locationName: row.locationName,
       role: row.role,
       className: row.className,
       classId: row.classId,
@@ -337,6 +339,8 @@ export function TeacherSalaryDetailDialog({
         rowKey: key,
         teacherCode: row.teacherCode,
         teacherName: row.teacherName,
+        locationId: row.locationId,
+        locationName: row.locationName,
         role: row.role,
         className: row.className,
         classId: row.classId,
@@ -470,7 +474,10 @@ export function TeacherSalaryDetailDialog({
               </h1>
               <div className="flex items-center gap-3 mt-0.5">
                 {locationName && (
-                  <span className="flex items-center gap-1 text-xs text-indigo-200">
+                  <span
+                    className="flex max-w-[360px] items-center gap-1 truncate text-xs text-indigo-200"
+                    title={locationName}
+                  >
                     <MapPin className="h-3 w-3" />
                     {locationName}
                   </span>
@@ -586,7 +593,7 @@ export function TeacherSalaryDetailDialog({
         open={paymentDialogOpen}
         onClose={() => setPaymentDialogOpen(false)}
         info={paymentInfo}
-        locationId={locationId}
+        locationId={paymentInfo?.locationId ?? locationId}
         salaryTableId={salaryTableId ?? undefined}
         salaryTableName={salaryTableName}
         onPaid={handleRowPaid}

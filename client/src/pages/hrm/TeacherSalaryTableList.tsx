@@ -35,6 +35,7 @@ type DetailInfo = {
   endDate: string;
   locationId?: string;
   locationName?: string;
+  locationIds?: string[];
 };
 
 export function TeacherSalaryTableList() {
@@ -67,13 +68,24 @@ export function TeacherSalaryTableList() {
   };
 
   const handleOpenDetail = (item: TeacherSalaryTableWithRelations) => {
+    const locationIds = item.locationIds?.length
+      ? item.locationIds
+      : item.locationId
+        ? [item.locationId]
+        : [];
+    const locations = item.locations?.length
+      ? item.locations
+      : item.location
+        ? [item.location]
+        : [];
     setDetailInfo({
       id: item.id,
       name: item.name,
       startDate: item.startDate ?? "",
       endDate: item.endDate ?? "",
       locationId: item.locationId,
-      locationName: item.location?.name,
+      locationIds,
+      locationName: locations.map((location) => location.name).join(", "),
     });
     setDetailOpen(true);
   };
@@ -130,7 +142,16 @@ export function TeacherSalaryTableList() {
               salaryTables.map((item) => (
                 <TableRow key={item.id} data-testid={`row-salary-${item.id}`}>
                   <TableCell data-testid={`text-location-${item.id}`}>
-                    {item.location?.name ?? "—"}
+                    <span
+                      className="block max-w-[220px] truncate"
+                      title={(item.locations?.length ? item.locations : item.location ? [item.location] : [])
+                        .map((location) => location.name)
+                        .join(", ") || "—"}
+                    >
+                      {(item.locations?.length ? item.locations : item.location ? [item.location] : [])
+                        .map((location) => location.name)
+                        .join(", ") || "—"}
+                    </span>
                   </TableCell>
                   <TableCell className="font-medium" data-testid={`text-name-${item.id}`}>
                     {item.name}
@@ -206,7 +227,9 @@ export function TeacherSalaryTableList() {
             name: info.name,
             startDate: info.startDate,
             endDate: info.endDate,
+            locationId: info.locationId,
             locationName: info.locationName,
+            locationIds: info.locationIds,
           });
           setDetailOpen(true);
         }}

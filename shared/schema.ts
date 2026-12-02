@@ -1679,6 +1679,7 @@ export type InsertTeacherSalaryPackage = z.infer<typeof insertTeacherSalaryPacka
 export const teacherSalaryTables = pgTable("teacher_salary_tables", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   locationId: uuid("location_id").notNull().references(() => locations.id, { onDelete: "cascade" }),
+  locationIds: uuid("location_ids").array().notNull().default(sql`'{}'::uuid[]`),
   name: varchar("name", { length: 255 }).notNull(),
   startDate: date("start_date").notNull(),
   endDate: date("end_date").notNull(),
