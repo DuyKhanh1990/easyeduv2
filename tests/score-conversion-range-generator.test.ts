@@ -20,15 +20,16 @@ describe("score conversion raw range generation", () => {
     });
   });
 
-  it("keeps shared boundaries for fractional score ranges", () => {
+  it("generates non-overlapping fractional score ranges without gaps", () => {
     const result = generateRawScoreRanges(1, 10, 2.5);
 
     expect(result).toEqual({
       ok: true,
       ranges: [
         { rawFrom: 7.5, rawTo: 10 },
-        { rawFrom: 4, rawTo: 7.5 },
-        { rawFrom: 1, rawTo: 4 },
+        { rawFrom: 4.5, rawTo: 7 },
+        { rawFrom: 1.5, rawTo: 4 },
+        { rawFrom: 1, rawTo: 1 },
       ],
     });
   });

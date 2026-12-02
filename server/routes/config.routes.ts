@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "../db";
 import {
   parseScoreConversionTemplatesJson,
-  hasMappingsForEveryConversionSection,
+  hasFullRawScoreCoverageForEverySection,
   scoreConversionTemplateInputSchema,
   scoreConversionTemplateSchema,
   type ScoreConversionTemplate,
@@ -425,11 +425,11 @@ function validateScoreSheetTemplateConversion(
     throw error;
   }
   if (
-    !hasMappingsForEveryConversionSection(conversion)
+    !hasFullRawScoreCoverageForEverySection(conversion)
     && conversion.id !== allowIncompleteConversionTemplateId
   ) {
     const error: any = new Error(
-      `Bảng quy đổi "${conversion.typeName}" chưa có khoảng quy đổi cho tất cả phần thi. Hãy cấu hình đủ khoảng trước khi liên kết.`,
+      `Bảng quy đổi "${conversion.typeName}" chưa phủ kín thang điểm thô hoặc có khoảng chồng lấn. Hãy kiểm tra lại từng phần thi trước khi liên kết.`,
     );
     error.code = "SCORE_SHEET_TEMPLATE_CONVERSION_UNCONFIGURED";
     throw error;
@@ -4651,6 +4651,16 @@ export function registerConfigRoutes(app: Express): void {
         error.code = "SCORE_SHEET_ASSESSMENT_CONVERSION_MISSING";
         throw error;
       }
+      if (
+        conversionTemplateSnapshot
+        && !hasFullRawScoreCoverageForEverySection(conversionTemplateSnapshot)
+      ) {
+        const error: any = new Error(
+          "Bảng quy đổi của bảng điểm mẫu chưa phủ kín thang điểm thô hoặc có khoảng chồng lấn.",
+        );
+        error.code = "SCORE_SHEET_ASSESSMENT_CONVERSION_UNCONFIGURED";
+        throw error;
+      }
 
       const now = new Date().toISOString();
       const { initialScoresByStudent = {}, ...assessmentInput } = parsed;
@@ -4765,6 +4775,9 @@ export function registerConfigRoutes(app: Express): void {
         return res.status(400).json({ message: err.message });
       }
       if (err?.code === "SCORE_SHEET_ASSESSMENT_CONVERSION_MISSING") {
+        return res.status(400).json({ message: err.message });
+      }
+      if (err?.code === "SCORE_SHEET_ASSESSMENT_CONVERSION_UNCONFIGURED") {
         return res.status(400).json({ message: err.message });
       }
       if (err?.code === "SCORE_SHEET_ASSESSMENT_CODE_EXISTS") {

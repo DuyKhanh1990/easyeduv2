@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
 import { eq } from "drizzle-orm";
-import { parseScoreConversionTemplatesJson } from "@shared/score-conversion";
+import {
+  hasFullRawScoreCoverageForEverySection,
+  parseScoreConversionTemplatesJson,
+} from "@shared/score-conversion";
 import { scoreSheetAssessmentSchema } from "@shared/score-sheet-assessment";
 import { scoreSheetTemplateSchema } from "@shared/score-sheet-template";
 
@@ -67,6 +70,13 @@ export async function createScoreSheetAssessmentForTemplate(options: {
         : null;
       if (!conversionTemplateSnapshot) {
         const error: any = new Error("Không tìm thấy bảng quy đổi của bảng điểm mẫu.");
+        error.status = 409;
+        throw error;
+      }
+      if (!hasFullRawScoreCoverageForEverySection(conversionTemplateSnapshot)) {
+        const error: any = new Error(
+          "Bảng quy đổi của bảng điểm mẫu chưa phủ kín thang điểm thô hoặc có khoảng chồng lấn.",
+        );
         error.status = 409;
         throw error;
       }

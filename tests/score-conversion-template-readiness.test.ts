@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  hasMappingsForEveryConversionSection,
+  hasFullRawScoreCoverageForEverySection,
+  scoreConversionTemplateInputSchema,
+  scoreConversionTemplateSchema,
   type ScoreConversionTemplate,
 } from "@shared/score-conversion";
 
 type ConversionSection = ScoreConversionTemplate["sections"][number];
 type ConversionMapping = ConversionSection["mappings"][number];
 
-function section(mappings: ConversionMapping[]): ConversionSection {
+function section(
+  mappings: ConversionMapping[],
+  overrides: Partial<ConversionSection> = {},
+): ConversionSection {
   return {
     id: "00000000-0000-4000-8000-000000000001",
     name: "Writing",
@@ -20,32 +25,117 @@ function section(mappings: ConversionMapping[]): ConversionSection {
     convertedStep: 0.5,
     convertedUnit: "band",
     mappings,
+    ...overrides,
   };
 }
 
-const mapping: ConversionMapping = {
-  id: "00000000-0000-4000-8000-000000000002",
-  rawFrom: 0,
-  rawTo: 10,
-  internalScore: 0,
-  convertedScore: 4,
-};
+function mapping(rawFrom: number, rawTo: number, id: string): ConversionMapping {
+  return { id, rawFrom, rawTo, internalScore: 0, convertedScore: 4 };
+}
 
-describe("hasMappingsForEveryConversionSection", () => {
-  it("returns false when the conversion template has no sections", () => {
-    expect(hasMappingsForEveryConversionSection({ sections: [] })).toBe(false);
+describe("hasFullRawScoreCoverageForEverySection", () => {
+  it("rejects a conversion template with no sections", () => {
+    expect(hasFullRawScoreCoverageForEverySection({ sections: [] })).toBe(false);
   });
 
-  it("returns false when a section has no conversion ranges", () => {
-    expect(hasMappingsForEveryConversionSection({ sections: [section([])] })).toBe(false);
-  });
-
-  it("requires every section to have at least one conversion range", () => {
-    expect(hasMappingsForEveryConversionSection({
-      sections: [section([mapping]), section([])],
-    })).toBe(false);
-    expect(hasMappingsForEveryConversionSection({
-      sections: [section([mapping]), section([mapping])],
+  it("accepts inclusive integer ranges that cover the complete scale", () => {
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(11, 20, "00000000-0000-4000-8000-000000000003"),
+        mapping(21, 30, "00000000-0000-4000-8000-000000000004"),
+        mapping(31, 36, "00000000-0000-4000-8000-000000000005"),
+      ])],
     })).toBe(true);
+  });
+
+  it("rejects shared endpoints, gaps, and missing scale boundaries", () => {
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(10, 36, "00000000-0000-4000-8000-000000000003"),
+      ])],
+    })).toBe(false);
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(12, 36, "00000000-0000-4000-8000-000000000003"),
+      ])],
+    })).toBe(false);
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section([
+        mapping(1, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(11, 36, "00000000-0000-4000-8000-000000000003"),
+      ])],
+    })).toBe(false);
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(11, 35, "00000000-0000-4000-8000-000000000003"),
+      ])],
+    })).toBe(false);
+  });
+
+  it("requires complete coverage for every section", () => {
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [
+        section([mapping(0, 36, "00000000-0000-4000-8000-000000000002")]),
+        section([
+          mapping(0, 10, "00000000-0000-4000-8000-000000000003"),
+          mapping(12, 36, "00000000-0000-4000-8000-000000000004"),
+        ]),
+      ],
+    })).toBe(false);
+  });
+
+  it("uses a configured half-point increment on fractional scales", () => {
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section(
+        [
+          mapping(0, 1, "00000000-0000-4000-8000-000000000002"),
+          mapping(1.5, 2.5, "00000000-0000-4000-8000-000000000003"),
+        ],
+        { rawMaxScore: 2.5, rawStep: 0.5 },
+      )],
+    })).toBe(true);
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section(
+        [
+          mapping(0, 1, "00000000-0000-4000-8000-000000000002"),
+          mapping(1.5, 2.5, "00000000-0000-4000-8000-000000000003"),
+        ],
+        { rawMaxScore: 2.5, rawStep: 2.5 },
+      )],
+    })).toBe(true);
+  });
+
+  it("rejects shared endpoints on new saves but still parses saved legacy templates", () => {
+    const sharedEndpointTemplate = {
+      typeKey: "custom" as const,
+      typeName: "Writing",
+      sections: [section([
+        mapping(0, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(10, 36, "00000000-0000-4000-8000-000000000003"),
+      ])],
+      overallRule: {
+        method: "average" as const,
+        formula: "",
+        gradeBands: [],
+        passThreshold: {
+          enabled: false,
+          minScore: 0,
+          maxScore: 0,
+          scoreSource: "overallConvertedScore" as const,
+        },
+      },
+    };
+
+    expect(scoreConversionTemplateInputSchema.safeParse(sharedEndpointTemplate).success).toBe(false);
+    expect(scoreConversionTemplateSchema.safeParse({
+      ...sharedEndpointTemplate,
+      id: "00000000-0000-4000-8000-000000000010",
+      createdAt: "2026-12-02T00:00:00.000Z",
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    }).success).toBe(true);
   });
 });

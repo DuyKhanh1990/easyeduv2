@@ -162,7 +162,34 @@ function validateCustomRule(
   }
 }
 
-export const scoreConversionTemplateInputSchema = scoreConversionTemplateBaseSchema.superRefine(validateCustomRule);
+function validateNonOverlappingRanges(
+  template: {
+    sections: Array<{ mappings: Array<{ rawFrom: number; rawTo: number }> }>;
+  },
+  context: z.RefinementCtx,
+) {
+  template.sections.forEach((section, sectionIndex) => {
+    const orderedMappings = section.mappings
+      .map((mapping, index) => ({ mapping, index }))
+      .sort((left, right) => left.mapping.rawFrom - right.mapping.rawFrom);
+    for (let index = 1; index < orderedMappings.length; index += 1) {
+      const current = orderedMappings[index];
+      const previous = orderedMappings[index - 1];
+      if (current.mapping.rawFrom <= previous.mapping.rawTo + SCORE_RANGE_EPSILON) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Các khoảng điểm thô không được chồng lấn hoặc dùng chung mốc.",
+          path: ["sections", sectionIndex, "mappings", current.index, "rawFrom"],
+        });
+      }
+    }
+  });
+}
+
+export const scoreConversionTemplateInputSchema = scoreConversionTemplateBaseSchema.superRefine((template, context) => {
+  validateCustomRule(template, context);
+  validateNonOverlappingRanges(template, context);
+});
 
 export const scoreConversionTemplateSchema = scoreConversionTemplateBaseSchema.extend({
   id: z.string().uuid(),
@@ -193,11 +220,53 @@ export type ScoreConversionTemplateInput = z.infer<typeof scoreConversionTemplat
 export type ScoreConversionTemplate = z.infer<typeof scoreConversionTemplateSchema>;
 export type ScoreConversionTypeKey = typeof SCORE_CONVERSION_TYPE_KEYS[number];
 
-export function hasMappingsForEveryConversionSection(
+const SCORE_RANGE_EPSILON = 1e-8;
+
+export function getRawScoreIncrement(rawStep: number): number {
+  if (rawStep > 0 && rawStep < 1) return rawStep;
+  const scale = 1_000_000;
+  let left = scale;
+  let right = Math.round(Math.abs(rawStep) * scale);
+  if (!Number.isSafeInteger(right)) return 1;
+  while (right !== 0) {
+    [left, right] = [right, left % right];
+  }
+  return left / scale;
+}
+
+function isSameScore(left: number, right: number): boolean {
+  return Math.abs(left - right) <= SCORE_RANGE_EPSILON;
+}
+
+function hasFullRawScoreCoverage(
+  section: ScoreConversionTemplate["sections"][number],
+): boolean {
+  if (section.mappings.length === 0) return false;
+
+  const mappings = [...section.mappings].sort(
+    (left, right) => left.rawFrom - right.rawFrom || left.rawTo - right.rawTo,
+  );
+  if (
+    !isSameScore(mappings[0].rawFrom, section.rawMinScore)
+    || !isSameScore(mappings[mappings.length - 1].rawTo, section.rawMaxScore)
+  ) {
+    return false;
+  }
+
+  const rawScoreIncrement = getRawScoreIncrement(section.rawStep);
+  return mappings.every((mapping, index) => {
+    if (index === 0) return true;
+    const previous = mappings[index - 1];
+    if (mapping.rawFrom <= previous.rawTo + SCORE_RANGE_EPSILON) return false;
+    return isSameScore(mapping.rawFrom, previous.rawTo + rawScoreIncrement);
+  });
+}
+
+export function hasFullRawScoreCoverageForEverySection(
   template: Pick<ScoreConversionTemplate, "sections">,
 ): boolean {
   return template.sections.length > 0
-    && template.sections.every((section) => section.mappings.length > 0);
+    && template.sections.every(hasFullRawScoreCoverage);
 }
 
 export function parseScoreConversionTemplatesJson(value: string): ScoreConversionTemplate[] {

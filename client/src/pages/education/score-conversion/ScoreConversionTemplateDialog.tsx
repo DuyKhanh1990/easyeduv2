@@ -266,8 +266,8 @@ export function ScoreConversionTemplateDialog({
         ) {
           return `Vui lòng kiểm tra khoảng điểm và điểm quy đổi của phần ${section.name}.`;
         }
-        if (index > 0 && mapping.rawFrom < ordered[index - 1].rawTo) {
-          return `Các khoảng điểm thô của phần ${section.name} không được chồng lấn.`;
+        if (index > 0 && mapping.rawFrom <= ordered[index - 1].rawTo + 1e-8) {
+          return `Các khoảng điểm thô của phần ${section.name} không được chồng lấn hoặc dùng chung mốc.`;
         }
       }
     }

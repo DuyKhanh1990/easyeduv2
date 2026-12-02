@@ -1,3 +1,5 @@
+import { getRawScoreIncrement } from "@shared/score-conversion";
+
 export type GeneratedRawScoreRange = {
   rawFrom: number;
   rawTo: number;
@@ -27,10 +29,7 @@ export function generateRawScoreRanges(
     return { ok: false, reason: "fractional-zero-step" };
   }
 
-  const integerScoreBands =
-    Number.isInteger(rawMinScore) &&
-    Number.isInteger(rawMaxScore) &&
-    Number.isInteger(rawStep);
+  const scoreIncrement = getRawScoreIncrement(rawStep);
   const ranges: GeneratedRawScoreRange[] = [];
   let upper = rawMaxScore;
   let lower = rawStep === 0 ? upper : Math.max(rawMinScore, upper - rawStep);
@@ -43,14 +42,10 @@ export function generateRawScoreRanges(
     ranges.push({ rawFrom: lower, rawTo: upper });
     if (lower <= rawMinScore) break;
 
-    const nextUpper = rawStep === 0
-      ? lower - 1
-      : integerScoreBands
-        ? lower - 1
-        : lower;
+    const nextUpper = lower - scoreIncrement;
     const nextLower = rawStep === 0
       ? Math.max(rawMinScore, nextUpper)
-      : Math.max(rawMinScore, nextUpper - rawStep - (integerScoreBands ? 0 : 1));
+      : Math.max(rawMinScore, nextUpper - rawStep);
     if (nextLower >= lower) {
       return { ok: false, reason: "no-progress" };
     }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
 import {
-  hasMappingsForEveryConversionSection,
+  hasFullRawScoreCoverageForEverySection,
   type ScoreConversionTemplate,
 } from "@shared/score-conversion";
 import type {
@@ -555,7 +555,7 @@ export function ScoreSheetTemplateDialog({
                             Không áp dụng
                           </CommandItem>
                           {conversionTemplates.map((conversion) => {
-                            const isConfigured = hasMappingsForEveryConversionSection(conversion);
+                            const isConfigured = hasFullRawScoreCoverageForEverySection(conversion);
                             const isSelected = draft.scoreConversionTemplateId === conversion.id;
                             return (
                               <CommandItem
@@ -570,7 +570,7 @@ export function ScoreSheetTemplateDialog({
                                 <Check className={`h-4 w-4 ${isSelected ? "opacity-100" : "opacity-0"}`} />
                                 <span className="flex-1">{conversion.typeName}</span>
                                 {!isConfigured && (
-                                  <span className="text-xs text-muted-foreground">Chưa đủ khoảng</span>
+                                  <span className="text-xs text-muted-foreground">Chưa phủ kín</span>
                                 )}
                               </CommandItem>
                             );
@@ -580,9 +580,9 @@ export function ScoreSheetTemplateDialog({
                     </Command>
                   </PopoverContent>
                 </Popover>
-                {!hasMappingsForEveryConversionSection(selectedConversion ?? { sections: [] }) && selectedConversion && (
+                {!hasFullRawScoreCoverageForEverySection(selectedConversion ?? { sections: [] }) && selectedConversion && (
                   <p className="text-xs text-amber-700">
-                    Bảng quy đổi này còn phần thi chưa có khoảng. Đánh giá dùng cấu hình này sẽ không tính được điểm quy đổi; hãy bổ sung khoảng trước khi tiếp tục.
+                    Bảng quy đổi này chưa phủ kín thang điểm thô hoặc có khoảng chồng lấn. Đánh giá có thể gặp điểm không quy đổi được; hãy kiểm tra lại các khoảng.
                   </p>
                 )}
                 {conversionTemplatesLoading && (
