@@ -8,6 +8,7 @@ export interface SearchableSelectOption {
   value: string;
   label: string;
   sublabel?: string;
+  sublabelTitle?: string;
   disabled?: boolean;
 }
 
@@ -119,7 +120,12 @@ export function SearchableSelect({
                   <Check className={cn("h-4 w-4 shrink-0", isSelected ? "opacity-100" : "opacity-0")} />
                   <span className="min-w-0 flex-1 truncate">{option.label}</span>
                   {option.sublabel && (
-                    <span className="shrink-0 text-[11px] text-muted-foreground">({option.sublabel})</span>
+                    <span
+                      className="min-w-0 max-w-[55%] truncate text-right text-[11px] text-muted-foreground"
+                      title={option.sublabelTitle ?? option.sublabel}
+                    >
+                      ({option.sublabel})
+                    </span>
                   )}
                 </button>
               );

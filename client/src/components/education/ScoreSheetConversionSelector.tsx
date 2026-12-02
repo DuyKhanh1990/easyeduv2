@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ScoreSheetTemplate } from "@shared/score-sheet-template";
-import type { ScoreConversionTemplate } from "@shared/score-conversion";
+import {
+  getRawScoreCoverageIssues,
+  hasFullRawScoreCoverageForEverySection,
+  type ScoreConversionTemplate,
+} from "@shared/score-conversion";
 import type { ScoreSheetAssessmentInput } from "@shared/score-sheet-assessment";
 import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -200,15 +204,17 @@ export function ScoreSheetConversionSelector({
     .map((id) => currentStudentMap.get(id))
     .filter(Boolean) as EligibleStudent[];
   const selectedStudentCount = selectedStudents.length;
-  const usableTemplates = allTemplates.filter(
-    (template) => !template.scoreConversionTemplateId || Boolean(template.conversionTemplate),
+  const selectedTemplate = allTemplates.find((template) => template.id === selectedTemplateId);
+  const selectedTemplateReady = Boolean(
+    selectedTemplate?.scoreConversionTemplateId
+    && selectedTemplate.conversionTemplate
+    && hasFullRawScoreCoverageForEverySection(selectedTemplate.conversionTemplate),
   );
-  const selectedTemplate = usableTemplates.find((template) => template.id === selectedTemplateId);
   const selectionLoading = selectionMode === "class" ? rosterLoading : studentsLoading;
   const selectionError = selectionMode === "class" ? rosterError : studentsError;
   const canCreateAssessment = Boolean(
     enabled
-    && selectedTemplate
+    && selectedTemplateReady
     && assessmentName.trim().length > 0
     && selectedStudents.length > 0
     && !selectionLoading
@@ -357,15 +363,35 @@ export function ScoreSheetConversionSelector({
         <div className="space-y-2">
           <Label>{t("mySpace.scoreSheet.conversionTemplateLabel")}</Label>
           <SearchableSelect
-            options={usableTemplates.map((template) => ({
-              value: template.id,
-              label: `${template.code} — ${template.name}`,
-            }))}
+            options={allTemplates.map((template) => {
+              const coverageIssues = template.conversionTemplate
+                ? getRawScoreCoverageIssues(template.conversionTemplate)
+                : [];
+              const isConfigured = Boolean(
+                template.scoreConversionTemplateId
+                && template.conversionTemplate
+                && coverageIssues.length === 0,
+              );
+              const issueSummary = !template.scoreConversionTemplateId
+                ? "Chưa liên kết bảng quy đổi"
+                : !template.conversionTemplate
+                  ? "Không tìm thấy bảng quy đổi"
+                  : coverageIssues
+                    .map(({ sectionName, issue }) => `${sectionName}: ${issue}`)
+                    .join("; ");
+              return {
+                value: template.id,
+                label: `${template.code} — ${template.name}`,
+                disabled: !isConfigured,
+                sublabel: isConfigured ? undefined : issueSummary,
+                sublabelTitle: isConfigured ? undefined : issueSummary,
+              };
+            })}
             value={selectedTemplateId}
             onChange={(templateId) => {
               saveMutation.reset();
               setSelectedTemplateId(templateId);
-              const template = usableTemplates.find((item) => item.id === templateId);
+              const template = allTemplates.find((item) => item.id === templateId);
               setAssessmentName(template ? `${template.name.slice(0, 108)} - thủ công` : "");
             }}
             placeholder={
@@ -374,7 +400,7 @@ export function ScoreSheetConversionSelector({
                 : t("mySpace.scoreSheet.conversionSelectTemplate")
             }
             searchPlaceholder={t("mySpace.scoreSheet.conversionSearchTemplates")}
-            disabled={saveMutation.isPending || templatesLoading || templatesError || usableTemplates.length === 0}
+            disabled={saveMutation.isPending || templatesLoading || templatesError || allTemplates.length === 0}
             data-testid="conversion-template-select"
           />
           {templatesError && (
@@ -382,7 +408,7 @@ export function ScoreSheetConversionSelector({
               {t("mySpace.scoreSheet.conversionTemplatesLoadError")}
             </p>
           )}
-          {!templatesLoading && !templatesError && usableTemplates.length === 0 && (
+          {!templatesLoading && !templatesError && allTemplates.length === 0 && (
             <p className="text-xs text-muted-foreground">
               {t("mySpace.scoreSheet.conversionNoTemplates")}
             </p>
