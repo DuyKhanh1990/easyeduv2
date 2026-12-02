@@ -62,7 +62,7 @@ export function TeacherSalaryDetailFilters({
           searchPlaceholder="Tìm cơ sở..."
           maxCount={Math.max(uniqueLocations.length, 1)}
           modalPopover
-          className="w-[220px] min-w-[220px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          className="w-[240px] min-w-0 max-w-full shrink-0 min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
           data-testid="filter-location"
         />
 
@@ -74,7 +74,7 @@ export function TeacherSalaryDetailFilters({
           searchPlaceholder="Tìm giáo viên..."
           maxCount={Math.max(uniqueTeachers.length, 1)}
           modalPopover
-          className="w-[240px] min-w-[240px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          className="w-[440px] min-w-0 max-w-full shrink-0 min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
           data-testid="filter-teacher"
         />
 
@@ -86,7 +86,7 @@ export function TeacherSalaryDetailFilters({
           searchPlaceholder="Tìm gói lương..."
           maxCount={Math.max(packageOptions.length, 1)}
           modalPopover
-          className="w-[240px] min-w-[240px] max-w-full min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
+          className="w-[480px] min-w-0 max-w-full shrink-0 min-h-11 h-auto items-start bg-slate-50 dark:bg-gray-900 text-xs"
           data-testid="filter-salary-package"
         />
 
