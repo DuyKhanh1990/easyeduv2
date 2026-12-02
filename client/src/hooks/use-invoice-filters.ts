@@ -47,6 +47,7 @@ export function useInvoiceFilters(activeTab: string) {
   const [paidAtCalendarOpen, setPaidAtCalendarOpen] = useState(false);
   const [sortKey, setSortKey]                = useState<SortKey>("createdAt");
   const [sortDir, setSortDir]                = useState<"asc" | "desc">("desc");
+  const [displayDateSortMode, setDisplayDateSortMode] = useState<"createdAt" | "updatedAt">("createdAt");
   const [filters, setFiltersRaw]             = useState<InvoiceFilters>(DEFAULT_FILTERS);
   const [filterOpen, setFilterOpen]          = useState(false);
   const [page, setPage]                      = useState(1);
@@ -78,10 +79,18 @@ export function useInvoiceFilters(activeTab: string) {
   useEffect(() => { resetPage(); }, [activeTab, resetPage]);
 
   const handleSort = useCallback((key: SortKey) => {
+    if (key === "createdAt" || key === "updatedAt") setDisplayDateSortMode(key);
     if (sortKey === key) setSortDir(d => (d === "asc" ? "desc" : "asc"));
     else { setSortKey(key); setSortDir("asc"); }
     resetPage();
   }, [sortKey, resetPage]);
+
+  const handleDisplayDateSort = useCallback((key: "createdAt" | "updatedAt") => {
+    setDisplayDateSortMode(key);
+    setSortKey(key);
+    setSortDir("desc");
+    resetPage();
+  }, [resetPage]);
 
   const dateFrom = dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const dateTo   = dateRange.to   ? format(dateRange.to,   "yyyy-MM-dd") : undefined;
@@ -151,6 +160,7 @@ export function useInvoiceFilters(activeTab: string) {
     paidAtCalendarOpen, setPaidAtCalendarOpen,
     filterOpen, setFilterOpen,
     sortKey, sortDir, handleSort,
+    displayDateSortMode, handleDisplayDateSort,
     filters, setFilters,
     filterOptions,
     page, setPage,

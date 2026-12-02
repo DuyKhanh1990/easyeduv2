@@ -2061,6 +2061,7 @@ export default function Invoices() {
     paidAtCalendarOpen, setPaidAtCalendarOpen,
     filterOpen, setFilterOpen,
     sortKey, sortDir, handleSort,
+    displayDateSortMode, handleDisplayDateSort,
     filters, setFilters,
     filterOptions,
     page, setPage,
@@ -2626,9 +2627,9 @@ export default function Invoices() {
                    {t("finance.reorder")}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 p-2" data-testid="popover-col-manager">
+              <PopoverContent align="end" className="w-72 p-2" data-testid="popover-col-manager">
                 <div className="mb-2 px-1 text-xs font-semibold text-muted-foreground">{t("finance.columnSettingsHint")}</div>
-                <div className="space-y-0.5 max-h-80 overflow-y-auto">
+                <div className="space-y-0.5 max-h-60 overflow-y-auto">
                   {columnOrder.map(key => {
                     const col = ALL_COLUMNS.find(c => c.key === key);
                     if (!col) return null;
@@ -2651,6 +2652,33 @@ export default function Invoices() {
                       </div>
                     );
                   })}
+                </div>
+                <div className="mt-2 border-t pt-2">
+                  <div className="mb-1.5 px-2 text-xs font-semibold text-muted-foreground">
+                    {t("finance.invoiceDisplaySorting")}
+                  </div>
+                  <div className="space-y-0.5">
+                    <label className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted cursor-pointer">
+                      <Checkbox
+                        checked={displayDateSortMode === "createdAt"}
+                        onCheckedChange={checked => {
+                          if (checked) handleDisplayDateSort("createdAt");
+                        }}
+                        data-testid="checkbox-invoice-sort-created"
+                      />
+                      <span>{t("finance.sortByInvoiceCreatedAt")}</span>
+                    </label>
+                    <label className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted cursor-pointer">
+                      <Checkbox
+                        checked={displayDateSortMode === "updatedAt"}
+                        onCheckedChange={checked => {
+                          if (checked) handleDisplayDateSort("updatedAt");
+                        }}
+                        data-testid="checkbox-invoice-sort-updated"
+                      />
+                      <span>{t("finance.sortByInvoiceUpdatedAt")}</span>
+                    </label>
+                  </div>
                 </div>
               </PopoverContent>
             </Popover>
