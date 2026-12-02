@@ -1,6 +1,7 @@
 import {
   getMatBaoInvoiceItemName,
   getMatBaoInvoiceQuantity,
+  getMatBaoInvoiceSourceName,
 } from "@shared/einvoice-item-mapping";
 
 export type EInvoicePreviewInvoice = {
@@ -23,6 +24,7 @@ type EInvoicePreviewItem = {
   packageName: string;
   packageType?: string | null;
   category?: string | null;
+  currentPackageName?: string | null;
   unitPrice?: string | null;
   quantity?: number | null;
   promotionAmount?: string | null;
@@ -111,7 +113,7 @@ function buildInvoiceLines(
         kind: "Hàng hóa",
         name: getMatBaoInvoiceItemName(
           category,
-          item.packageName,
+          getMatBaoInvoiceSourceName(category, item.packageName, item.currentPackageName),
           invoice.note,
           useNoteAsTuitionItemName,
         ),

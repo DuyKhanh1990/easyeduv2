@@ -29,6 +29,16 @@ export function getMatBaoInvoiceItemName(
     : originalName;
 }
 
+export function getMatBaoInvoiceSourceName(
+  category: string | null | undefined,
+  storedName: string,
+  currentPackageName: string | null | undefined,
+): string {
+  return isTuitionInvoiceItemCategory(category) && String(currentPackageName ?? "").trim()
+    ? String(currentPackageName)
+    : storedName;
+}
+
 export function isCoursePackageType(packageType: string | null | undefined): boolean {
   const normalized = String(packageType ?? "")
     .normalize("NFD")

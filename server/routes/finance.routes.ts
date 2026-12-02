@@ -20,7 +20,15 @@ import {
   insertFinanceVoucherSchema,
 } from "@shared/schema";
 import { db, pool } from "../db";
-import { staff, classes, invoices, invoicePaymentSchedule, students, classSessions } from "@shared/schema";
+import {
+  staff,
+  classes,
+  invoices,
+  invoicePaymentSchedule,
+  students,
+  classSessions,
+  courseFeePackages,
+} from "@shared/schema";
 import { eq, asc, sql, and, isNotNull, gte, lte, inArray } from "drizzle-orm";
 import { ensureVirtualAccount } from "../services/bidv/bidv-virtual-account.service";
 import { resolveInvoiceRecipientUserIds, sendInvoiceCreatedNotification, sendInvoicePaidNotification } from "../lib/invoice-notification";
@@ -1113,7 +1121,27 @@ export function registerFinanceRoutes(app: Express): void {
       if (!invoice) return res.status(404).json({ message: "Không tìm thấy phiếu" });
       const data = filterInvoiceDetailsByVisibility(invoice, scopes);
       if (!data) return res.status(404).json({ message: "Không tìm thấy phiếu" });
-      res.json(data);
+      const packageIds = Array.from(new Set<string>(
+        (data.items ?? [])
+          .map((item: any) => item.packageId)
+          .filter((id: unknown): id is string => typeof id === "string"),
+      ));
+      const currentFeePackages = packageIds.length > 0
+        ? await db
+            .select({ id: courseFeePackages.id, name: courseFeePackages.name })
+            .from(courseFeePackages)
+            .where(inArray(courseFeePackages.id, packageIds))
+        : [];
+      const currentPackageNameById = new Map(currentFeePackages.map(pkg => [pkg.id, pkg.name]));
+      res.json({
+        ...data,
+        items: (data.items ?? []).map((item: any) => ({
+          ...item,
+          currentPackageName: item.packageId
+            ? currentPackageNameById.get(item.packageId) ?? null
+            : null,
+        })),
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

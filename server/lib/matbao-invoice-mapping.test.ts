@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { getMatBaoInvoiceItemName, getMatBaoInvoiceQuantity, isCoursePackageType } from "./matbao-invoice-mapping";
+import {
+  getMatBaoInvoiceItemName,
+  getMatBaoInvoiceQuantity,
+  getMatBaoInvoiceSourceName,
+  isCoursePackageType,
+} from "./matbao-invoice-mapping";
 
 describe("Mắt Bão invoice quantity mapping", () => {
   it.each(["khoá", "khóa", "KHOA", "course", "theo khóa"])(
@@ -18,12 +23,23 @@ describe("Mắt Bão invoice quantity mapping", () => {
 });
 
 describe("Mắt Bão invoice item name mapping", () => {
+  it("uses the current fee-package name for tuition and falls back to the saved name", () => {
+    const currentName = "HỌC PHÍ PET 1 (TỪ 01/12/2026 ĐẾN 31/01/2027)";
+
+    expect(getMatBaoInvoiceSourceName("Học phí", "PET 1", currentName)).toBe(currentName);
+    expect(getMatBaoInvoiceSourceName("Học phí", "PET 1", null)).toBe("PET 1");
+    expect(getMatBaoInvoiceSourceName("Phụ thu", "Phí tài liệu", currentName)).toBe("Phí tài liệu");
+  });
+
   it("uses the note only for tuition items when explicitly selected", () => {
     const note = "Học phí từ ngày 02/12, Lớp PET 1.2, Gói học phí: PET 1";
-    expect(getMatBaoInvoiceItemName("HỌC PHÍ", "Gói học hiện tại", note, true))
+    const sourceName = getMatBaoInvoiceSourceName("HỌC PHÍ", "PET 1", "Gói học hiện tại");
+    expect(getMatBaoInvoiceItemName("HỌC PHÍ", sourceName, note, true))
       .toBe(note);
-    expect(getMatBaoInvoiceItemName(" HOC PHI ", "Gói học hiện tại", ` ${note} `, true))
+    expect(getMatBaoInvoiceItemName(" HOC PHI ", sourceName, ` ${note} `, true))
       .toBe(` ${note} `);
+    expect(getMatBaoInvoiceItemName("HỌC PHÍ", sourceName, note, false))
+      .toBe("Gói học hiện tại");
   });
 
   it("keeps the original name when unchecked, note is empty, or category is not tuition", () => {

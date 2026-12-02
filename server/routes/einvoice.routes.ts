@@ -3,9 +3,14 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { db, eq, inArray } from "../storage/base";
 import { invoices, invoiceItems, students } from "../storage/base";
-import { financePromotions, invoicePaymentSchedule } from "@shared/schema";
+import { courseFeePackages, financePromotions, invoicePaymentSchedule } from "@shared/schema";
 import { matbao, type MatBaoAdjustment } from "../lib/matbao.service";
-import { getMatBaoInvoiceItemName, getMatBaoInvoiceQuantity, isCoursePackageType } from "../lib/matbao-invoice-mapping";
+import {
+  getMatBaoInvoiceItemName,
+  getMatBaoInvoiceQuantity,
+  getMatBaoInvoiceSourceName,
+  isCoursePackageType,
+} from "../lib/matbao-invoice-mapping";
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 
 const signSchema = z.object({
@@ -153,6 +158,16 @@ export function registerEInvoiceRoutes(app: Express) {
       arr.push(it);
       itemsByInv.set(it.invoiceId, arr);
     }
+    const packageIds = Array.from(new Set(
+      itemsRows.map(item => item.packageId).filter((id): id is string => Boolean(id)),
+    ));
+    const currentFeePackages = packageIds.length > 0
+      ? await db
+          .select({ id: courseFeePackages.id, name: courseFeePackages.name })
+          .from(courseFeePackages)
+          .where(inArray(courseFeePackages.id, packageIds))
+      : [];
+    const currentPackageNameById = new Map(currentFeePackages.map(pkg => [pkg.id, pkg.name]));
 
     // Lookup tên KM/Phụ thu theo id (cả theo SP lẫn theo toàn đơn)
     const promoCodes = new Set<string>();
@@ -236,7 +251,16 @@ export function registerEInvoiceRoutes(app: Express) {
                 }))
               : [];
             const itemLine = {
-              name: getMatBaoInvoiceItemName(it.category || inv.category, it.packageName, inv.note, useNoteAsTuitionItemName),
+              name: getMatBaoInvoiceItemName(
+                it.category || inv.category,
+                getMatBaoInvoiceSourceName(
+                  it.category || inv.category,
+                  it.packageName,
+                  it.packageId ? currentPackageNameById.get(it.packageId) : undefined,
+                ),
+                inv.note,
+                useNoteAsTuitionItemName,
+              ),
               price,
               quantity: exportQty,
               unit: isSurchargeLine ? "Khoản" : it.packageType === "buổi" ? "Buổi" : "Khóa",
