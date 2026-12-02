@@ -193,6 +193,13 @@ export type ScoreConversionTemplateInput = z.infer<typeof scoreConversionTemplat
 export type ScoreConversionTemplate = z.infer<typeof scoreConversionTemplateSchema>;
 export type ScoreConversionTypeKey = typeof SCORE_CONVERSION_TYPE_KEYS[number];
 
+export function hasMappingsForEveryConversionSection(
+  template: Pick<ScoreConversionTemplate, "sections">,
+): boolean {
+  return template.sections.length > 0
+    && template.sections.every((section) => section.mappings.length > 0);
+}
+
 export function parseScoreConversionTemplatesJson(value: string): ScoreConversionTemplate[] {
   const records = z.array(z.unknown()).parse(JSON.parse(value));
   return records.map((record) => {

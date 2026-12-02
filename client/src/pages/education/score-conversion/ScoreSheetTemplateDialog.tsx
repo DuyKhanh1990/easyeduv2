@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Plus, Trash2 } from "lucide-react";
-import type { ScoreConversionTemplate } from "@shared/score-conversion";
+import { BookOpen, Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
+import {
+  hasMappingsForEveryConversionSection,
+  type ScoreConversionTemplate,
+} from "@shared/score-conversion";
 import type {
   ScoreSheetTemplate,
   ScoreSheetTemplateInput,
@@ -33,6 +36,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -136,6 +148,7 @@ export function ScoreSheetTemplateDialog({
 }: ScoreSheetTemplateDialogProps) {
   const [draft, setDraft] = useState<ScoreSheetTemplateInput>(emptyDraft);
   const [formError, setFormError] = useState("");
+  const [conversionSelectorOpen, setConversionSelectorOpen] = useState(false);
   const [pendingConversionTemplateId, setPendingConversionTemplateId] = useState<string | null | undefined>();
   const evaluationCriteriaQuery = useQuery<EvaluationCriterion[]>({
     queryKey: ["/api/evaluation-criteria"],
@@ -148,6 +161,7 @@ export function ScoreSheetTemplateDialog({
 
   useEffect(() => {
     if (!open || conversionTemplatesLoading) return;
+    setConversionSelectorOpen(false);
     const sourceTemplate = template ?? initialTemplate;
     const linkedConversion = conversionTemplates.find(
       (item) => item.id === sourceTemplate?.scoreConversionTemplateId,
@@ -502,23 +516,75 @@ export function ScoreSheetTemplateDialog({
               </div>
               <div className="space-y-2 sm:col-span-2">
                 <Label htmlFor="score-sheet-template-conversion">Bảng quy đổi quốc tế (không bắt buộc)</Label>
-                <Select
-                  value={draft.scoreConversionTemplateId ?? "none"}
-                  onValueChange={handleConversionChange}
-                  disabled={conversionTemplatesLoading}
-                >
-                  <SelectTrigger id="score-sheet-template-conversion">
-                    <SelectValue placeholder="Chọn bảng quy đổi" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Không áp dụng</SelectItem>
-                    {conversionTemplates.map((conversion) => (
-                      <SelectItem key={conversion.id} value={conversion.id}>
-                        {conversion.typeName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Popover open={conversionSelectorOpen} onOpenChange={setConversionSelectorOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="score-sheet-template-conversion"
+                      type="button"
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={conversionSelectorOpen}
+                      disabled={conversionTemplatesLoading}
+                      className="w-full justify-between font-normal"
+                    >
+                      <span className={draft.scoreConversionTemplateId ? "" : "text-muted-foreground"}>
+                        {selectedConversion?.typeName ?? "Không áp dụng"}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="w-[var(--radix-popover-trigger-width)] p-0"
+                  >
+                    <Command>
+                      <CommandInput placeholder="Tìm bảng quy đổi..." />
+                      <CommandList className="max-h-72">
+                        <CommandEmpty>Không tìm thấy bảng quy đổi.</CommandEmpty>
+                        <CommandGroup>
+                          <CommandItem
+                            value="Không áp dụng"
+                            onSelect={() => {
+                              handleConversionChange("none");
+                              setConversionSelectorOpen(false);
+                            }}
+                          >
+                            <Check
+                              className={`h-4 w-4 ${draft.scoreConversionTemplateId ? "opacity-0" : "opacity-100"}`}
+                            />
+                            Không áp dụng
+                          </CommandItem>
+                          {conversionTemplates.map((conversion) => {
+                            const isConfigured = hasMappingsForEveryConversionSection(conversion);
+                            const isSelected = draft.scoreConversionTemplateId === conversion.id;
+                            return (
+                              <CommandItem
+                                key={conversion.id}
+                                value={`${conversion.typeName} ${conversion.id}`}
+                                disabled={!isConfigured}
+                                onSelect={() => {
+                                  handleConversionChange(conversion.id);
+                                  setConversionSelectorOpen(false);
+                                }}
+                              >
+                                <Check className={`h-4 w-4 ${isSelected ? "opacity-100" : "opacity-0"}`} />
+                                <span className="flex-1">{conversion.typeName}</span>
+                                {!isConfigured && (
+                                  <span className="text-xs text-muted-foreground">Chưa đủ khoảng</span>
+                                )}
+                              </CommandItem>
+                            );
+                          })}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+                {!hasMappingsForEveryConversionSection(selectedConversion ?? { sections: [] }) && selectedConversion && (
+                  <p className="text-xs text-amber-700">
+                    Bảng quy đổi này còn phần thi chưa có khoảng. Đánh giá dùng cấu hình này sẽ không tính được điểm quy đổi; hãy bổ sung khoảng trước khi tiếp tục.
+                  </p>
+                )}
                 {conversionTemplatesLoading && (
                   <p className="text-xs text-muted-foreground">Đang tải bảng quy đổi...</p>
                 )}

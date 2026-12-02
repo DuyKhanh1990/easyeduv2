@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "../db";
 import {
   parseScoreConversionTemplatesJson,
+  hasMappingsForEveryConversionSection,
   scoreConversionTemplateInputSchema,
   scoreConversionTemplateSchema,
   type ScoreConversionTemplate,
@@ -407,6 +408,7 @@ function hasScoreSheetAssessmentInput(values: {
 function validateScoreSheetTemplateConversion(
   input: ScoreSheetTemplateInput,
   conversionTemplates: ScoreConversionTemplate[],
+  allowIncompleteConversionTemplateId?: string | null,
 ): void {
   if (!input.scoreConversionTemplateId) {
     if (input.skills.some((skill) => skill.sectionId !== null)) {
@@ -420,6 +422,16 @@ function validateScoreSheetTemplateConversion(
   if (!conversion) {
     const error: any = new Error("Không tìm thấy bảng quy đổi đã chọn.");
     error.code = "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING";
+    throw error;
+  }
+  if (
+    !hasMappingsForEveryConversionSection(conversion)
+    && conversion.id !== allowIncompleteConversionTemplateId
+  ) {
+    const error: any = new Error(
+      `Bảng quy đổi "${conversion.typeName}" chưa có khoảng quy đổi cho tất cả phần thi. Hãy cấu hình đủ khoảng trước khi liên kết.`,
+    );
+    error.code = "SCORE_SHEET_TEMPLATE_CONVERSION_UNCONFIGURED";
     throw error;
   }
 
@@ -3699,7 +3711,11 @@ export function registerConfigRoutes(app: Express): void {
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Cấu hình không hợp lệ." });
       if (err?.code === "SCORE_SHEET_TEMPLATE_CODE_EXISTS") return res.status(409).json({ message: err.message });
-      if (err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING" || err?.code === "SCORE_SHEET_TEMPLATE_SKILLS_MISMATCH") {
+      if (
+        err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING"
+        || err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_UNCONFIGURED"
+        || err?.code === "SCORE_SHEET_TEMPLATE_SKILLS_MISMATCH"
+      ) {
         return res.status(400).json({ message: err.message });
       }
       res.status(500).json({ message: err.message });
@@ -3714,12 +3730,19 @@ export function registerConfigRoutes(app: Express): void {
       }
       const parsed = scoreSheetTemplateInputSchema.parse(req.body);
       const input = { ...parsed, code: parsed.code.trim().toUpperCase() };
-      validateScoreSheetTemplateConversion(input, await readScoreConversionTemplates());
+      const conversionTemplates = await readScoreConversionTemplates();
       const updated = await mutateScoreSheetTemplates((templates) => {
         const index = templates.findIndex((template) => template.id === req.params.id);
         if (index < 0) return { templates, result: null };
         const previous = templates[index];
         if (!canManageRecord(previous, req, permissions)) return { templates, result: null };
+        validateScoreSheetTemplateConversion(
+          input,
+          conversionTemplates,
+          previous.scoreConversionTemplateId === input.scoreConversionTemplateId
+            ? previous.scoreConversionTemplateId
+            : null,
+        );
         if (templates.some((existing) =>
           existing.id !== previous.id
           && existing.code.toLocaleLowerCase() === input.code.toLocaleLowerCase())) {
@@ -3743,7 +3766,11 @@ export function registerConfigRoutes(app: Express): void {
     } catch (err: any) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Cấu hình không hợp lệ." });
       if (err?.code === "SCORE_SHEET_TEMPLATE_CODE_EXISTS") return res.status(409).json({ message: err.message });
-      if (err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING" || err?.code === "SCORE_SHEET_TEMPLATE_SKILLS_MISMATCH") {
+      if (
+        err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_MISSING"
+        || err?.code === "SCORE_SHEET_TEMPLATE_CONVERSION_UNCONFIGURED"
+        || err?.code === "SCORE_SHEET_TEMPLATE_SKILLS_MISMATCH"
+      ) {
         return res.status(400).json({ message: err.message });
       }
       res.status(500).json({ message: err.message });
