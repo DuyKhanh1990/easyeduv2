@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format, eachDayOfInterval, parseISO, isValid } from "date-fns";
-import { X, DollarSign, RefreshCw, GraduationCap, CalendarDays, MapPin, Banknote, Users, CheckCircle2, Send } from "lucide-react";
+import { X, DollarSign, RefreshCw, GraduationCap, CalendarDays, MapPin, Banknote, Users, CheckCircle2, Send, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -15,10 +15,15 @@ import {
   calculateTotalSalary,
 } from "@/hooks/use-teacher-salary";
 import { useTeacherSalaryPackages } from "@/hooks/use-teacher-salary-packages";
+import { useLocations } from "@/hooks/use-locations";
 import { TeacherSalaryDetailFilters } from "./teacher-salary-detail/TeacherSalaryDetailFilters";
 import { TeacherSalaryDetailTable } from "./teacher-salary-detail/TeacherSalaryDetailTable";
 import { SalaryPaymentDialog, type SalaryPaymentInfo } from "./teacher-salary-detail/SalaryPaymentDialog";
 import { BulkSalaryPaymentDialog } from "./teacher-salary-detail/BulkSalaryPaymentDialog";
+import {
+  getSelectedTeacherSalaryPayslipRows,
+  printTeacherSalaryPayslip,
+} from "./teacher-salary-detail/teacher-salary-payslip";
 
 interface TeacherSalaryDetailDialogProps {
   open: boolean;
@@ -82,6 +87,7 @@ export function TeacherSalaryDetailDialog({
   });
 
   const { data: allPackages = [] } = useTeacherSalaryPackages();
+  const { data: locations = [] } = useLocations();
 
   const salaryInvoicesQueryKey = open && salaryTableId
     ? ["/api/finance/invoices", "Chi", salaryTableId]
@@ -244,6 +250,10 @@ export function TeacherSalaryDetailDialog({
       return true;
     });
   }, [tableRows, filterLocation, filterTeacher, filterPackage, rowPackages]);
+  const selectedPayslipRows = useMemo(
+    () => getSelectedTeacherSalaryPayslipRows(tableRows, selectedRows, filterTeacher),
+    [tableRows, selectedRows, filterTeacher],
+  );
 
   const toggleRow = (key: string) => {
     setSelectedRows((prev) =>
@@ -378,6 +388,29 @@ export function TeacherSalaryDetailDialog({
       toast({ title: "Thành công", description: "Đã lưu bảng lương" });
     } catch (error: any) {
       toast({ title: "Lỗi", description: error.message, variant: "destructive" });
+    }
+  };
+
+  const handleExportPayslip = () => {
+    if (selectedPayslipRows.length === 0) return;
+    const mainLocation = locations.find((item) => item.isMain);
+    const opened = printTeacherSalaryPayslip({
+      rows: selectedPayslipRows,
+      rowPackages,
+      sessionPackages,
+      packageMap,
+      salaryTableName,
+      startDate,
+      endDate,
+      centerName: mainLocation?.name,
+      logoUrl: mainLocation?.logoUrl,
+    });
+    if (!opened) {
+      toast({
+        title: "Không thể mở phiếu lương",
+        description: "Trình duyệt đã chặn cửa sổ xuất phiếu. Hãy cho phép cửa sổ bật lên rồi thử lại.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -633,6 +666,18 @@ export function TeacherSalaryDetailDialog({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {selectedPayslipRows.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportPayslip}
+              data-testid="button-export-teacher-payslip"
+              className="h-8 gap-1.5 text-xs"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Xuất phiếu lương
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
