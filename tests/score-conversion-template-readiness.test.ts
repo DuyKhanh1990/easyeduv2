@@ -64,6 +64,20 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
     })).toBe(true);
   });
 
+  it("accepts an integer scale starting at 1 when zero is optional", () => {
+    const mappings = Array.from({ length: 30 }, (_, index) => {
+      const score = 30 - index;
+      return mapping(
+        score,
+        score,
+        `00000000-0000-4000-8000-${String(index + 40).padStart(12, "0")}`,
+      );
+    });
+    expect(hasFullRawScoreCoverageForEverySection({
+      sections: [section(mappings, { rawMaxScore: 30, rawStep: 0 })],
+    })).toBe(true);
+  });
+
   it("rejects shared endpoints, gaps, and missing scale boundaries", () => {
     expect(hasFullRawScoreCoverageForEverySection({
       sections: [section([
@@ -79,7 +93,7 @@ describe("hasFullRawScoreCoverageForEverySection", () => {
     })).toBe(false);
     expect(hasFullRawScoreCoverageForEverySection({
       sections: [section([
-        mapping(1, 10, "00000000-0000-4000-8000-000000000002"),
+        mapping(2, 10, "00000000-0000-4000-8000-000000000002"),
         mapping(11, 36, "00000000-0000-4000-8000-000000000003"),
       ])],
     })).toBe(false);

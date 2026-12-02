@@ -274,9 +274,15 @@ function getRawScoreCoverageIssue(
   // rawStep is only a convenience for generating rows; readiness is derived
   // from the actual score scale and configured mapping values.
   const rawScoreIncrement = getConfiguredRawScoreIncrement(section);
-  if (!isSameScore(mappings[0].rawFrom, section.rawMinScore)) {
+  const mayStartAtOne = isSameScore(section.rawMinScore, 0)
+    && isSameScore(rawScoreIncrement, 1);
+  const firstAllowedScore = mayStartAtOne ? 1 : section.rawMinScore;
+  const startsAtConfiguredMinimum = isSameScore(mappings[0].rawFrom, section.rawMinScore);
+  const startsAtOneWhenZeroIsOptional = mayStartAtOne
+    && isSameScore(mappings[0].rawFrom, firstAllowedScore);
+  if (!startsAtConfiguredMinimum && !startsAtOneWhenZeroIsOptional) {
     return mappings[0].rawFrom > section.rawMinScore
-      ? `thiếu điểm đầu ${section.rawMinScore}–${mappings[0].rawFrom - rawScoreIncrement}`
+      ? `thiếu điểm đầu ${firstAllowedScore}–${mappings[0].rawFrom - rawScoreIncrement}`
       : `khoảng đầu nằm ngoài giới hạn (${mappings[0].rawFrom} < ${section.rawMinScore})`;
   }
   const lastMapping = mappings[mappings.length - 1];
