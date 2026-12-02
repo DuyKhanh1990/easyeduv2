@@ -19,8 +19,11 @@ describe("Mắt Bão invoice quantity mapping", () => {
 
 describe("Mắt Bão invoice item name mapping", () => {
   it("uses the note only for tuition items when explicitly selected", () => {
-    expect(getMatBaoInvoiceItemName("Học phí", "Gói học hiện tại", "Học phí tháng 1", true))
-      .toBe("Học phí tháng 1");
+    const note = "Học phí từ ngày 02/12, Lớp PET 1.2, Gói học phí: PET 1";
+    expect(getMatBaoInvoiceItemName("HỌC PHÍ", "Gói học hiện tại", note, true))
+      .toBe(note);
+    expect(getMatBaoInvoiceItemName(" HOC PHI ", "Gói học hiện tại", ` ${note} `, true))
+      .toBe(` ${note} `);
   });
 
   it("keeps the original name when unchecked, note is empty, or category is not tuition", () => {

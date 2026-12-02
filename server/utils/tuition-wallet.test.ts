@@ -9,6 +9,8 @@ describe("tuition wallet invoice categories", () => {
   it("recognizes both standard and registration tuition categories", () => {
     expect(isTuitionInvoiceItemCategory("Học phí")).toBe(true);
     expect(isTuitionInvoiceItemCategory(" Học phí theo đăng ký ")).toBe(true);
+    expect(isTuitionInvoiceItemCategory("HỌC PHÍ")).toBe(true);
+    expect(isTuitionInvoiceItemCategory("  HOC   PHI THEO DANG KY ")).toBe(true);
     expect(isTuitionInvoiceItemCategory("Sách")).toBe(false);
   });
 

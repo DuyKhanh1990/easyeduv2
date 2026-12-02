@@ -16,8 +16,8 @@ export function getMatBaoInvoiceItemName(
   note: string | null | undefined,
   useNoteForTuition: boolean,
 ): string {
-  const noteText = String(note ?? "").trim();
-  return useNoteForTuition && isTuitionInvoiceItemCategory(category) && noteText
+  const noteText = String(note ?? "");
+  return useNoteForTuition && isTuitionInvoiceItemCategory(category) && noteText.trim().length > 0
     ? noteText
     : originalName;
 }
