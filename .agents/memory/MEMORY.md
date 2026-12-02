@@ -168,4 +168,4 @@
 - [Store cost-price groups](store-cost-price-groups.md) — show same-product stock as separate issue/transfer choices by acquisition price while preserving aggregate stock and existing financial flows.
 - [Renewal session ordering](student-renewal-session-order.md) — renewal rows need an order or class-session fallback; NULL student order makes customer-detail pagination skip earlier dates.
 - [Customer export download](customer-export-download.md) — Customers Excel export is one click; keep temporary tickets internal, shared across production processes, and retain streamed workbook delivery.
-- [Teacher salary payslip selection](teacher-salary-payslip-selection.md) — show export only for one teacher filter; location/package filters do not affect visibility, and export checked rows only.
+- [Teacher salary payslip selection](teacher-salary-payslip-selection.md) — export checked rows for one teacher; summary counts only paid work and the printout stays monochrome.

@@ -15,7 +15,6 @@ import {
   calculateTotalSalary,
 } from "@/hooks/use-teacher-salary";
 import { useTeacherSalaryPackages } from "@/hooks/use-teacher-salary-packages";
-import { useLocations } from "@/hooks/use-locations";
 import { TeacherSalaryDetailFilters } from "./teacher-salary-detail/TeacherSalaryDetailFilters";
 import { TeacherSalaryDetailTable } from "./teacher-salary-detail/TeacherSalaryDetailTable";
 import { SalaryPaymentDialog, type SalaryPaymentInfo } from "./teacher-salary-detail/SalaryPaymentDialog";
@@ -87,7 +86,6 @@ export function TeacherSalaryDetailDialog({
   });
 
   const { data: allPackages = [] } = useTeacherSalaryPackages();
-  const { data: locations = [] } = useLocations();
 
   const salaryInvoicesQueryKey = open && salaryTableId
     ? ["/api/finance/invoices", "Chi", salaryTableId]
@@ -393,7 +391,6 @@ export function TeacherSalaryDetailDialog({
 
   const handleExportPayslip = () => {
     if (selectedPayslipRows.length === 0) return;
-    const mainLocation = locations.find((item) => item.isMain);
     const opened = printTeacherSalaryPayslip({
       rows: selectedPayslipRows,
       rowPackages,
@@ -401,9 +398,6 @@ export function TeacherSalaryDetailDialog({
       packageMap,
       salaryTableName,
       startDate,
-      endDate,
-      centerName: mainLocation?.name,
-      logoUrl: mainLocation?.logoUrl,
     });
     if (!opened) {
       toast({

@@ -86,6 +86,13 @@ describe("teacher salary payslip selection", () => {
     expect(html).toContain("2h");
     expect(html).toContain("200.000 đ");
     expect(html).toContain("h: giờ · b: buổi · hv: học viên");
+    expect(html).toContain('font-family: "Times New Roman", Times, serif');
+    expect(html).toContain("background-color: #fff !important");
+    expect(html).not.toContain('class="brand"');
+    expect(html).not.toContain("Bộ môn:");
+    expect(html).not.toContain("Mã giáo viên:");
+    expect(html).not.toContain("Bảng lương:");
+    expect(html).not.toContain("<th>Ghi chú</th>");
   });
 
   it("uses lesson and student units for matching salary types", () => {
@@ -118,8 +125,56 @@ describe("teacher salary payslip selection", () => {
       startDate: "2026-11-01",
     });
     expect(studentHtml).toContain("10hv");
-    expect(studentHtml).toContain("Tổng số học viên");
+    expect(studentHtml).toContain("Tổng số học viên có lương");
     expect(studentHtml).toContain("200.000 đ");
+  });
+
+  it("omits zero-pay detail rows and counts only paid classes and sessions", () => {
+    const paidRow = {
+      ...rows[0],
+      sessions: [
+        rows[0].sessions[0],
+        {
+          ...rows[0].sessions[0],
+          sessionId: "zero-students",
+          sessionDate: "2026-11-03",
+          attendedCount: 0,
+        },
+      ],
+    };
+    const zeroPayRow = {
+      ...rows[1],
+      className: "Lớp không có lương",
+      sessions: [{
+        ...rows[1].sessions[0],
+        attendedCount: 0,
+      }],
+    };
+    const html = buildTeacherSalaryPayslipHtml({
+      rows: [paidRow, zeroPayRow],
+      rowPackages: {
+        "teacher-1::class-1": "student",
+        "teacher-1::class-2": "student",
+      },
+      sessionPackages: {},
+      packageMap: new Map([["student", {
+        id: "student",
+        name: "Theo học viên",
+        type: "theo-so-hv",
+        role: "Giáo viên",
+        unitPrice: "20000",
+        ranges: null,
+        roleRates: [],
+      } as any]]),
+    });
+
+    expect(html).not.toContain("Lớp không có lương");
+    expect(html.match(/<tr>/g)).toHaveLength(2);
+    expect(html).toContain('<div class="metric-value">1<small>lớp</small></div>');
+    expect(html).toContain('<div class="metric-value">10<small>hv</small></div>');
+    expect(html).toContain("Tổng số học viên có lương");
+    expect(html).not.toContain("Tổng số giờ có lương");
+    expect(html).toContain("200.000 đ");
   });
 
   it("keeps total-range compensation as a single exact class amount", () => {
