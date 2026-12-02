@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format, eachDayOfInterval, parseISO, isValid } from "date-fns";
-import { X, DollarSign, RefreshCw, GraduationCap, CalendarDays, MapPin, Banknote, Users, CheckCircle2 } from "lucide-react";
+import { X, DollarSign, RefreshCw, GraduationCap, CalendarDays, MapPin, Banknote, Users, CheckCircle2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
@@ -47,7 +47,6 @@ export function TeacherSalaryDetailDialog({
   const [filterLocation, setFilterLocation] = useState<string[]>([]);
   const [filterTeacher, setFilterTeacher] = useState<string[]>([]);
   const [filterPackage, setFilterPackage] = useState<string[]>([]);
-  const [searchText, setSearchText] = useState("");
   const [rowPackages, setRowPackages] = useState<Record<string, string>>({});
   const [sessionPackages, setSessionPackages] = useState<Record<string, string>>({});
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
@@ -146,7 +145,6 @@ export function TeacherSalaryDetailDialog({
     setFilterLocation([]);
     setFilterTeacher([]);
     setFilterPackage([]);
-    setSearchText("");
     setRowPaidAmounts({});
     setRowInvoiceIds({});
   }, [salaryTableId]);
@@ -243,18 +241,9 @@ export function TeacherSalaryDetailDialog({
         const pkg = rowPackages[row.rowKey] ?? "";
         if (!filterPackage.includes(pkg)) return false;
       }
-      if (searchText.trim()) {
-        const q = searchText.toLowerCase();
-        if (
-          !row.teacherName.toLowerCase().includes(q) &&
-          !row.teacherCode.toLowerCase().includes(q) &&
-          !row.className.toLowerCase().includes(q)
-        )
-          return false;
-      }
       return true;
     });
-  }, [tableRows, filterLocation, filterTeacher, filterPackage, rowPackages, searchText]);
+  }, [tableRows, filterLocation, filterTeacher, filterPackage, rowPackages]);
 
   const toggleRow = (key: string) => {
     setSelectedRows((prev) =>
@@ -468,21 +457,21 @@ export function TeacherSalaryDetailDialog({
       data-testid="dialog-salary-detail"
     >
       {/* ── HEADER ── */}
-      <div className="shrink-0 bg-gradient-to-r from-indigo-700 via-violet-700 to-purple-700 shadow-lg">
+      <div className="shrink-0 border-b border-slate-200 bg-slate-100 shadow-sm dark:border-gray-800 dark:bg-gray-900">
         {/* Top bar */}
         <div className="flex items-center justify-between px-6 pt-4 pb-3">
           <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white/15 backdrop-blur-sm shadow-inner">
-              <GraduationCap className="h-5 w-5 text-white" />
+            <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-white shadow-sm dark:bg-gray-800">
+              <GraduationCap className="h-5 w-5 text-indigo-600 dark:text-indigo-300" />
             </div>
             <div>
-              <h1 className="text-base font-bold text-white leading-tight tracking-wide">
+              <h1 className="text-base font-bold text-slate-900 leading-tight tracking-wide dark:text-gray-100">
                 {salaryTableName || "Bảng lương giáo viên"}
               </h1>
               <div className="flex items-center gap-3 mt-0.5">
                 {locationName && (
                   <span
-                    className="flex max-w-[360px] items-center gap-1 truncate text-xs text-indigo-200"
+                    className="flex max-w-[360px] items-center gap-1 truncate text-xs text-slate-600 dark:text-gray-300"
                     title={locationName}
                   >
                     <MapPin className="h-3 w-3" />
@@ -490,7 +479,7 @@ export function TeacherSalaryDetailDialog({
                   </span>
                 )}
                 {displayStart && displayEnd && (
-                  <span className="flex items-center gap-1 text-xs text-indigo-200">
+                  <span className="flex items-center gap-1 text-xs text-slate-600 dark:text-gray-300">
                     <CalendarDays className="h-3 w-3" />
                     {displayStart} – {displayEnd}
                   </span>
@@ -506,10 +495,20 @@ export function TeacherSalaryDetailDialog({
               onClick={handleRefresh}
               disabled={isRefreshing}
               data-testid="button-refresh-detail"
-              className="h-8 gap-1.5 text-xs text-white/80 hover:text-white hover:bg-white/15 border border-white/20"
+              className="h-8 gap-1.5 border-slate-300 bg-white text-xs text-slate-700 hover:bg-slate-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
               {isRefreshing ? "Đang cập nhật..." : "Cập nhật"}
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 gap-1.5 bg-indigo-600 text-xs text-white shadow-sm hover:bg-indigo-700"
+              disabled={selectedRows.length === 0 || publishMutation.isPending}
+              onClick={handlePublish}
+              data-testid="button-publish-rows"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Công bố{selectedRows.length > 0 ? ` (${selectedRows.length})` : ""}
             </Button>
             {selectedRows.length > 0 && (
               <Button
@@ -525,38 +524,38 @@ export function TeacherSalaryDetailDialog({
             <button
               onClick={onClose}
               data-testid="button-close-detail"
-              className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+              className="h-8 w-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 flex items-center justify-center transition-colors dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700"
             >
-              <X className="h-4 w-4 text-white" />
+              <X className="h-4 w-4 text-slate-600 dark:text-gray-300" />
             </button>
           </div>
         </div>
 
         {/* Stats bar */}
         <div className="flex items-center gap-1 px-6 pb-3">
-          <div className="flex items-center gap-1.5 bg-white/10 rounded-lg px-3 py-1.5">
-            <Users className="h-3.5 w-3.5 text-indigo-200" />
-            <span className="text-xs text-white font-medium">{tableRows.length} giáo viên</span>
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 dark:border-gray-700 dark:bg-gray-800">
+            <Users className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-300" />
+            <span className="text-xs font-medium text-slate-700 dark:text-gray-200">{tableRows.length} giáo viên</span>
           </div>
-          <div className="flex items-center gap-1.5 bg-white/10 rounded-lg px-3 py-1.5">
-            <Banknote className="h-3.5 w-3.5 text-indigo-200" />
-            <span className="text-xs text-white font-medium">
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 dark:border-gray-700 dark:bg-gray-800">
+            <Banknote className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-300" />
+            <span className="text-xs font-medium text-slate-700 dark:text-gray-200">
               {totalSalaryAll > 0 ? totalSalaryAll.toLocaleString("vi-VN") + "đ" : "—"}
             </span>
-            <span className="text-[10px] text-indigo-300">tổng lương</span>
+            <span className="text-[10px] text-slate-500 dark:text-gray-400">tổng lương</span>
           </div>
           {totalPaidAll > 0 && (
-            <div className="flex items-center gap-1.5 bg-emerald-500/20 rounded-lg px-3 py-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
-              <span className="text-xs text-white font-medium">
+            <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 dark:border-emerald-900 dark:bg-emerald-950/40">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
+              <span className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
                 {totalPaidAll.toLocaleString("vi-VN")}đ
               </span>
-              <span className="text-[10px] text-emerald-300">đã chi · {paidRowCount} dòng</span>
+              <span className="text-[10px] text-emerald-700 dark:text-emerald-300">đã chi · {paidRowCount} dòng</span>
             </div>
           )}
           {filteredRows.length !== tableRows.length && (
-            <div className="flex items-center gap-1.5 bg-white/10 rounded-lg px-3 py-1.5 ml-auto">
-              <span className="text-xs text-indigo-200">Đang lọc: {filteredRows.length}/{tableRows.length} dòng</span>
+            <div className="ml-auto flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 dark:border-gray-700 dark:bg-gray-800">
+              <span className="text-xs text-slate-600 dark:text-gray-300">Đang lọc: {filteredRows.length}/{tableRows.length} dòng</span>
             </div>
           )}
         </div>
@@ -571,12 +570,7 @@ export function TeacherSalaryDetailDialog({
         setFilterTeacher={setFilterTeacher}
         filterPackage={filterPackage}
         setFilterPackage={setFilterPackage}
-        searchText={searchText}
-        setSearchText={setSearchText}
         packages={allPackages}
-        selectedCount={selectedRows.length}
-        onPublish={handlePublish}
-        isPublishing={publishMutation.isPending}
       />
 
       {/* ── TABLE ── */}
