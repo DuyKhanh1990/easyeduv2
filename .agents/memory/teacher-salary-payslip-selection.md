@@ -8,3 +8,4 @@ description: Visibility and row scope for exporting a teacher's salary slip.
 **Why:** The user explicitly separated the teacher filter from row selection and defined the payslip as a confirmation of compensation actually earned; zero-pay work should not appear or inflate the summary. Print preview must follow the orientation chosen by the user.
 
 **How to apply:** Gate visibility on the teacher-filter selection count and nonempty checked-row selection. Build the export from checked row keys only; do not infer export scope from location/package filters or every visible row. Derive printable lines and summary cards from sessions/classes with positive salary, reset all backgrounds to white with black text in print media, and do not pin `@page` to one orientation.
+
