@@ -21,6 +21,7 @@ interface SearchableMultiSelectProps {
   searchPlaceholder?: string;
   disabled?: boolean;
   className?: string;
+  modal?: boolean;
   compactSelectionLabel?: string;
   "data-testid"?: string;
 }
@@ -33,6 +34,7 @@ export function SearchableMultiSelect({
   searchPlaceholder = "Tìm kiếm...",
   disabled = false,
   className,
+  modal = false,
   compactSelectionLabel,
   "data-testid": testId,
 }: SearchableMultiSelectProps) {
@@ -76,7 +78,7 @@ export function SearchableMultiSelect({
   const selectedLabels = value.map((v) => options.find((o) => o.value === v)?.label).filter(Boolean);
 
   return (
-    <Popover open={open} onOpenChange={disabled ? undefined : setOpen}>
+    <Popover modal={modal} open={open} onOpenChange={disabled ? undefined : setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"

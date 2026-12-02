@@ -300,6 +300,7 @@ export function ScoreSheetConversionSelector({
               }
               searchPlaceholder={t("mySpace.scoreSheet.conversionSearchClasses")}
               disabled={saveMutation.isPending || classesLoading || classesError || staffClasses.length === 0}
+              modal
               data-testid="conversion-class-select"
             />
             {classesError && (
@@ -345,6 +346,7 @@ export function ScoreSheetConversionSelector({
               }
               searchPlaceholder={t("mySpace.scoreSheet.conversionSearchStudents")}
               disabled={saveMutation.isPending || studentsLoading || studentsError || eligibleStudents.length === 0}
+              modal
               data-testid="conversion-student-select"
             />
             {studentsError && (
@@ -401,6 +403,7 @@ export function ScoreSheetConversionSelector({
             }
             searchPlaceholder={t("mySpace.scoreSheet.conversionSearchTemplates")}
             disabled={saveMutation.isPending || templatesLoading || templatesError || allTemplates.length === 0}
+            modal
             data-testid="conversion-template-select"
           />
           {templatesError && (
