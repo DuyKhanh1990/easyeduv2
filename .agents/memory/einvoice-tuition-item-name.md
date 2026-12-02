@@ -3,8 +3,8 @@ name: E-invoice tuition item name
 description: How the invoice-note checkbox controls Mắt Bão tuition item names.
 ---
 
-**Rule:** When “use note as tuition item name” is checked, use the full invoice note as the item name for tuition-category rows. The category is only the scope guard that keeps promotions and surcharges unchanged; it is not the source of the replacement name. Category matching must tolerate capitalization, spacing, and Vietnamese accent normalization.
+**Rule:** For an invoice line in the “Học phí” category, use its current product/package name when the checkbox is off; when the checkbox is on, use the full invoice note verbatim as the item name. Do not inspect the product name or note contents to decide whether they qualify. Keep promotions and surcharges unchanged.
 
-**Why:** The user confirmed that a row grouped under “HỌC PHÍ” should use the invoice note as its name when the checkbox is selected; capitalization in the stored category must not silently revert to the package name.
+**Why:** The user confirmed that the category group identifies the tuition line, while the checkbox alone chooses between the existing product name and the full note. The note may contain any text and must not be filtered by its wording.
 
-**How to apply:** Pass the invoice note unchanged as the candidate item name. Normalize the category before matching canonical tuition categories, and preserve existing names for unchecked flags, blank notes, promotions, and surcharges.
+**How to apply:** Identify tuition-category rows from their category assignment, not by searching product names or note contents. If checked, pass the note unchanged; if unchecked, keep the current product/package name. Leave promotions and surcharges on their existing mapping.
