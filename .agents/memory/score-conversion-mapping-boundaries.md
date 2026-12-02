@@ -3,8 +3,8 @@ name: Score conversion mapping boundaries
 description: Inclusive/exclusive endpoint behavior for displayed raw-score conversion ranges.
 ---
 
-Displayed “Từ–Đến” mapping ranges include both endpoints when the next range starts strictly above the current upper bound (for example, 17–20 followed by 21–24). When the next range starts exactly at the current upper bound, the shared boundary belongs to the next range. Exact-point mappings should continue to match their precise value.
+Configured mapping ranges should be non-overlapping and cover the valid raw-score scale. For discrete scores, the next range starts one configured raw step after the previous upper bound: with step 1, use 0–10 then 11–20; with step 0.5, use 0–10 then 10.5–20. Do not present a shared displayed endpoint as a contiguous range.
 
-**Why:** Staff expect a score equal to the displayed “Đến” value to map to that band; treating every range as half-open incorrectly leaves values such as 20 unmapped from 17–20. Shared boundaries still need deterministic ownership.
+**Why:** Users read displayed “Từ–Đến” bounds as inclusive, so repeating an endpoint looks overlapping. Missing valid raw scores have no conversion and must not silently become zero.
 
-**How to apply:** Preserve these semantics in any scoring implementation and regression tests. Validate examples with inclusive adjacent integers as well as shared endpoints such as 0–5 and 5–10.
+**How to apply:** Readiness checks should require full coverage from rawMinScore through rawMaxScore using the configured rawStep, with no gaps or overlaps. Preserve deterministic lookup for legacy records that share an endpoint unless a separate migration is requested.
