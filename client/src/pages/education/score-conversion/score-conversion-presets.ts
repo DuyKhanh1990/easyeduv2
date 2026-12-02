@@ -192,6 +192,44 @@ export function draftFromTemplate(template: ScoreConversionTemplate): ScoreConve
   };
 }
 
+export function createScoreConversionTemplateCopy(
+  template: ScoreConversionTemplate,
+  existingTemplates: ScoreConversionTemplate[],
+): ScoreConversionTemplate {
+  const usedCustomNames = new Set(existingTemplates
+    .filter((item) => item.typeKey === "custom")
+    .map((item) => item.typeName.trim().toLocaleLowerCase("vi")));
+  let copyNumber = 1;
+  let typeName = "";
+  while (true) {
+    const suffix = copyNumber === 1 ? " (Bản sao)" : ` (Bản sao ${copyNumber})`;
+    typeName = `${template.typeName.trim().slice(0, 100 - suffix.length)}${suffix}`;
+    if (!usedCustomNames.has(typeName.toLocaleLowerCase("vi"))) break;
+    copyNumber += 1;
+  }
+
+  const now = new Date().toISOString();
+  return {
+    ...template,
+    id: newId(),
+    typeKey: "custom",
+    typeName,
+    sections: template.sections.map((section) => ({
+      ...section,
+      id: newId(),
+      mappings: section.mappings.map((mapping) => ({ ...mapping, id: newId() })),
+    })),
+    overallRule: {
+      ...template.overallRule,
+      gradeBands: template.overallRule.gradeBands.map((band) => ({ ...band, id: newId() })),
+      passThreshold: { ...template.overallRule.passThreshold },
+    },
+    createdAt: now,
+    updatedAt: now,
+    createdByUserId: null,
+  };
+}
+
 export function createEmptyMapping(): ScoreConversionTemplateInput["sections"][number]["mappings"][number] {
   return { id: newId(), rawFrom: 0, rawTo: 0, internalScore: 0, convertedScore: 0 };
 }

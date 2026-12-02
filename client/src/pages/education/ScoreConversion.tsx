@@ -77,7 +77,10 @@ import {
 } from "@/components/education/StaffScoreSheetAssessmentStudentsDialog";
 import { StaffScoreSheetAssessmentScoreDialog } from "@/components/education/StaffScoreSheetAssessmentScoreDialog";
 import { ScoreSheetConversionSelector } from "@/components/education/ScoreSheetConversionSelector";
-import { SCORE_CONVERSION_TYPES } from "./score-conversion/score-conversion-presets";
+import {
+  createScoreConversionTemplateCopy,
+  SCORE_CONVERSION_TYPES,
+} from "./score-conversion/score-conversion-presets";
 import {
   keepLatestResultPerStudent,
   matchesStudentPassStatus,
@@ -372,6 +375,7 @@ export default function ScoreConversion() {
   const { data: myPermissions } = useMyPermissions();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<ScoreConversionTemplate | null>(null);
+  const [initialConversionTemplate, setInitialConversionTemplate] = useState<ScoreConversionTemplate | null>(null);
   const [scoreSheetDialogOpen, setScoreSheetDialogOpen] = useState(false);
   const [manualCreateOpen, setManualCreateOpen] = useState(false);
   const [editingScoreSheetTemplate, setEditingScoreSheetTemplate] = useState<ScoreSheetTemplate | null>(null);
@@ -752,6 +756,7 @@ export default function ScoreConversion() {
     onSuccess: async (_saved, variables) => {
       await queryClient.invalidateQueries({ queryKey: TEMPLATE_QUERY_KEY });
       setDialogOpen(false);
+      setInitialConversionTemplate(null);
       toast({
         title: variables.id ? "Đã cập nhật cấu hình" : "Đã lưu cấu hình",
         description: "Bảng quy đổi đã sẵn sàng để áp dụng cho các bài kiểm tra.",
@@ -913,11 +918,19 @@ export default function ScoreConversion() {
 
   const openCreateDialog = () => {
     setEditingTemplate(null);
+    setInitialConversionTemplate(null);
     setDialogOpen(true);
   };
 
   const openEditDialog = (template: ScoreConversionTemplate) => {
     setEditingTemplate(template);
+    setInitialConversionTemplate(null);
+    setDialogOpen(true);
+  };
+
+  const openCopyConversionTemplateDialog = (template: ScoreConversionTemplate) => {
+    setEditingTemplate(null);
+    setInitialConversionTemplate(createScoreConversionTemplateCopy(template, savedTemplates));
     setDialogOpen(true);
   };
 
@@ -1030,7 +1043,7 @@ export default function ScoreConversion() {
                           <th className="px-4 py-3 font-medium">Phần thi</th>
                           <th className="px-4 py-3 font-medium">Khoảng quy đổi</th>
                           <th className="px-4 py-3 font-medium">Cách tính điểm tổng</th>
-                          {(canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && <th className="w-32 px-4 py-3" />}
+                          {(canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && <th className="w-36 px-4 py-3" />}
                         </tr>
                       </thead>
                       <tbody>
@@ -1058,9 +1071,20 @@ export default function ScoreConversion() {
                                     : "Trung bình các phần thi"}
                               </span>
                             </td>
-                            {(canEditConversionConfig || canDeleteConversionConfig) && (
+                            {(canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && (
                               <td className="px-4 py-3">
                                 <div className="flex items-center justify-end gap-1">
+                                  {canCreateConversionConfig && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={`Sao chép bảng ${template.typeName}`}
+                                      title="Sao chép bảng quy đổi thành loại tùy chỉnh"
+                                      onClick={() => openCopyConversionTemplateDialog(template)}
+                                    >
+                                      <Copy className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                   {canEditConversionConfig && (
                                     <Button
                                       variant="ghost"
@@ -2214,10 +2238,14 @@ export default function ScoreConversion() {
       <ScoreConversionTemplateDialog
         open={dialogOpen}
         template={editingTemplate}
+        initialTemplate={initialConversionTemplate}
         templates={savedTemplates}
         initialTypeKey={initialTypeKey}
         saving={saveMutation.isPending}
-        onOpenChange={setDialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setInitialConversionTemplate(null);
+        }}
         onSave={handleSave}
       />
       <ScoreSheetTemplateDialog

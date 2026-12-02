@@ -24,6 +24,7 @@ import { ScoreConversionSectionEditor } from "./ScoreConversionSectionEditor";
 type ScoreConversionTemplateDialogProps = {
   open: boolean;
   template: ScoreConversionTemplate | null;
+  initialTemplate: ScoreConversionTemplate | null;
   templates: ScoreConversionTemplate[];
   initialTypeKey: ScoreConversionTypeKey;
   saving: boolean;
@@ -36,6 +37,7 @@ const numericValue = (value: string) => (value === "" ? 0 : Number(value));
 export function ScoreConversionTemplateDialog({
   open,
   template,
+  initialTemplate,
   templates,
   initialTypeKey,
   saving,
@@ -53,11 +55,15 @@ export function ScoreConversionTemplateDialog({
 
   useEffect(() => {
     if (!open) return;
-    const nextDraft = template ? draftFromTemplate(template) : createDefaultDraft(initialTypeKey);
+    const nextDraft = template
+      ? draftFromTemplate(template)
+      : initialTemplate
+        ? draftFromTemplate(initialTemplate)
+        : createDefaultDraft(initialTypeKey);
     setDraft(nextDraft);
     setActiveSectionId(nextDraft.sections[0]?.id ?? "");
     setFormError("");
-  }, [open, template, initialTypeKey]);
+  }, [open, template, initialTemplate, initialTypeKey]);
 
   useEffect(() => {
     const position = formulaSelectionRef.current;
@@ -319,7 +325,9 @@ export function ScoreConversionTemplateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[98vw] max-w-[98vw] max-h-[92vh] overflow-y-auto bg-slate-100">
         <DialogHeader>
-          <DialogTitle>{template ? "Sửa bảng điểm quy đổi" : "Thêm bảng điểm quy đổi"}</DialogTitle>
+          <DialogTitle>
+            {template ? "Sửa bảng điểm quy đổi" : initialTemplate ? "Sao chép bảng điểm quy đổi" : "Thêm bảng điểm quy đổi"}
+          </DialogTitle>
           <DialogDescription>
             Tạo bảng quy đổi dùng chung cho loại bài kiểm tra; bảng này chưa gắn với một bài kiểm tra cụ thể.
           </DialogDescription>
