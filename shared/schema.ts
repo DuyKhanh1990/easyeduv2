@@ -1565,6 +1565,7 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
   locationId: uuid("location_id").notNull().references(() => locations.id),
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
   invoiceScheduleId: uuid("invoice_schedule_id").references(() => invoicePaymentSchedule.id, { onDelete: "restrict" }),
+  voucherCode: varchar("voucher_code", { length: 50 }).notNull(),
   invoiceCode: varchar("invoice_code", { length: 50 }),
   recipientName: varchar("recipient_name", { length: 255 }),
   kind: varchar("kind", { length: 20 }).notNull(),
@@ -1585,6 +1586,8 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
   invoiceScheduleUniqueIdx: uniqueIndex("finance_fund_transactions_invoice_schedule_unique")
     .on(table.invoiceScheduleId)
     .where(sql`${table.invoiceScheduleId} IS NOT NULL`),
+  locationVoucherCodeUniqueIdx: uniqueIndex("finance_fund_transactions_location_voucher_code_unique")
+    .on(table.locationId, table.voucherCode),
   fundStatusCreatedAtIdx: index("finance_fund_transactions_fund_status_created_at_idx")
     .on(table.fundId, table.status, table.createdAt),
   locationCreatedAtIdx: index("finance_fund_transactions_location_created_at_idx")
@@ -4010,9 +4013,9 @@ export const facebookMessages = pgTable("facebook_messages", {
 export type FacebookMessage    = typeof facebookMessages.$inferSelect;
 export type InsertFacebookMessage = typeof facebookMessages.$inferInsert;
 
-// ─── Invoice Code Sequences ───────────────────────────────────────────────────
-// Per-location atomic counters for invoice code generation (PT/PC per location).
-// key = e.g. "PT_<locationId>" or "PC_<locationId>"; current_value increments atomically.
+// ─── Invoice and Fund Voucher Code Sequences ──────────────────────────────────
+// Per-location, per-prefix counters (for example PT, PC, NQ, XQ, or CQ).
+// key = "<locationId>:<prefix>"; current_value increments atomically.
 export const invoiceCodeSequences = pgTable("invoice_code_sequences", {
   key:          text("key").primaryKey(),
   currentValue: integer("current_value").notNull().default(0),

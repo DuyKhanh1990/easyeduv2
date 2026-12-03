@@ -11,6 +11,7 @@ import { createInvoiceAuditLog } from "../storage/invoice-audit-log.storage";
 import { createIssueReceiptsForInvoice, cancelIssueReceiptForInvoice } from "./store-issue-receipt.routes";
 import { allocateInvoiceWalletAmountsToSchedules } from "../utils/invoice-schedule-wallet";
 import { computeTuitionWalletAmount, sumTuitionInvoiceItemSubtotals } from "../utils/tuition-wallet";
+import { getFundTransactionPrefix } from "../utils/fund-transaction-code";
 import { buildFundTransactionCopy, deriveFundTransactionAmount } from "../utils/fund-transaction-source";
 
 import { z } from "zod";
@@ -607,6 +608,7 @@ export function registerFinanceRoutes(app: Express): void {
           id: financeFundTransactions.id,
           invoiceId: financeFundTransactions.invoiceId,
           invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
+          voucherCode: financeFundTransactions.voucherCode,
           invoiceCode: financeFundTransactions.invoiceCode,
           recipientName: financeFundTransactions.recipientName,
           locationId: financeFundTransactions.locationId,
@@ -635,6 +637,7 @@ export function registerFinanceRoutes(app: Express): void {
 
       res.json(rows.map(row => ({
         ...row,
+        voucherCode: row.voucherCode?.trim() || "—",
         invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
         invoiceLabel: row.scheduleLabel ? `${row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—"} · ${row.scheduleLabel}` : row.invoiceCode?.trim() || null,
         fund: row.fundName,
@@ -906,6 +909,7 @@ export function registerFinanceRoutes(app: Express): void {
         const [existing] = await tx.select({
           id: financeFundTransactions.id,
           locationId: financeFundTransactions.locationId,
+          voucherCode: financeFundTransactions.voucherCode,
           fundId: financeFundTransactions.fundId,
           invoiceId: financeFundTransactions.invoiceId,
           invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
@@ -1050,8 +1054,17 @@ export function registerFinanceRoutes(app: Express): void {
           }).where(eq(invoices.id, targetInvoice.id));
         }
 
+        const voucherCode = data.locationId === existing.locationId
+          ? existing.voucherCode
+          : await getNextLocationCode(
+              data.locationId,
+              getFundTransactionPrefix(existing.kind),
+              tx,
+              2,
+            );
         const [saved] = await tx.update(financeFundTransactions).set({
           locationId: data.locationId,
+          voucherCode,
           fundId: data.fundId,
           invoiceId: data.invoiceId,
           invoiceScheduleId: data.invoiceScheduleId,
@@ -2900,15 +2913,19 @@ export function registerFinanceRoutes(app: Express): void {
           id: financeFundTransactions.id,
           status: financeFundTransactions.status,
           fundId: financeFundTransactions.fundId,
+          voucherCode: financeFundTransactions.voucherCode,
         }).from(financeFundTransactions)
           .where(eq(financeFundTransactions.invoiceScheduleId, scheduleBefore.id))
           .limit(1);
         if (existingFundTransaction?.status !== "confirmed") {
+          const voucherCode = existingFundTransaction?.voucherCode?.trim()
+            || await getNextLocationCode(invoice.locationId, getFundTransactionPrefix(kind), undefined, 2);
           await db.insert(financeFundTransactions).values({
             fundId: selectedFundId,
             locationId: invoice.locationId,
             invoiceId: invoice.id,
             invoiceScheduleId: scheduleBefore.id,
+            voucherCode,
             invoiceCode,
             kind,
             title,
@@ -3343,10 +3360,21 @@ export function registerFinanceRoutes(app: Express): void {
         const invoiceCode = updated.code?.trim() || updated.id.slice(0, 8).toUpperCase();
         const kind = updated.type === "Thu" ? "Nhập quỹ" : "Xuất quỹ";
         const title = `${kind} từ hóa đơn phiếu ${updated.type === "Thu" ? "thu" : "chi"}: ${invoiceCode}`;
+        const [existingFundTransaction] = await db.select({
+          voucherCode: financeFundTransactions.voucherCode,
+        }).from(financeFundTransactions)
+          .where(and(
+            eq(financeFundTransactions.invoiceId, updated.id),
+            isNull(financeFundTransactions.invoiceScheduleId),
+          ))
+          .limit(1);
+        const voucherCode = existingFundTransaction?.voucherCode?.trim()
+          || await getNextLocationCode(updated.locationId, getFundTransactionPrefix(kind), undefined, 2);
         await db.insert(financeFundTransactions).values({
           fundId: selectedFundId,
           locationId: updated.locationId,
           invoiceId: updated.id,
+          voucherCode,
           invoiceCode,
           kind,
           title,

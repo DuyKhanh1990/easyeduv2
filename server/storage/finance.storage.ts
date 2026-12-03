@@ -2074,14 +2074,15 @@ export async function getInvoice(id: string): Promise<any | undefined> {
 }
 
 /**
- * Tạo mã hóa đơn tuần tự theo cơ sở, atomic (tránh race condition).
+ * Tạo mã tuần tự theo cơ sở và tiền tố, atomic (tránh race condition).
  * Dùng bảng invoice_code_sequences với INSERT … ON CONFLICT upsert.
- * Format: {prefix}-{3-digit padded}, ví dụ PT-001, KT-001.
+ * Mặc định dùng 3 chữ số (PT-001); có thể truyền độ rộng khác như phiếu quỹ 2 chữ số.
  */
 export async function getNextLocationCode(
   locationId: string | null | undefined,
   prefix: string,
   executor?: { execute: (query: any) => Promise<any> },
+  padding = 3,
 ): Promise<string> {
   const db_ = executor ?? db;
   const key = `${locationId ?? "global"}:${prefix}`;
@@ -2094,7 +2095,7 @@ export async function getNextLocationCode(
   `);
   const rows = (result as any).rows ?? result;
   const num = parseInt(String(rows[0]?.current_value ?? "1"), 10);
-  return `${prefix}-${String(num).padStart(3, "0")}`;
+  return `${prefix}-${String(num).padStart(padding, "0")}`;
 }
 
 export async function getNextInvoiceCode(type: string, locationId?: string | null): Promise<string> {

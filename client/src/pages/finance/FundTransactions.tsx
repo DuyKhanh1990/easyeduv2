@@ -4,10 +4,11 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useLanguage } from "@/hooks/use-language";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { format } from "date-fns";
+import type { DateRange } from "react-day-picker";
 import {
   ArrowDownToLine,
   BadgeCheck,
-  CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -22,14 +23,21 @@ import {
   X,
 } from "lucide-react";
 import { useLocations } from "@/hooks/use-locations";
+import { FundTransactionDateRangePicker } from "@/components/finance/FundTransactionDateRangePicker";
+import {
+  FundTransactionFilterDrawer,
+  type FundTransactionFilters,
+} from "@/components/finance/FundTransactionFilterDrawer";
+import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
-type FundKind = "Nhập quỹ" | "Xuất quỹ";
+type FundKind = "Nhập quỹ" | "Xuất quỹ" | "Chuyển quỹ";
 
 type Transaction = {
   id: string;
   invoiceId: string | null;
   invoiceScheduleId: string | null;
+  voucherCode: string;
   invoiceCode: string;
   invoiceLabel: string | null;
   fundId: string;
@@ -76,8 +84,9 @@ export default function FundTransactions() {
   });
   const [statusTab, setStatusTab] = useState<"Tất cả" | FundStatus>("Tất cả");
   const [search, setSearch] = useState("");
-  const [branch, setBranch] = useState("Tất cả cơ sở");
-  const [type, setType] = useState("Tất cả loại");
+  const [filters, setFilters] = useState<FundTransactionFilters>({ locationId: "", kind: "", fundId: "" });
+  const [draftFilters, setDraftFilters] = useState<FundTransactionFilters>({ locationId: "", kind: "", fundId: "" });
+  const [dateRange, setDateRange] = useState<DateRange | undefined>();
   const [showFilters, setShowFilters] = useState(false);
   const [detail, setDetail] = useState<Transaction | null>(null);
   const [editTarget, setEditTarget] = useState<Transaction | null>(null);
@@ -131,23 +140,38 @@ export default function FundTransactions() {
     }),
   });
 
-  const branches = useMemo(() => [...new Set(transactions.map(row => row.branch).filter(Boolean))].sort(), [transactions]);
+  const locationOptions = useMemo(
+    () => [...new Map(transactions.map(row => [row.locationId, { id: row.locationId, name: row.branch }])).values()]
+      .sort((left, right) => left.name.localeCompare(right.name, "vi")),
+    [transactions],
+  );
+  const fundOptions = useMemo(
+    () => [...new Map(transactions.map(row => [row.fundId, { id: row.fundId, name: row.fund, code: row.fundCode }])).values()]
+      .sort((left, right) => left.code.localeCompare(right.code, "vi")),
+    [transactions],
+  );
   const filtered = useMemo(() => transactions.filter((row) => {
     const needle = search.trim().toLocaleLowerCase("vi");
-    const matchesText = !needle || [row.title, row.description, row.creator, row.invoiceCode, row.fund]
+    const matchesText = !needle || [row.title, row.description, row.creator, row.invoiceCode, row.voucherCode, row.branch, row.fund, row.fundCode]
       .some((value) => value.toLocaleLowerCase("vi").includes(needle));
+    const rowDate = getInvoiceBusinessDateKey(row.date);
+    const fromDate = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : "";
+    const toDate = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : "";
     return matchesText
       && (statusTab === "Tất cả" || row.status === statusTab)
-      && (branch === "Tất cả cơ sở" || row.branch === branch)
-      && (type === "Tất cả loại" || row.kind === type);
-  }), [transactions, search, statusTab, branch, type]);
+      && (!filters.locationId || row.locationId === filters.locationId)
+      && (!filters.kind || row.kind === filters.kind)
+      && (!filters.fundId || row.fundId === filters.fundId)
+      && (!fromDate || rowDate >= fromDate)
+      && (!toDate || rowDate <= toDate);
+  }), [transactions, search, statusTab, filters, dateRange]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageRows = useMemo(
     () => filtered.slice((page - 1) * pageSize, page * pageSize),
     [filtered, page, pageSize],
   );
-  useEffect(() => setPage(1), [search, statusTab, branch, type, pageSize]);
+  useEffect(() => setPage(1), [search, statusTab, filters, dateRange, pageSize]);
 
   const groupedFunds = useMemo(() => {
     const groups = new Map<string, { name: string; rows: Transaction[] }>();
@@ -172,8 +196,10 @@ export default function FundTransactions() {
 
   const clearFilters = () => {
     setSearch("");
-    setBranch("Tất cả cơ sở");
-    setType("Tất cả loại");
+    const emptyFilters = { locationId: "", kind: "", fundId: "" };
+    setFilters(emptyFilters);
+    setDraftFilters(emptyFilters);
+    setDateRange(undefined);
     setStatusTab("Tất cả");
   };
 
@@ -232,47 +258,24 @@ export default function FundTransactions() {
                 })}
               </div>
               <div className="flex items-center gap-2">
-                <div className="hidden items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#4c5870] sm:flex">
-                  <CalendarDays className="h-3.5 w-3.5 text-[#7e8794]" />
-                  Tất cả thời gian
-                  <ChevronDown className="h-3 w-3 text-[#818894]" />
-                </div>
+                <FundTransactionDateRangePicker value={dateRange} onChange={setDateRange} />
                 <button
                   type="button"
-                  onClick={() => setShowFilters((open) => !open)}
+                  onClick={() => {
+                    setDraftFilters(filters);
+                    setShowFilters(true);
+                  }}
                   aria-expanded={showFilters}
                   className={`inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition-colors ${showFilters ? "border-[#8290bd] bg-[#f0f2fa] text-[#3e54a0]" : "border-[#d7d9dd] bg-[#f5f5f4] text-[#414958] hover:bg-[#ececeb]"}`}
                 >
                   <Filter className="h-3.5 w-3.5" />
                   Bộ lọc
-                  {(branch !== "Tất cả cơ sở" || type !== "Tất cả loại") && (
+                  {(filters.locationId || filters.kind || filters.fundId) && (
                     <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[#bc514b]" />
                   )}
                 </button>
               </div>
             </div>
-            {showFilters && (
-              <div className="flex flex-wrap items-end gap-2 rounded-md border border-[#e5e6e8] bg-[#f8f8f6] p-3">
-                <label className="flex min-w-[170px] flex-1 flex-col gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#777f8b]">
-                  Cơ sở
-                  <select value={branch} onChange={(event) => setBranch(event.target.value)} className="h-8 rounded border border-[#d9dce1] bg-white px-2 text-xs font-normal normal-case text-[#344052] outline-none focus:border-[#7c8bb8]">
-                    <option>Tất cả cơ sở</option>
-                    {branches.map(name => <option key={name}>{name}</option>)}
-                  </select>
-                </label>
-                <label className="flex min-w-[150px] flex-1 flex-col gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#777f8b]">
-                  Loại giao dịch
-                  <select value={type} onChange={(event) => setType(event.target.value)} className="h-8 rounded border border-[#d9dce1] bg-white px-2 text-xs font-normal normal-case text-[#344052] outline-none focus:border-[#7c8bb8]">
-                    <option>Tất cả loại</option>
-                    <option>Nhập quỹ</option>
-                    <option>Xuất quỹ</option>
-                  </select>
-                </label>
-                <button type="button" onClick={clearFilters} className="h-8 rounded px-3 text-xs font-medium text-[#6b7481] hover:bg-[#eceef1]">
-                  Xóa bộ lọc
-                </button>
-              </div>
-            )}
           </header>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6e7e9] px-4 py-2.5 sm:px-5">
@@ -304,11 +307,12 @@ export default function FundTransactions() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full min-w-[1050px] border-separate border-spacing-0 text-left text-[11px] text-[#333b48]">
+            <table className="w-full min-w-[1160px] border-separate border-spacing-0 text-left text-[11px] text-[#333b48]">
               <thead className="sticky top-0 z-20 bg-[#f6f6f4] text-[10px] font-bold uppercase tracking-[0.035em] text-[#596273] shadow-[0_1px_0_#dfe1e3]">
                 <tr>
                   <th className="w-10 px-3 py-2.5"><input aria-label="Chọn tất cả giao dịch" type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></th>
                   <th className="w-[82px] px-2 py-2.5">Số phiếu</th>
+                  <th className="w-[130px] px-2 py-2.5">Cơ sở</th>
                   <th className="w-[96px] px-2 py-2.5">Loại</th>
                   <th className="w-[215px] px-2 py-2.5">Tiêu đề</th>
                   <th className="w-[130px] px-2 py-2.5">Số tiền</th>
@@ -329,7 +333,8 @@ export default function FundTransactions() {
                       {rows.map((row) => (
                         <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
                           <td className="border-b border-[#e9eaec] px-3 py-2.5"><input aria-label={`Chọn phiếu ${row.id}`} type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></td>
-                          <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.invoiceCode}</td>
+                          <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.voucherCode}</td>
+                          <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.branch}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.kind}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5">
                             <button type="button" onClick={() => setDetail(row)} className="text-left font-medium text-[#39769e] hover:text-[#245d82] hover:underline">
@@ -361,12 +366,12 @@ export default function FundTransactions() {
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.creator}</td>
                           <td className="sticky right-0 border-b border-l border-[#e9eaec] bg-white px-2 py-1.5 text-center shadow-[-4px_0_8px_rgba(35,43,56,0.035)] group-hover/row:bg-[#f8f9fb]">
                             <div className="flex items-center justify-center gap-1">
-                              <ActionIcon label={`Xem phiếu ${row.invoiceCode}`} onClick={() => setDetail(row)}>
+                              <ActionIcon label={`Xem phiếu ${row.voucherCode}`} onClick={() => setDetail(row)}>
                                 <Eye className="h-3.5 w-3.5" />
                               </ActionIcon>
                               {row.status === "Chờ xác nhận" && (
                                 <ActionIcon
-                                  label={row.canEdit ? `Sửa phiếu ${row.invoiceCode}` : "Bạn không có quyền sửa phiếu này"}
+                                  label={row.canEdit ? `Sửa phiếu ${row.voucherCode}` : "Bạn không có quyền sửa phiếu này"}
                                   onClick={() => setEditTarget(row)}
                                   disabled={!row.canEdit}
                                 >
@@ -375,7 +380,7 @@ export default function FundTransactions() {
                               )}
                               {row.status === "Chờ xác nhận" && (
                                 <ActionIcon
-                                  label={row.canDelete ? `Xóa phiếu ${row.invoiceCode}` : "Bạn không có quyền xóa phiếu này"}
+                                  label={row.canDelete ? `Xóa phiếu ${row.voucherCode}` : "Bạn không có quyền xóa phiếu này"}
                                   onClick={() => setDeleteTarget(row)}
                                   danger
                                   disabled={!row.canDelete}
@@ -392,7 +397,7 @@ export default function FundTransactions() {
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="px-6 py-16 text-center">
+                    <td colSpan={11} className="px-6 py-16 text-center">
                       <div className="mx-auto flex max-w-xs flex-col items-center">
                         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#f0f1f3] text-[#8b929d]"><Search className="h-4 w-4" /></div>
                         <p className="text-sm font-semibold text-[#475164]">
@@ -436,12 +441,26 @@ export default function FundTransactions() {
         </section>
       </div>
 
+      <FundTransactionFilterDrawer
+        open={showFilters}
+        value={draftFilters}
+        locations={locationOptions}
+        funds={fundOptions}
+        onChange={setDraftFilters}
+        onReset={() => setDraftFilters({ locationId: "", kind: "", fundId: "" })}
+        onApply={() => {
+          setFilters(draftFilters);
+          setShowFilters(false);
+        }}
+        onClose={() => setShowFilters(false)}
+      />
+
       {(detail || showCreate) && (
         <div className="fund-transactions-page fixed inset-0 z-[100] flex items-center justify-center bg-[#1e2838]/35 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetail(null); setShowCreate(false); } }}>
           <section role="dialog" aria-modal="true" aria-label={detail ? "Chi tiết giao dịch" : "Thêm giao dịch"} className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
               <div>
-                <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Hóa đơn ${detail.invoiceCode} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
+                <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Phiếu ${detail.voucherCode} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
                 <p className="mt-1 text-xs text-[#78818d]">{detail ? "Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn." : "Tạo phiếu thủ công sẽ được bổ sung sau."}</p>
               </div>
               <button type="button" aria-label="Đóng" onClick={() => { setDetail(null); setShowCreate(false); }} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
@@ -534,7 +553,7 @@ function FundGroup({ name, summary, children }: { name: string; summary: string;
     <>
       <tr className="bg-[#f5f5f2]">
         <td colSpan={4} className="border-b border-[#e2e3e3] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.045em] text-[#444e5d]">{name}</td>
-        <td colSpan={6} className="whitespace-nowrap border-b border-[#e2e3e3] px-2 py-2 text-[13px] font-semibold tabular-nums text-[#374151]">{summary}</td>
+        <td colSpan={7} className="whitespace-nowrap border-b border-[#e2e3e3] px-2 py-2 text-[13px] font-semibold tabular-nums text-[#374151]">{summary}</td>
       </tr>
       {children}
     </>
