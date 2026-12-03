@@ -91,6 +91,12 @@
 }
 
 @layer utilities {
+  .fund-transactions-page,
+  .fund-transactions-page *:not(svg) {
+    font-family: 'Roboto', Helvetica, Arial, sans-serif !important;
+    font-size: 13px !important;
+  }
+
   /* The customers table keeps the three identity columns at their legacy size.
      All other columns intentionally share one readable Roboto size. */
   .customers-table .standard-customer-font,

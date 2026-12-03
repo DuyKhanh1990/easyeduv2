@@ -117,7 +117,7 @@ export default function FundTransactions() {
 
   return (
     <DashboardLayout fullscreen>
-      <div className="flex h-full min-h-0 flex-col bg-[#f2f3f5] p-3 sm:p-5">
+      <div className="fund-transactions-page flex h-full min-h-0 flex-col bg-[#f2f3f5] p-3 sm:p-5">
         <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[#d9dce1] bg-[#fffefa] shadow-[0_2px_8px_rgba(43,52,65,0.07)]">
           <header className="flex flex-col gap-3 border-b border-[#e6e7e9] px-4 py-3 sm:px-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -285,7 +285,7 @@ export default function FundTransactions() {
                                 type="button"
                                 onClick={() => setConfirmTarget(row)}
                                 disabled={confirmMutation.isPending}
-                                className="inline-flex items-center gap-1 rounded bg-[#d43b70] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#bd2d5f] disabled:opacity-60"
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#d43b70] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#bd2d5f] disabled:opacity-60"
                               >
                                 <Clock3 className="h-3 w-3" />
                                 {row.status}
