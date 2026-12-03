@@ -136,6 +136,7 @@ const legacyScoreConversionRuleSchema = z.object({
 const scoreConversionTemplateBaseSchema = z.object({
   typeKey: z.enum(SCORE_CONVERSION_TYPE_KEYS),
   typeName: z.string().trim().min(1).max(100),
+  scaleConfigVersion: z.literal(1).optional(),
   sections: z.array(scoreConversionSectionSchema).min(1).max(20),
   overallRule: scoreConversionRuleSchema,
 });
@@ -219,6 +220,23 @@ export const legacyScoreConversionTemplateSchema = z.object({
 export type ScoreConversionTemplateInput = z.infer<typeof scoreConversionTemplateInputSchema>;
 export type ScoreConversionTemplate = z.infer<typeof scoreConversionTemplateSchema>;
 export type ScoreConversionTypeKey = typeof SCORE_CONVERSION_TYPE_KEYS[number];
+
+export function normalizeLegacyCustomScoreConversionTemplate(
+  template: ScoreConversionTemplate,
+): ScoreConversionTemplate {
+  if (template.typeKey !== "custom" || template.scaleConfigVersion === 1) return template;
+
+  return {
+    ...template,
+    scaleConfigVersion: 1,
+    sections: template.sections.map((section) => {
+      if (section.mappings.length === 0) return section;
+      const mappedMaximum = Math.max(...section.mappings.map((mapping) => mapping.convertedScore));
+      if (mappedMaximum <= section.convertedMinScore) return section;
+      return { ...section, convertedMaxScore: mappedMaximum };
+    }),
+  };
+}
 
 const SCORE_RANGE_EPSILON = 1e-8;
 

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db";
 import {
+  normalizeLegacyCustomScoreConversionTemplate,
   parseScoreConversionTemplatesJson,
   hasFullRawScoreCoverageForEverySection,
   scoreConversionTemplateInputSchema,
@@ -120,7 +121,7 @@ async function readScoreConversionTemplates(): Promise<ScoreConversionTemplate[]
     .where(eq(systemSettings.key, SCORE_CONVERSION_SETTINGS_KEY))
     .limit(1);
   if (!row) return [];
-  return parseScoreConversionTemplates(row.value);
+  return parseScoreConversionTemplates(row.value).map(normalizeLegacyCustomScoreConversionTemplate);
 }
 
 async function mutateScoreConversionTemplates(
@@ -210,7 +211,12 @@ async function readScoreSheetAssessments(): Promise<ScoreSheetAssessment[]> {
     .where(eq(systemSettings.key, SCORE_SHEET_ASSESSMENTS_SETTINGS_KEY))
     .limit(1);
   if (!row) return [];
-  return parseScoreSheetAssessments(row.value);
+  return parseScoreSheetAssessments(row.value).map((assessment) => ({
+    ...assessment,
+    conversionTemplateSnapshot: assessment.conversionTemplateSnapshot
+      ? normalizeLegacyCustomScoreConversionTemplate(assessment.conversionTemplateSnapshot)
+      : assessment.conversionTemplateSnapshot,
+  }));
 }
 
 type ScoreTemplateUsage = {

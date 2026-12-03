@@ -197,6 +197,7 @@ export function prepareScoreConversionTemplateForSave(
 ): ScoreConversionTemplateInput {
   return {
     ...draft,
+    scaleConfigVersion: 1,
     typeName: draft.typeName.trim(),
     sections: draft.sections.map((section) => ({
       ...section,
