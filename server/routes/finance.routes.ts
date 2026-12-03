@@ -28,8 +28,12 @@ import {
   students,
   classSessions,
   courseFeePackages,
+  financeFunds,
+  locations,
+  users,
 } from "@shared/schema";
 import { eq, asc, sql, and, isNotNull, gte, lte, inArray } from "drizzle-orm";
+import { getEffectivePermissions } from "../storage/permissions.storage";
 import { ensureVirtualAccount } from "../services/bidv/bidv-virtual-account.service";
 import { resolveInvoiceRecipientUserIds, sendInvoiceCreatedNotification, sendInvoicePaidNotification } from "../lib/invoice-notification";
 import {
@@ -521,6 +525,133 @@ function buildInvoiceHistoryBaseUnion(locSnippet: string, isSuperAdmin: boolean)
 }
 
 export function registerFinanceRoutes(app: Express): void {
+  const financeFundResource = "/finance-config#funds";
+  const fundInputSchema = z.object({
+    locationId: z.string().uuid(),
+    code: z.string().trim().min(1).max(80),
+    name: z.string().trim().min(1).max(255),
+    isActive: z.boolean().default(true),
+  }).strict();
+
+  const canAccessFundLocation = (req: any, locationId: string) =>
+    Boolean(req.isSuperAdmin || (req.allowedLocationIds ?? []).includes(locationId));
+
+  const getFundPermissions = (req: any) =>
+    getEffectivePermissions(req.roleIds ?? [], financeFundResource);
+
+  // Funds
+  app.get("/api/finance/funds", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canView && !permissions.canViewAll) {
+        return res.status(403).json({ message: "Bạn không có quyền xem danh sách quỹ." });
+      }
+      const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
+      if (!req.isSuperAdmin && allowedLocationIds.length === 0) return res.json([]);
+
+      const fundsQuery = db
+        .select({
+          id: financeFunds.id,
+          locationId: financeFunds.locationId,
+          locationName: locations.name,
+          code: financeFunds.code,
+          name: financeFunds.name,
+          isActive: financeFunds.isActive,
+          createdByName: sql<string | null>`COALESCE(${staff.fullName}, ${users.username})`,
+          createdAt: financeFunds.createdAt,
+          updatedAt: financeFunds.updatedAt,
+        })
+        .from(financeFunds)
+        .innerJoin(locations, eq(locations.id, financeFunds.locationId))
+        .leftJoin(staff, eq(staff.userId, financeFunds.createdBy))
+        .leftJoin(users, eq(users.id, financeFunds.createdBy));
+      const orderBy = [asc(locations.name), asc(financeFunds.code)];
+      const rows = req.isSuperAdmin
+        ? await fundsQuery.orderBy(...orderBy)
+        : await fundsQuery.where(inArray(financeFunds.locationId, allowedLocationIds)).orderBy(...orderBy);
+      res.json(rows);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/finance/funds", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canCreate) {
+        return res.status(403).json({ message: "Bạn không có quyền thêm quỹ." });
+      }
+      const parsed = fundInputSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Vui lòng nhập đầy đủ và đúng thông tin quỹ." });
+      const { locationId, code, name, isActive } = parsed.data;
+      if (!canAccessFundLocation(req, locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
+      }
+      const [location] = await db.select({ id: locations.id }).from(locations)
+        .where(eq(locations.id, locationId)).limit(1);
+      if (!location) return res.status(400).json({ message: "Cơ sở không tồn tại." });
+
+      const [created] = await db.insert(financeFunds).values({
+        locationId,
+        code,
+        name,
+        isActive,
+        createdBy: (req.user as any)?.id ?? null,
+      }).returning();
+      res.status(201).json(created);
+    } catch (err: any) {
+      if (err?.code === "23505") return res.status(409).json({ message: "Mã quỹ đã tồn tại tại cơ sở này." });
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.put("/api/finance/funds/:id", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canEdit) {
+        return res.status(403).json({ message: "Bạn không có quyền sửa quỹ." });
+      }
+      const parsed = fundInputSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Vui lòng nhập đầy đủ và đúng thông tin quỹ." });
+      const [existing] = await db.select().from(financeFunds)
+        .where(eq(financeFunds.id, req.params.id)).limit(1);
+      if (!existing) return res.status(404).json({ message: "Không tìm thấy quỹ." });
+      if (!canAccessFundLocation(req, existing.locationId) || !canAccessFundLocation(req, parsed.data.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
+      }
+      const [location] = await db.select({ id: locations.id }).from(locations)
+        .where(eq(locations.id, parsed.data.locationId)).limit(1);
+      if (!location) return res.status(400).json({ message: "Cơ sở không tồn tại." });
+      const [updated] = await db.update(financeFunds).set({
+        ...parsed.data,
+        updatedAt: new Date(),
+      }).where(eq(financeFunds.id, existing.id)).returning();
+      res.json(updated);
+    } catch (err: any) {
+      if (err?.code === "23505") return res.status(409).json({ message: "Mã quỹ đã tồn tại tại cơ sở này." });
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/finance/funds/:id", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canDelete) {
+        return res.status(403).json({ message: "Bạn không có quyền xoá quỹ." });
+      }
+      const [existing] = await db.select().from(financeFunds)
+        .where(eq(financeFunds.id, req.params.id)).limit(1);
+      if (!existing) return res.status(404).json({ message: "Không tìm thấy quỹ." });
+      if (!canAccessFundLocation(req, existing.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
+      }
+      await db.delete(financeFunds).where(eq(financeFunds.id, existing.id));
+      res.status(204).send();
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
   // Transaction Categories
   app.get("/api/finance/transaction-categories", async (req, res) => {
     try {

@@ -325,7 +325,8 @@ export const navigation: NavEntry[] = [
           { value: "promotions", name: "Khuyến mãi / Phụ thu" },
            { value: "categories", name: "Danh mục Thu Chi" },
            { value: "voucher", name: "Voucher" },
-           { value: "debt-reminder", name: "Nhắc công nợ" }
+           { value: "debt-reminder", name: "Nhắc công nợ" },
+           { value: "funds", name: "Quản lý quỹ" }
         ]
       }
     ]

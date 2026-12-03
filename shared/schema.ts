@@ -1527,6 +1527,32 @@ export type FinancePromotion = typeof financePromotions.$inferSelect;
 export type InsertFinancePromotion = z.infer<typeof insertFinancePromotionSchema>;
 
 // ==========================================
+// FINANCE - FUNDS
+// ==========================================
+export const financeFunds = pgTable("finance_funds", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  locationId: uuid("location_id").notNull().references(() => locations.id),
+  code: varchar("code", { length: 80 }).notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  locationCodeIdx: uniqueIndex("finance_funds_location_code_idx").on(table.locationId, table.code),
+  locationIdx: index("finance_funds_location_idx").on(table.locationId),
+}));
+
+export const insertFinanceFundSchema = createInsertSchema(financeFunds).omit({
+  id: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type FinanceFund = typeof financeFunds.$inferSelect;
+export type InsertFinanceFund = z.infer<typeof insertFinanceFundSchema>;
+
+// ==========================================
 // FINANCE - VOUCHERS
 // ==========================================
 export const financeVouchers = pgTable("finance_vouchers", {

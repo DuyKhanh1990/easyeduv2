@@ -2106,6 +2106,7 @@ const PERM_DESCRIPTIONS: Record<string, string> = {
   "/finance-config#promotions": "Xem: nhân sự có quyền xem danh sách khuyến mãi / phụ thu. Xem all: nhân sự có quyền xem tất cả. Thêm / Sửa / Xoá: nhân sự có quyền thêm mới, chỉnh sửa và xoá chương trình khuyến mãi và khoản phụ thu.",
   "/finance-config#categories": "Xem: nhân sự có quyền xem danh mục thu chi. Xem all: nhân sự có quyền xem tất cả. Thêm / Sửa / Xoá: nhân sự có quyền thêm mới, chỉnh sửa và xoá danh mục thu và chi trong hệ thống tài chính.",
   "/finance-config#voucher": "Xem: nhân sự có quyền xem cấu hình voucher. Xem all: nhân sự có quyền xem tất cả cấu hình voucher.",
+  "/finance-config#funds": "Xem: nhân sự có quyền xem danh sách quỹ tại các cơ sở được giao. Xem all: xem toàn bộ quỹ trong phạm vi cơ sở được giao. Thêm / Sửa / Xoá: quản lý quỹ.",
   // SETTING
   "/settings#locations": "Xem: nhân sự có quyền xem danh sách cơ sở. Xem all: nhân sự có quyền xem tất cả. Thêm / Sửa / Xoá: quản trị viên có quyền thêm mới, chỉnh sửa và xoá thông tin cơ sở.",
   "/settings#departments": "Xem: nhân sự có quyền xem danh sách phòng ban và vai trò. Xem all: nhân sự có quyền xem tất cả. Thêm / Sửa / Xoá: quản trị viên có quyền thêm mới, chỉnh sửa và xoá phòng ban và vai trò nhân sự.",
@@ -2205,6 +2206,7 @@ const PERM_DESCRIPTIONS_EN: Record<string, string> = {
   "/finance-config#promotions": "View: view promotions and surcharges. View All: view all items. Create / Edit / Delete: manage promotions and surcharges.",
   "/finance-config#categories": "View: view income and expense categories. View All: view all categories. Create / Edit / Delete: manage finance categories.",
   "/finance-config#voucher": "View: view voucher settings. View All: view all voucher settings.",
+  "/finance-config#funds": "View: view funds at assigned branches. View All: view all funds within assigned branches. Create / Edit / Delete: manage funds.",
   "/settings#locations": "View: view branches. View All: view all branches. Create / Edit / Delete: administrators can manage branch information.",
   "/settings#departments": "View: view departments and roles. View All: view all departments and roles. Create / Edit / Delete: administrators can manage departments and staff roles.",
   "/settings#system": "View: view system settings. View All: view all settings. Create / Edit / Delete: administrators can manage system configuration values.",

@@ -24,7 +24,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/hooks/use-language";
-import type { FinanceTransactionCategory, FinancePromotion, FinanceVoucher } from "@shared/schema";
+import type { FinanceTransactionCategory, FinancePromotion, FinanceVoucher, Location } from "@shared/schema";
 import { FinancePromotionDialog } from "./components/FinancePromotionDialog";
 
 type ConfigTabPerm = { canAdd: boolean; canEdit: boolean; canDelete: boolean };
@@ -41,6 +41,7 @@ const FINANCE_TABS = [
   { value: "categories", labelKey: "financeConfig.tab.categories" },
   { value: "voucher", labelKey: "financeConfig.tab.voucher" },
   { value: "debt-reminder", labelKey: "financeConfig.tab.debtReminder" },
+  { value: "funds", labelKey: "financeConfig.tab.funds" },
 ];
 
 function buildTabPerm(data: import("@/hooks/use-my-permissions").MyPermissionsResult | null | undefined, tabValue: string): ConfigTabPerm {
@@ -137,6 +138,12 @@ export default function FinanceConfig() {
           {isSubTabVisible(FINANCE_CONFIG_HREF, "debt-reminder") && canViewTab(myPerms, "debt-reminder") && (
             <TabsContent value="debt-reminder" className="mt-4">
               <DebtReminderTab />
+            </TabsContent>
+          )}
+
+          {isSubTabVisible(FINANCE_CONFIG_HREF, "funds") && canViewTab(myPerms, "funds") && (
+            <TabsContent value="funds" className="mt-4">
+              <FundsTab perm={buildTabPerm(myPerms, "funds")} />
             </TabsContent>
           )}
         </Tabs>
@@ -1562,5 +1569,285 @@ function DebtReminderTab() {
         </Button>
       </div>
     </div>
+  );
+}
+
+type FinanceFundRow = {
+  id: string;
+  locationId: string;
+  locationName: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+  createdByName: string | null;
+};
+
+type FinanceFundForm = Omit<FinanceFundRow, "id" | "locationName" | "createdByName">;
+
+const emptyFundForm: FinanceFundForm = {
+  locationId: "",
+  code: "",
+  name: "",
+  isActive: true,
+};
+
+function FundsTab({ perm }: { perm: ConfigTabPerm }) {
+  const { t } = useLanguage();
+  const { toast } = useToast();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingFund, setEditingFund] = useState<FinanceFundRow | null>(null);
+  const [form, setForm] = useState<FinanceFundForm>(emptyFundForm);
+  const canAdd = perm.canAdd;
+  const canEdit = perm.canEdit;
+  const canDelete = perm.canDelete;
+
+  const { data: funds = [], isLoading } = useQuery<FinanceFundRow[]>({
+    queryKey: ["/api/finance/funds"],
+  });
+  const { data: locations = [] } = useQuery<Location[]>({
+    queryKey: ["/api/locations"],
+  });
+
+  const closeDialog = (force = false) => {
+    if (!force && (createMutation.isPending || updateMutation.isPending)) return;
+    setDialogOpen(false);
+    setEditingFund(null);
+    setForm(emptyFundForm);
+  };
+
+  const createMutation = useMutation({
+    mutationFn: (data: FinanceFundForm) => apiRequest("POST", "/api/finance/funds", data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
+      closeDialog(true);
+      toast({ title: t("financeConfig.fundAdded") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: FinanceFundForm }) =>
+      apiRequest("PUT", `/api/finance/funds/${id}`, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
+      closeDialog(true);
+      toast({ title: t("financeConfig.fundUpdated") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/finance/funds/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
+      toast({ title: t("financeConfig.fundDeleted") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const openCreate = () => {
+    setEditingFund(null);
+    setForm({ ...emptyFundForm, locationId: locations[0]?.id ?? "" });
+    setDialogOpen(true);
+  };
+
+  const openEdit = (fund: FinanceFundRow) => {
+    setEditingFund(fund);
+    setForm({
+      locationId: fund.locationId,
+      code: fund.code,
+      name: fund.name,
+      isActive: fund.isActive,
+    });
+    setDialogOpen(true);
+  };
+
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+  const canSave = Boolean(form.locationId && form.code.trim() && form.name.trim()) && !isSaving;
+
+  const handleSave = () => {
+    if (!canSave) return;
+    const payload = { ...form, code: form.code.trim(), name: form.name.trim() };
+    if (editingFund) updateMutation.mutate({ id: editingFund.id, data: payload });
+    else createMutation.mutate(payload);
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle className="text-base">{t("financeConfig.tab.funds")}</CardTitle>
+          {canAdd && (
+            <Button size="sm" onClick={openCreate} data-testid="button-add-finance-fund">
+              <Plus className="mr-1 h-4 w-4" />
+              {t("financeConfig.addNew")}
+            </Button>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <div className="flex justify-center py-12">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : funds.length === 0 ? (
+          <div className="py-12 text-center text-sm text-muted-foreground">
+            {t("financeConfig.noData")}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="bg-muted/50 text-left">
+                <tr>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.code")}</th>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.fundName")}</th>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.location")}</th>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.status")}</th>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.createdBy")}</th>
+                  <th className="px-4 py-3 text-right font-medium">{t("financeConfig.management")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {funds.map((fund) => (
+                  <tr key={fund.id} className="hover:bg-muted/30" data-testid={`finance-fund-row-${fund.id}`}>
+                    <td className="px-4 py-3 font-mono">{fund.code}</td>
+                    <td className="px-4 py-3 font-medium">{fund.name}</td>
+                    <td className="px-4 py-3">{fund.locationName}</td>
+                    <td className="px-4 py-3">
+                      <Badge className={fund.isActive
+                        ? "bg-green-100 text-green-700 hover:bg-green-100"
+                        : "bg-muted text-muted-foreground hover:bg-muted"}>
+                        {fund.isActive ? t("financeConfig.active") : t("financeConfig.inactive")}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">{fund.createdByName || "—"}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1">
+                        {canEdit && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            aria-label={t("financeConfig.editFund", { code: fund.code })}
+                            onClick={() => openEdit(fund)}
+                            data-testid={`button-edit-finance-fund-${fund.id}`}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {canDelete && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 hover:text-destructive"
+                            aria-label={t("financeConfig.deleteFund", { code: fund.code })}
+                            onClick={() => {
+                              if (window.confirm(t("financeConfig.confirmDeleteFund", { code: fund.code }))) {
+                                deleteMutation.mutate(fund.id);
+                              }
+                            }}
+                            disabled={deleteMutation.isPending}
+                            data-testid={`button-delete-finance-fund-${fund.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+
+      <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) closeDialog(); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {editingFund ? t("financeConfig.editFundTitle") : t("financeConfig.addFundTitle")}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">
+                {t("financeConfig.location")} <span className="text-destructive">*</span>
+              </label>
+              <Select
+                value={form.locationId}
+                onValueChange={(locationId) => setForm((current) => ({ ...current, locationId }))}
+              >
+                <SelectTrigger data-testid="select-finance-fund-location">
+                  <SelectValue placeholder={t("financeConfig.selectLocation")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {locations.map((location) => (
+                    <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">
+                {t("financeConfig.fundCode")} <span className="text-destructive">*</span>
+              </label>
+              <Input
+                value={form.code}
+                onChange={(event) => setForm((current) => ({ ...current, code: event.target.value }))}
+                maxLength={80}
+                data-testid="input-finance-fund-code"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">
+                {t("financeConfig.fundName")} <span className="text-destructive">*</span>
+              </label>
+              <Input
+                value={form.name}
+                onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+                maxLength={255}
+                data-testid="input-finance-fund-name"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">
+                {t("financeConfig.status")} <span className="text-destructive">*</span>
+              </label>
+              <Select
+                value={form.isActive ? "active" : "inactive"}
+                onValueChange={(value) => setForm((current) => ({ ...current, isActive: value === "active" }))}
+              >
+                <SelectTrigger data-testid="select-finance-fund-status"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">{t("financeConfig.active")}</SelectItem>
+                  <SelectItem value="inactive">{t("financeConfig.inactive")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => closeDialog()} disabled={isSaving}>
+              {t("financeConfig.cancel")}
+            </Button>
+            <Button onClick={handleSave} disabled={!canSave} data-testid="button-save-finance-fund">
+              {isSaving ? t("financeConfig.saving") : t("financeConfig.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
   );
 }
