@@ -422,7 +422,7 @@ export default function FundTransactions() {
             <div className="px-5 py-5">
               <h2 id="fund-confirm-title" className="text-base font-bold text-[#2d394c]">Xác nhận giao dịch quỹ?</h2>
               <p className="mt-2 text-sm leading-5 text-[#667080]">
-                Phiếu “{confirmTarget.title}” sẽ chuyển sang Đã xác nhận. Trạng thái hóa đơn sẽ không thay đổi.
+                Phiếu “{confirmTarget.title}” sẽ chuyển sang Đã xác nhận.
               </p>
               <p className="mt-3 text-xs text-[#78818d]">
                 {confirmTarget.fundCode} · {confirmTarget.fund} · {money(confirmTarget.amount)}
