@@ -89,7 +89,7 @@ export default function FundTransactions() {
       && (statusTab === "Tất cả" || row.status === statusTab)
       && (branch === "Tất cả cơ sở" || row.branch === branch)
       && (type === "Tất cả loại" || row.kind === type);
-  }), [search, statusTab, branch, type]);
+  }), [transactions, search, statusTab, branch, type]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const pageRows = useMemo(
