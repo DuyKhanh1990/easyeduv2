@@ -1564,6 +1564,7 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
   fundId: uuid("fund_id").notNull().references(() => financeFunds.id, { onDelete: "restrict" }),
   locationId: uuid("location_id").notNull().references(() => locations.id),
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  invoiceScheduleId: uuid("invoice_schedule_id").references(() => invoicePaymentSchedule.id, { onDelete: "restrict" }),
   invoiceCode: varchar("invoice_code", { length: 50 }),
   kind: varchar("kind", { length: 20 }).notNull(),
   title: text("title").notNull(),
@@ -1577,7 +1578,12 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
   confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
   confirmedAt: timestamp("confirmed_at"),
 }, (table) => ({
-  invoiceUniqueIdx: uniqueIndex("finance_fund_transactions_invoice_id_unique").on(table.invoiceId),
+  standaloneInvoiceUniqueIdx: uniqueIndex("finance_fund_transactions_standalone_invoice_unique")
+    .on(table.invoiceId)
+    .where(sql`${table.invoiceScheduleId} IS NULL`),
+  invoiceScheduleUniqueIdx: uniqueIndex("finance_fund_transactions_invoice_schedule_unique")
+    .on(table.invoiceScheduleId)
+    .where(sql`${table.invoiceScheduleId} IS NOT NULL`),
   fundStatusCreatedAtIdx: index("finance_fund_transactions_fund_status_created_at_idx")
     .on(table.fundId, table.status, table.createdAt),
   locationCreatedAtIdx: index("finance_fund_transactions_location_created_at_idx")

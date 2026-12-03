@@ -95,12 +95,13 @@ export function ScheduleProgressPopover({
       counterAccount,
       paymentMethod,
       appliedBankAccount,
+      fundId,
     }: {
       scheduleId: string;
       status: string;
     } & Partial<InvoicePaymentStatusDetails>) =>
       apiRequest("PATCH", `/api/finance/invoice-schedules/${scheduleId}/status`, {
-        status, account, counterAccount, paymentMethod, appliedBankAccount,
+        status, account, counterAccount, paymentMethod, appliedBankAccount, fundId,
       }),
     onSuccess: invalidate,
   });
@@ -448,14 +449,16 @@ export function ScheduleProgressPopover({
                             disabled={allowedStatusTargets.length === 0 || isStatusPending}
                             onChange={(e) => {
                                 const status = e.target.value;
-                                if (sch.status === "unpaid" && (status === "paid" || status === "confirmed")) {
+                                if (status === "confirmed" && sch.status !== "confirmed") {
+                                  setPaymentStatusTarget(sch.isSynthetic
+                                    ? { kind: "invoice", status, requirePaymentMethod: sch.status === "unpaid" }
+                                    : { kind: "schedule", scheduleId: sch.id, status, requirePaymentMethod: sch.status === "unpaid" });
+                                  return;
+                                }
+                                if (sch.status === "unpaid" && status === "paid") {
                                   setPaymentStatusTarget(sch.isSynthetic
                                     ? { kind: "invoice", status, requirePaymentMethod: true }
                                     : { kind: "schedule", scheduleId: sch.id, status, requirePaymentMethod: true });
-                                  return;
-                                }
-                                if (sch.isSynthetic && status === "confirmed" && sch.status !== "confirmed") {
-                                  setPaymentStatusTarget({ kind: "invoice", status, requirePaymentMethod: false });
                                   return;
                                 }
                                 if ((sch.status === "paid" || sch.status === "confirmed") && status === "unpaid") {
@@ -538,10 +541,14 @@ export function ScheduleProgressPopover({
         title="Thông tin thanh toán"
         initialAccount={inv.account}
         initialCounterAccount={inv.counterAccount}
-        initialPaymentMethod={inv.paymentMethod}
+        initialPaymentMethod={paymentStatusTarget?.kind === "schedule"
+          ? schedules.find(schedule => schedule.id === paymentStatusTarget.scheduleId)?.paymentMethod
+          : inv.paymentMethod}
         locationId={inv.locationId}
-        showFund={paymentStatusTarget?.kind === "invoice" && paymentStatusTarget.status === "confirmed"}
-        initialFundId={inv.fundId}
+        showFund={paymentStatusTarget?.status === "confirmed"}
+        initialFundId={paymentStatusTarget?.kind === "schedule"
+          ? schedules.find(schedule => schedule.id === paymentStatusTarget.scheduleId)?.fundId
+          : inv.fundId}
         requirePaymentMethod={paymentStatusTarget?.requirePaymentMethod ?? false}
         initialAppliedBankAccount={paymentStatusTarget?.kind === "schedule"
           ? schedules.find(schedule => schedule.id === paymentStatusTarget.scheduleId)?.appliedBankAccount

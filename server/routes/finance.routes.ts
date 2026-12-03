@@ -2300,19 +2300,51 @@ export function registerFinanceRoutes(app: Express): void {
         ? req.body.paymentMethod.trim()
         : "";
       const startsPayment = scheduleBefore.status === "unpaid" && isPaidInvoiceStatus(status);
+      const entersConfirmed = status === "confirmed" && scheduleBefore.status !== "confirmed";
       const allowedPaymentMethods = new Set(["cash", "transfer", "deposit_wallet", "card", "installment"]);
       if (startsPayment && !allowedPaymentMethods.has(paymentMethod)) {
         return res.status(400).json({ message: "Vui lòng chọn hình thức thanh toán." });
+      }
+      const requestedFundId = typeof req.body?.fundId === "string" ? req.body.fundId.trim() : "";
+      let selectedFundId: string | undefined;
+      if (entersConfirmed && requestedFundId) {
+        const parsedFundId = z.string().uuid().safeParse(requestedFundId);
+        if (!parsedFundId.success) return res.status(400).json({ message: "Quỹ không hợp lệ." });
+        const [fund] = await db.select({
+          id: financeFunds.id,
+          locationId: financeFunds.locationId,
+          isActive: financeFunds.isActive,
+        }).from(financeFunds).where(eq(financeFunds.id, parsedFundId.data)).limit(1);
+        if (!fund || !fund.isActive || fund.locationId !== invoice.locationId) {
+          return res.status(400).json({ message: "Quỹ không hoạt động hoặc không thuộc cơ sở của hóa đơn." });
+        }
+        if (!req.isSuperAdmin && !(req.allowedLocationIds ?? []).includes(fund.locationId)) {
+          return res.status(403).json({ message: "Bạn không có quyền sử dụng quỹ tại cơ sở này." });
+        }
+        selectedFundId = fund.id;
+        const [existingFundTransaction] = await db.select({
+          fundId: financeFundTransactions.fundId,
+          status: financeFundTransactions.status,
+        }).from(financeFundTransactions)
+          .where(eq(financeFundTransactions.invoiceScheduleId, scheduleBefore.id))
+          .limit(1);
+        if (existingFundTransaction?.status === "confirmed" && existingFundTransaction.fundId !== selectedFundId) {
+          return res.status(409).json({ message: "Phiếu quỹ của đợt này đã được xác nhận; không thể chuyển sang quỹ khác." });
+        }
       }
       const hasAppliedBankAccount = Object.prototype.hasOwnProperty.call(req.body ?? {}, "appliedBankAccount");
       const parsedBankAccount = hasAppliedBankAccount
         ? invoiceStatusBankAccountSchema.safeParse(req.body.appliedBankAccount)
         : undefined;
-      if (startsPayment && parsedBankAccount && !parsedBankAccount.success) {
+      if ((startsPayment || entersConfirmed) && parsedBankAccount && !parsedBankAccount.success) {
         return res.status(400).json({ message: "Thông tin ngân hàng không hợp lệ." });
       }
-      const paymentDetails = startsPayment ? {
-        paymentMethod,
+      const paymentDetails = startsPayment || entersConfirmed ? {
+        paymentMethod: startsPayment
+          ? paymentMethod
+          : (typeof req.body?.paymentMethod === "string" && req.body.paymentMethod.trim()
+            ? req.body.paymentMethod.trim()
+            : undefined),
         account: Object.prototype.hasOwnProperty.call(req.body ?? {}, "account")
           ? (typeof req.body.account === "string" ? (req.body.account.trim() || null) : null)
           : undefined,
@@ -2340,6 +2372,49 @@ export function registerFinanceRoutes(app: Express): void {
       }
 
       const updated = await storage.updateInvoiceScheduleStatus(req.params.id, status, userId, paymentDetails);
+
+      if (entersConfirmed && selectedFundId && invoice.locationId) {
+        const invoiceCode = invoice.code?.trim() || invoice.id.slice(0, 8).toUpperCase();
+        const kind = invoice.type === "Thu" ? "Nhập quỹ" : "Xuất quỹ";
+        const installmentLabel = scheduleBefore.label?.trim() || scheduleBefore.code?.trim() || "đợt thanh toán";
+        const title = `${kind} từ hóa đơn phiếu ${invoice.type === "Thu" ? "thu" : "chi"}: ${invoiceCode} - ${installmentLabel}`;
+        const [existingFundTransaction] = await db.select({
+          id: financeFundTransactions.id,
+          status: financeFundTransactions.status,
+          fundId: financeFundTransactions.fundId,
+        }).from(financeFundTransactions)
+          .where(eq(financeFundTransactions.invoiceScheduleId, scheduleBefore.id))
+          .limit(1);
+        if (existingFundTransaction?.status !== "confirmed") {
+          await db.insert(financeFundTransactions).values({
+            fundId: selectedFundId,
+            locationId: invoice.locationId,
+            invoiceId: invoice.id,
+            invoiceScheduleId: scheduleBefore.id,
+            invoiceCode,
+            kind,
+            title,
+            description: title,
+            amount: scheduleBefore.amount ?? "0",
+            status: "pending",
+            createdBy: userId ?? null,
+          }).onConflictDoUpdate({
+            target: financeFundTransactions.invoiceScheduleId,
+            targetWhere: sql`${financeFundTransactions.invoiceScheduleId} IS NOT NULL`,
+            set: {
+              fundId: selectedFundId,
+              locationId: invoice.locationId,
+              invoiceCode,
+              kind,
+              title,
+              description: title,
+              amount: scheduleBefore.amount ?? "0",
+              updatedBy: userId ?? null,
+              updatedAt: new Date(),
+            },
+          });
+        }
+      }
 
       const schedulesAfterStatusChange = await db
         .select()
@@ -2763,6 +2838,7 @@ export function registerFinanceRoutes(app: Express): void {
           createdBy: userId ?? null,
         }).onConflictDoUpdate({
           target: financeFundTransactions.invoiceId,
+          targetWhere: sql`${financeFundTransactions.invoiceScheduleId} IS NULL`,
           set: {
             fundId: selectedFundId,
             locationId: updated.locationId,

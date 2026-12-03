@@ -25,8 +25,10 @@ export function ScheduleStatusDropdown({
   updateStatusMutation,
   initialAccount,
   initialCounterAccount,
+  initialPaymentMethod,
   locationId,
   initialAppliedBankAccount,
+  initialFundId,
 }: {
   scheduleId: string;
   currentStatus: string;
@@ -34,8 +36,10 @@ export function ScheduleStatusDropdown({
   updateStatusMutation: UpdateStatusMutation;
   initialAccount?: string | null;
   initialCounterAccount?: string | null;
+  initialPaymentMethod?: string | null;
   locationId?: string | null;
   initialAppliedBankAccount?: InvoicePaymentStatusDetails["appliedBankAccount"];
+  initialFundId?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [quickPaymentOpen, setQuickPaymentOpen] = useState(false);
@@ -51,7 +55,10 @@ export function ScheduleStatusDropdown({
 
   const selectStatus = (status: string) => {
     setOpen(false);
-    if (currentStatus === "unpaid" && (status === "paid" || status === "confirmed")) {
+    if (
+      (currentStatus === "unpaid" && (status === "paid" || status === "confirmed"))
+      || (status === "confirmed" && currentStatus !== "confirmed")
+    ) {
       setPendingStatus(status);
       setQuickPaymentOpen(true);
       return;
@@ -108,8 +115,12 @@ export function ScheduleStatusDropdown({
         title="Thông tin thanh toán đợt"
         initialAccount={initialAccount}
         initialCounterAccount={initialCounterAccount}
+        initialPaymentMethod={initialPaymentMethod}
         locationId={locationId}
         initialAppliedBankAccount={initialAppliedBankAccount}
+        initialFundId={initialFundId}
+        showFund={pendingStatus === "confirmed"}
+        requirePaymentMethod={currentStatus === "unpaid"}
         onConfirm={details => {
           if (!pendingStatus) return;
           updateStatusMutation.mutate(

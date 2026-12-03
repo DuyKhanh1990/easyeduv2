@@ -2,7 +2,7 @@ import { alias } from "drizzle-orm/pg-core";
 import {
   db, eq, and, or, asc, desc, inArray, sql, ilike, gte, lte, isNotNull, isNull,
   financeTransactionCategories, financePromotions,
-  financeVouchers, financeVoucherUsages, financeFunds,
+  financeVouchers, financeVoucherUsages, financeFunds, financeFundTransactions,
   invoices, invoiceItems, invoicePaymentSchedule, invoiceCommissions,
   invoicePrintTemplates,
   students, locations, staff, crmRelationships,
@@ -1395,12 +1395,16 @@ export async function getInvoices(filters: {
         createdByName: scheduleCreatorStaff.fullName,
         paidByName: schedulePaidByStaff.fullName,
         updatedByName: scheduleUpdaterStaff.fullName,
+        fundId: financeFundTransactions.fundId,
+        fundName: financeFunds.name,
       })
       .from(invoicePaymentSchedule)
       .innerJoin(invoices, eq(invoicePaymentSchedule.invoiceId, invoices.id))
       .leftJoin(scheduleCreatorStaff, eq(invoicePaymentSchedule.createdBy, scheduleCreatorStaff.userId))
       .leftJoin(schedulePaidByStaff, eq(invoicePaymentSchedule.paidBy, schedulePaidByStaff.userId))
       .leftJoin(scheduleUpdaterStaff, eq(invoicePaymentSchedule.updatedBy, scheduleUpdaterStaff.userId))
+      .leftJoin(financeFundTransactions, eq(financeFundTransactions.invoiceScheduleId, invoicePaymentSchedule.id))
+      .leftJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
       .where(and(
         inArray(invoicePaymentSchedule.invoiceId, invoiceIds),
         ...(f.invoiceVisibilityScopes
@@ -2031,11 +2035,15 @@ export async function getInvoice(id: string): Promise<any | undefined> {
       createdByName: scheduleCreatorStaff.fullName,
       paidByName: schedulePaidByStaff.fullName,
       updatedByName: scheduleUpdaterStaff.fullName,
+      fundId: financeFundTransactions.fundId,
+      fundName: financeFunds.name,
     })
       .from(invoicePaymentSchedule)
       .leftJoin(scheduleCreatorStaff, eq(invoicePaymentSchedule.createdBy, scheduleCreatorStaff.userId))
       .leftJoin(schedulePaidByStaff, eq(invoicePaymentSchedule.paidBy, schedulePaidByStaff.userId))
       .leftJoin(scheduleUpdaterStaff, eq(invoicePaymentSchedule.updatedBy, scheduleUpdaterStaff.userId))
+      .leftJoin(financeFundTransactions, eq(financeFundTransactions.invoiceScheduleId, invoicePaymentSchedule.id))
+      .leftJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
       .where(eq(invoicePaymentSchedule.invoiceId, id))
       .orderBy(asc(invoicePaymentSchedule.sortOrder)),
     db.select({ staffId: invoiceCommissions.staffId, staffCode: commStaff2.code, staffName: commStaff2.fullName, percentage: invoiceCommissions.percentage })
@@ -2596,11 +2604,15 @@ export async function getInvoicePaymentSchedules(invoiceId: string): Promise<any
       createdByName: scheduleCreatorStaff.fullName,
       paidByName: schedulePaidByStaff.fullName,
       updatedByName: scheduleUpdaterStaff.fullName,
+      fundId: financeFundTransactions.fundId,
+      fundName: financeFunds.name,
     })
     .from(invoicePaymentSchedule)
     .leftJoin(scheduleCreatorStaff, eq(invoicePaymentSchedule.createdBy, scheduleCreatorStaff.userId))
     .leftJoin(schedulePaidByStaff, eq(invoicePaymentSchedule.paidBy, schedulePaidByStaff.userId))
     .leftJoin(scheduleUpdaterStaff, eq(invoicePaymentSchedule.updatedBy, scheduleUpdaterStaff.userId))
+    .leftJoin(financeFundTransactions, eq(financeFundTransactions.invoiceScheduleId, invoicePaymentSchedule.id))
+    .leftJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
     .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
     .orderBy(asc(invoicePaymentSchedule.sortOrder));
   return rows.map(({ schedule, ...names }) => ({ ...schedule, ...names }));

@@ -86,6 +86,8 @@ export interface ScheduleItem {
     bankAccount: string;
     accountHolder?: string;
   } | null;
+  fundId?: string | null;
+  fundName?: string | null;
   settleCode?: string | null;
   paidAt?: string | Date | null;
   paidByName?: string | null;
