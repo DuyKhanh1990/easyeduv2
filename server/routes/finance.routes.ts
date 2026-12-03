@@ -2674,11 +2674,10 @@ export function registerFinanceRoutes(app: Express): void {
         return res.status(400).json({ message: "Vui lòng chọn hình thức thanh toán." });
       }
       let selectedFundId: string | undefined;
-      if (entersConfirmed) {
-        const parsedFundId = z.string().uuid().safeParse(req.body?.fundId);
-        if (!parsedFundId.success) {
-          return res.status(400).json({ message: "Vui lòng chọn quỹ để ghi nhận giao dịch." });
-        }
+      const requestedFundId = typeof req.body?.fundId === "string" ? req.body.fundId.trim() : "";
+      if (entersConfirmed && requestedFundId) {
+        const parsedFundId = z.string().uuid().safeParse(requestedFundId);
+        if (!parsedFundId.success) return res.status(400).json({ message: "Quỹ không hợp lệ." });
         const [fund] = await db.select({
           id: financeFunds.id,
           locationId: financeFunds.locationId,

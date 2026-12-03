@@ -115,6 +115,14 @@ export function InvoicePaymentStatusDialog({
     }
   }, [open, initialAccount, initialCounterAccount, initialPaymentMethod, initialAppliedBankAccount, initialFundId]);
 
+  useEffect(() => {
+    if (!showFund || !open) return;
+    const currentFundId = fundId || initialFundId || "";
+    if (currentFundId && (fundsError || (!fundsLoading && !eligibleFunds.some(fund => fund.id === currentFundId)))) {
+      setFundId("");
+    }
+  }, [showFund, open, fundsError, fundsLoading, eligibleFunds, fundId, initialFundId]);
+
   const searchPlaceholder = lang === "en"
     ? "Search by account code or name..."
     : "Tìm theo mã hoặc tên tài khoản...";
@@ -213,11 +221,11 @@ export function InvoicePaymentStatusDialog({
           {showFund && (
             <div className="space-y-1.5">
               <label className="text-sm font-medium">
-                Quỹ <span className="text-destructive">*</span>
+                Quỹ <span className="text-muted-foreground font-normal">(không bắt buộc)</span>
               </label>
               <Select value={fundId} onValueChange={setFundId}>
                 <SelectTrigger className="h-10" data-testid="quick-payment-fund">
-                  <SelectValue placeholder="Chọn quỹ nhận tiền" />
+                  <SelectValue placeholder="Không chọn quỹ" />
                 </SelectTrigger>
                 <SelectContent>
                   {eligibleFunds.map(fund => (
@@ -228,11 +236,11 @@ export function InvoicePaymentStatusDialog({
                 </SelectContent>
               </Select>
               {fundsError ? (
-                <p className="text-xs text-destructive">Không tải được danh sách quỹ. Vui lòng thử lại.</p>
+                <p className="text-xs text-muted-foreground">Không tải được danh sách quỹ; vẫn có thể xác nhận mà không chọn quỹ.</p>
               ) : !locationId ? (
-                <p className="text-xs text-muted-foreground">Chỉ chọn quỹ khi hóa đơn thuộc cùng một cơ sở.</p>
+                <p className="text-xs text-muted-foreground">Chỉ chọn quỹ khi hóa đơn thuộc cùng một cơ sở; có thể xác nhận không chọn quỹ.</p>
               ) : !fundsLoading && eligibleFunds.length === 0 ? (
-                <p className="text-xs text-destructive">Cơ sở này chưa có quỹ đang hoạt động.</p>
+                <p className="text-xs text-muted-foreground">Cơ sở này chưa có quỹ đang hoạt động; vẫn có thể xác nhận không chọn quỹ.</p>
               ) : null}
             </div>
           )}
@@ -259,7 +267,7 @@ export function InvoicePaymentStatusDialog({
                 : null,
               fundId: showFund ? fundId || undefined : undefined,
             })}
-            disabled={(requirePaymentMethod && !paymentMethod) || (showFund && (!fundId || fundsLoading || fundsError)) || isPending}
+            disabled={(requirePaymentMethod && !paymentMethod) || isPending}
             data-testid="quick-payment-confirm"
           >
             {isPending ? t("finance.processing") : "Xác nhận"}
