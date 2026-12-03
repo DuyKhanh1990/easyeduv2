@@ -1566,6 +1566,7 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
   invoiceScheduleId: uuid("invoice_schedule_id").references(() => invoicePaymentSchedule.id, { onDelete: "restrict" }),
   invoiceCode: varchar("invoice_code", { length: 50 }),
+  recipientName: varchar("recipient_name", { length: 255 }),
   kind: varchar("kind", { length: 20 }).notNull(),
   title: text("title").notNull(),
   description: text("description"),

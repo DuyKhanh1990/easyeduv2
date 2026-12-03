@@ -533,6 +533,18 @@ export function registerFinanceRoutes(app: Express): void {
     name: z.string().trim().min(1).max(255),
     isActive: z.boolean().default(true),
   }).strict();
+  const fundTransactionUpdateSchema = z.object({
+    locationId: z.string().uuid(),
+    fundId: z.string().uuid(),
+    title: z.string().trim().min(1).max(1000),
+    amount: z.coerce.number().finite().positive(),
+    invoiceId: z.string().uuid().nullable(),
+    invoiceScheduleId: z.string().uuid().nullable(),
+    recipientName: z.string().trim().max(255).nullable(),
+    description: z.string().trim().max(5000).nullable(),
+    createdAt: z.coerce.date(),
+    status: z.enum(["pending", "confirmed"]),
+  }).strict();
 
   const canAccessFundLocation = (req: any, locationId: string) =>
     Boolean(req.isSuperAdmin || (req.allowedLocationIds ?? []).includes(locationId));
@@ -594,7 +606,10 @@ export function registerFinanceRoutes(app: Express): void {
         .select({
           id: financeFundTransactions.id,
           invoiceId: financeFundTransactions.invoiceId,
+          invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
           invoiceCode: financeFundTransactions.invoiceCode,
+          recipientName: financeFundTransactions.recipientName,
+          locationId: financeFundTransactions.locationId,
           kind: financeFundTransactions.kind,
           title: financeFundTransactions.title,
           description: financeFundTransactions.description,
@@ -605,11 +620,13 @@ export function registerFinanceRoutes(app: Express): void {
           fundName: financeFunds.name,
           fundCode: financeFunds.code,
           locationName: locations.name,
+          scheduleLabel: invoicePaymentSchedule.label,
           creatorName: sql<string | null>`COALESCE(${staff.fullName}, ${users.username})`,
         })
         .from(financeFundTransactions)
         .innerJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
         .innerJoin(locations, eq(financeFundTransactions.locationId, locations.id))
+        .leftJoin(invoicePaymentSchedule, eq(financeFundTransactions.invoiceScheduleId, invoicePaymentSchedule.id))
         .leftJoin(staff, eq(staff.userId, financeFundTransactions.createdBy))
         .leftJoin(users, eq(users.id, financeFundTransactions.createdBy))
         .where(conditions.length ? and(...conditions) : undefined)
@@ -619,14 +636,151 @@ export function registerFinanceRoutes(app: Express): void {
       res.json(rows.map(row => ({
         ...row,
         invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
+        invoiceLabel: row.scheduleLabel ? `${row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—"} · ${row.scheduleLabel}` : row.invoiceCode?.trim() || null,
         fund: row.fundName,
         status: row.status === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận",
         date: row.createdAt,
         creator: row.creatorName ?? "—",
         branch: row.locationName ?? "—",
+        canEdit: req.isSuperAdmin || permissions.canEdit ? row.status === "pending" : false,
+        canDelete: req.isSuperAdmin || permissions.canDelete ? row.status === "pending" : false,
       })));
     } catch (err: any) {
       res.status(500).json({ message: err.message ?? "Không tải được giao dịch quỹ." });
+    }
+  });
+
+  app.put("/api/finance/fund-transactions/:id", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canEdit) {
+        return res.status(403).json({ message: "Bạn không có quyền sửa phiếu quỹ." });
+      }
+      const parsed = fundTransactionUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Thông tin phiếu quỹ không hợp lệ.", errors: parsed.error.errors });
+      }
+      const data = parsed.data;
+      const [existing] = await db.select({
+        id: financeFundTransactions.id,
+        locationId: financeFundTransactions.locationId,
+        fundId: financeFundTransactions.fundId,
+        kind: financeFundTransactions.kind,
+        status: financeFundTransactions.status,
+      }).from(financeFundTransactions)
+        .where(eq(financeFundTransactions.id, req.params.id))
+        .limit(1);
+      if (!existing) return res.status(404).json({ message: "Không tìm thấy phiếu quỹ." });
+      if (existing.status !== "pending") {
+        return res.status(409).json({ message: "Chỉ được sửa phiếu đang chờ xác nhận." });
+      }
+      if (!canAccessFundLocation(req, existing.locationId) || !canAccessFundLocation(req, data.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý phiếu tại cơ sở này." });
+      }
+      const [fund] = await db.select({
+        id: financeFunds.id,
+        locationId: financeFunds.locationId,
+        isActive: financeFunds.isActive,
+      }).from(financeFunds).where(eq(financeFunds.id, data.fundId)).limit(1);
+      if (!fund || (fund.id !== existing.fundId && !fund.isActive) || fund.locationId !== data.locationId) {
+        return res.status(400).json({ message: "Quỹ không hoạt động hoặc không thuộc cơ sở đã chọn." });
+      }
+      const [location] = await db.select({ id: locations.id })
+        .from(locations).where(eq(locations.id, data.locationId)).limit(1);
+      if (!location) return res.status(400).json({ message: "Cơ sở không tồn tại." });
+
+      let linkedInvoice: { id: string; locationId: string | null; code: string | null } | undefined;
+      if (data.invoiceScheduleId) {
+        const [schedule] = await db.select({
+          id: invoicePaymentSchedule.id,
+          invoiceId: invoicePaymentSchedule.invoiceId,
+        }).from(invoicePaymentSchedule)
+          .where(eq(invoicePaymentSchedule.id, data.invoiceScheduleId))
+          .limit(1);
+        if (!schedule || schedule.invoiceId !== data.invoiceId) {
+          return res.status(400).json({ message: "Đợt thanh toán không thuộc hóa đơn đã chọn." });
+        }
+      }
+      if (data.invoiceId) {
+        const [invoice] = await db.select({
+          id: invoices.id,
+          locationId: invoices.locationId,
+          code: invoices.code,
+          type: invoices.type,
+        }).from(invoices).where(eq(invoices.id, data.invoiceId)).limit(1);
+        if (!invoice) return res.status(400).json({ message: "Hóa đơn liên quan không tồn tại." });
+        if (invoice.locationId !== data.locationId) {
+          return res.status(400).json({ message: "Hóa đơn liên quan phải cùng cơ sở với phiếu quỹ." });
+        }
+        const expectedType = existing.kind === "Nhập quỹ" ? "Thu" : "Chi";
+        if (invoice.type !== expectedType) {
+          return res.status(400).json({ message: "Loại hóa đơn phải khớp với loại phiếu quỹ." });
+        }
+        linkedInvoice = invoice;
+      } else if (data.invoiceScheduleId) {
+        return res.status(400).json({ message: "Vui lòng chọn hóa đơn liên quan cho đợt thanh toán." });
+      }
+
+      const userId = (req as any).user?.id ?? null;
+      const now = new Date();
+      const [updated] = await db.update(financeFundTransactions).set({
+        locationId: data.locationId,
+        fundId: data.fundId,
+        invoiceId: data.invoiceId,
+        invoiceScheduleId: data.invoiceScheduleId,
+        invoiceCode: linkedInvoice?.code ?? null,
+        recipientName: data.recipientName || null,
+        title: data.title,
+        description: data.description || null,
+        amount: data.amount.toFixed(2),
+        createdAt: data.createdAt,
+        status: data.status,
+        confirmedBy: data.status === "confirmed" ? userId : null,
+        confirmedAt: data.status === "confirmed" ? now : null,
+        updatedBy: userId,
+        updatedAt: now,
+      }).where(and(
+        eq(financeFundTransactions.id, existing.id),
+        eq(financeFundTransactions.status, "pending"),
+      )).returning();
+      if (!updated) return res.status(409).json({ message: "Phiếu quỹ đã thay đổi; vui lòng tải lại trang." });
+      res.json(updated);
+    } catch (err: any) {
+      if (err?.code === "23505") {
+        return res.status(409).json({ message: "Hóa đơn này đã có phiếu quỹ liên kết." });
+      }
+      res.status(400).json({ message: err.message ?? "Không thể cập nhật phiếu quỹ." });
+    }
+  });
+
+  app.delete("/api/finance/fund-transactions/:id", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canDelete) {
+        return res.status(403).json({ message: "Bạn không có quyền xóa phiếu quỹ." });
+      }
+      const [existing] = await db.select({
+        id: financeFundTransactions.id,
+        locationId: financeFundTransactions.locationId,
+        status: financeFundTransactions.status,
+      }).from(financeFundTransactions)
+        .where(eq(financeFundTransactions.id, req.params.id))
+        .limit(1);
+      if (!existing) return res.status(404).json({ message: "Không tìm thấy phiếu quỹ." });
+      if (!canAccessFundLocation(req, existing.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý phiếu tại cơ sở này." });
+      }
+      if (existing.status !== "pending") {
+        return res.status(409).json({ message: "Chỉ được xóa phiếu đang chờ xác nhận." });
+      }
+      const [deleted] = await db.delete(financeFundTransactions).where(and(
+        eq(financeFundTransactions.id, existing.id),
+        eq(financeFundTransactions.status, "pending"),
+      )).returning({ id: financeFundTransactions.id });
+      if (!deleted) return res.status(409).json({ message: "Phiếu quỹ đã thay đổi; vui lòng tải lại trang." });
+      res.status(204).send();
+    } catch (err: any) {
+      res.status(400).json({ message: err.message ?? "Không thể xóa phiếu quỹ." });
     }
   });
 
