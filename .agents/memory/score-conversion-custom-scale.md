@@ -7,4 +7,4 @@ description: Keep custom and preset score conversions on the same scoring path a
 
 **Why:** The user expects custom conversions to behave like presets and old customer records to work after a code deployment, while production databases remain untouched by the code fix.
 
-**How to apply:** Keep calculation and score display type-agnostic. Expose raw and converted ranges/units in the shared editor, validate mappings against the configured range, and normalize legacy configuration and snapshots only in read responses.
+**How to apply:** Keep calculation and score display type-agnostic. Normalize at shared assessment reads and every direct endpoint or assignment read; do not persist normalization back into existing records.

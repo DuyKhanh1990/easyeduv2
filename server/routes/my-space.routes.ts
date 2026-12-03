@@ -4,11 +4,13 @@ import { sendNotificationToMany } from "../lib/notification";
 import { db, pool } from "../db";
 import { z } from "zod";
 import {
+  normalizeLegacyScoreSheetAssessment,
   resolveManualScoreSheetAssessmentDeadlineAt,
   resolveScoreSheetAssessmentDeadlineAt,
   scoreSheetAssessmentSchema,
 } from "@shared/score-sheet-assessment";
 import {
+  normalizeLegacyCustomScoreConversionTemplate,
   parseScoreConversionTemplatesJson,
   scoreConversionTemplateSchema,
 } from "@shared/score-conversion";
@@ -226,8 +228,9 @@ async function getScoreSheetAssessmentScoringConfig(assessmentId: string, querya
   if (!settingsRow) return null;
 
   const assessments = z.array(scoreSheetAssessmentSchema).parse(JSON.parse(settingsRow.value));
-  const assessment = assessments.find((item) => item.id === assessmentId);
-  if (!assessment) return null;
+  const parsedAssessment = assessments.find((item) => item.id === assessmentId);
+  if (!parsedAssessment) return null;
+  const assessment = normalizeLegacyScoreSheetAssessment(parsedAssessment);
 
   const conversionTemplateId = assessment.templateSnapshot.scoreConversionTemplateId;
   let conversionTemplate = assessment.conversionTemplateSnapshot ?? null;
@@ -238,20 +241,25 @@ async function getScoreSheetAssessmentScoringConfig(assessmentId: string, querya
       .where(eq(systemSettings.key, "scoreConversionTemplates"))
       .limit(1);
     if (conversionRow) {
-      conversionTemplate = parseScoreConversionTemplatesJson(conversionRow.value)
+      const selectedTemplate = parseScoreConversionTemplatesJson(conversionRow.value)
         .find((template) => template.id === conversionTemplateId) ?? null;
+      conversionTemplate = selectedTemplate
+        ? normalizeLegacyCustomScoreConversionTemplate(selectedTemplate)
+        : null;
     }
     if (!conversionTemplate) {
       throw new Error("Không tìm thấy cấu hình quy đổi của bảng điểm này.");
     }
   }
 
-  return {
+  return normalizeLegacyScoreSheetAssessment({
     ...assessment,
     conversionTemplateSnapshot: conversionTemplate
-      ? scoreConversionTemplateSchema.parse(conversionTemplate)
+      ? normalizeLegacyCustomScoreConversionTemplate(
+        scoreConversionTemplateSchema.parse(conversionTemplate),
+      )
       : null,
-  };
+  });
 }
 
 async function getCurrentScoreSheetTemplate(
@@ -737,6 +745,7 @@ async function getLatestPublishedScoreResults(studentIds: string[]) {
     .limit(1);
   const assessmentConfigs = assessmentSettings
     ? z.array(scoreSheetAssessmentSchema).parse(JSON.parse(assessmentSettings.value))
+      .map(normalizeLegacyScoreSheetAssessment)
     : [];
   const conversionAssessments = assessmentConfigs.filter(
     (assessment) => Boolean(assessment.templateSnapshot.scoreConversionTemplateId),
@@ -5420,6 +5429,7 @@ export function registerMySpaceRoutes(app: Express): void {
         .limit(1);
       const assessmentConfigs = assessmentSettings
         ? z.array(scoreSheetAssessmentSchema).parse(JSON.parse(assessmentSettings.value))
+          .map(normalizeLegacyScoreSheetAssessment)
         : [];
       const assessmentConfigsById = new Map(assessmentConfigs.map((assessment) => [assessment.id, assessment]));
 
@@ -5737,6 +5747,7 @@ export function registerMySpaceRoutes(app: Express): void {
         : [];
       const conversionTemplates = conversionTemplatesRow
         ? parseScoreConversionTemplatesJson(conversionTemplatesRow.value)
+          .map(normalizeLegacyCustomScoreConversionTemplate)
         : [];
       res.json(templates.map((template) => ({
         ...template,
@@ -5985,6 +5996,7 @@ export function registerMySpaceRoutes(app: Express): void {
       ]);
       const assessments = settingsRow
         ? z.array(scoreSheetAssessmentSchema).parse(JSON.parse(settingsRow.value))
+          .map(normalizeLegacyScoreSheetAssessment)
         : [];
       const assessmentsById = new Map(assessments.map((assessment) => [assessment.id, assessment]));
       const currentTemplates = templateSettingsRow

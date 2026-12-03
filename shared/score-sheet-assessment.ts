@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { scoreConversionTemplateSchema } from "./score-conversion";
+import {
+  normalizeLegacyCustomScoreConversionTemplate,
+  scoreConversionTemplateSchema,
+} from "./score-conversion";
 import {
   scoreSheetScoringPolicySchema,
   scoreSheetTemplateSchema,
@@ -116,6 +119,20 @@ export const scoreSheetAssessmentSchema = scoreSheetAssessmentInputFieldsSchema
 export type ScoreSheetAssessmentInput = z.input<typeof scoreSheetAssessmentInputSchema>;
 export type ParsedScoreSheetAssessmentInput = z.infer<typeof scoreSheetAssessmentInputSchema>;
 export type ScoreSheetAssessment = z.infer<typeof scoreSheetAssessmentSchema>;
+
+export function normalizeLegacyScoreSheetAssessment(
+  assessment: ScoreSheetAssessment,
+): ScoreSheetAssessment {
+  const conversionTemplateSnapshot = assessment.conversionTemplateSnapshot;
+  if (!conversionTemplateSnapshot) return assessment;
+
+  return {
+    ...assessment,
+    conversionTemplateSnapshot: normalizeLegacyCustomScoreConversionTemplate(
+      conversionTemplateSnapshot,
+    ),
+  };
+}
 
 export function resolveScoreSheetAssessmentDeadlineAt(
   assessment: {

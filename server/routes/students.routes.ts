@@ -10,14 +10,22 @@ import { cacheGet, cacheSet, cacheInvalidate } from "../lib/simple-cache";
 import { db } from "../db";
 import { invoices, invoiceItems, studentSessions, invoicePaymentSchedule, students, customerExportRequests, classes, attendanceFeeRules, users, staff, staffAssignments, locations, roles, departments, classGradeBooks, classGradeBookScores, scoreCategories, scoreSheetItems, sessionContents, studentSessionContents, classSessions, scoreSheetAssessmentStudentAttempts, systemSettings, studentRelationshipHistory, crmPipelineGroups, crmRelationships, crmRejectReasons, crmCustomerSources, crmSchools, crmCustomFields, crmRequiredFields, evaluationCriteria, evaluationSubCriteria, shiftTemplates, tasks } from "@shared/schema";
 import { eq, and, isNotNull, sql, inArray, desc, gte, gt, lte, ne, between, asc } from "drizzle-orm";
-import { resolveScoreSheetAssessmentDeadlineAt, scoreSheetAssessmentSchema } from "@shared/score-sheet-assessment";
+import {
+  normalizeLegacyScoreSheetAssessment,
+  resolveScoreSheetAssessmentDeadlineAt,
+  scoreSheetAssessmentSchema,
+} from "@shared/score-sheet-assessment";
 import {
   scoreSheetAssessmentAttemptResultSchema,
   scoreSheetAssessmentEvaluationResponsesSchema,
   selectScoreSheetAssessmentAttemptSummary,
 } from "@shared/score-sheet-assessment-scoring";
 import { SCORE_SHEET_ASSESSMENT_PUBLICATION_META_KEY } from "@shared/score-sheet-assessment-publication";
-import { parseScoreConversionTemplatesJson, scoreConversionTemplateSchema } from "@shared/score-conversion";
+import {
+  normalizeLegacyCustomScoreConversionTemplate,
+  parseScoreConversionTemplatesJson,
+  scoreConversionTemplateSchema,
+} from "@shared/score-conversion";
 import { scoreSheetTemplateSchema } from "@shared/score-sheet-template";
 import { getStudentLearningStatusSummary, getCustomerLearningStatusSummary, getCustomerSummary, getNewCustomersSummary, getStudentsBySource, getStudentsByRelationship, getStudentsByLocation, getStudentsByStaff, getStudentsLearningStatuses, getMonthlyStudentCounts } from "../storage/student.storage";
 import { createCrmConfigAuditLog, getCrmConfigAuditLogs } from "../storage/crm-config-audit.storage";
@@ -3448,6 +3456,7 @@ export function registerStudentsRoutes(app: Express): void {
         .limit(1);
       const assessments = assessmentSettings
         ? z.array(scoreSheetAssessmentSchema).parse(JSON.parse(assessmentSettings.value))
+          .map(normalizeLegacyScoreSheetAssessment)
         : [];
       const assessmentsById = new Map(assessments.map((assessment) => [assessment.id, assessment]));
       const publishedAssessmentAttempts = await db
@@ -3692,6 +3701,7 @@ export function registerStudentsRoutes(app: Express): void {
         .limit(1);
       const savedAssessments = assessmentSettings
         ? z.array(scoreSheetAssessmentSchema).parse(JSON.parse(assessmentSettings.value))
+          .map(normalizeLegacyScoreSheetAssessment)
         : [];
       const savedAssessment = savedAssessments.find((item) => item.id === session.assessmentId);
       const conversionTemplateId = savedAssessment?.templateSnapshot.scoreConversionTemplateId;
@@ -3706,18 +3716,23 @@ export function registerStudentsRoutes(app: Express): void {
           .from(systemSettings)
           .where(eq(systemSettings.key, "scoreConversionTemplates"))
           .limit(1);
-        conversionTemplate = conversionSettings
+        const currentConversionTemplate = conversionSettings
           ? parseScoreConversionTemplatesJson(conversionSettings.value)
             .find((item) => item.id === conversionTemplateId) ?? null
+          : null;
+        conversionTemplate = currentConversionTemplate
+          ? normalizeLegacyCustomScoreConversionTemplate(currentConversionTemplate)
           : null;
       }
       if (!conversionTemplate) {
         return res.status(409).json({ message: "Cấu hình quy đổi của bảng điểm không còn khả dụng." });
       }
-      const assessment = {
+      const assessment = normalizeLegacyScoreSheetAssessment({
         ...savedAssessment,
-        conversionTemplateSnapshot: scoreConversionTemplateSchema.parse(conversionTemplate),
-      };
+        conversionTemplateSnapshot: normalizeLegacyCustomScoreConversionTemplate(
+          scoreConversionTemplateSchema.parse(conversionTemplate),
+        ),
+      });
 
       const [templateSettings] = await db
         .select({ value: systemSettings.value })

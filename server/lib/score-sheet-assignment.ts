@@ -4,9 +4,13 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import {
   hasFullRawScoreCoverageForEverySection,
+  normalizeLegacyCustomScoreConversionTemplate,
   parseScoreConversionTemplatesJson,
 } from "@shared/score-conversion";
-import { scoreSheetAssessmentSchema } from "@shared/score-sheet-assessment";
+import {
+  normalizeLegacyScoreSheetAssessment,
+  scoreSheetAssessmentSchema,
+} from "@shared/score-sheet-assessment";
 import { scoreSheetTemplateSchema } from "@shared/score-sheet-template";
 
 const SCORE_CONVERSION_SETTINGS_KEY = "scoreConversionTemplates";
@@ -40,7 +44,7 @@ export async function createScoreSheetAssessmentForTemplate(options: {
         assessment.id === options.reuseAssessmentId
         && assessment.scoreSheetTemplateId === options.templateId)
       : undefined;
-    if (reusableAssessment) return reusableAssessment;
+    if (reusableAssessment) return normalizeLegacyScoreSheetAssessment(reusableAssessment);
 
     const [templatesRow] = await tx
       .select({ value: systemSettings.value })
@@ -64,9 +68,12 @@ export async function createScoreSheetAssessmentForTemplate(options: {
         .from(systemSettings)
         .where(eq(systemSettings.key, SCORE_CONVERSION_SETTINGS_KEY))
         .limit(1);
-      conversionTemplateSnapshot = conversionRow
+      const selectedConversionTemplate = conversionRow
         ? parseScoreConversionTemplatesJson(conversionRow.value)
           .find((item) => item.id === template.scoreConversionTemplateId) ?? null
+        : null;
+      conversionTemplateSnapshot = selectedConversionTemplate
+        ? normalizeLegacyCustomScoreConversionTemplate(selectedConversionTemplate)
         : null;
       if (!conversionTemplateSnapshot) {
         const error: any = new Error("Không tìm thấy bảng quy đổi của bảng điểm mẫu.");

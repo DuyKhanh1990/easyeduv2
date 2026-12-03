@@ -25,6 +25,7 @@ import {
   SCORE_SHEET_TEMPLATE_PERMISSION,
 } from "@shared/score-conversion-permissions";
 import {
+  normalizeLegacyScoreSheetAssessment,
   resolveManualScoreSheetAssessmentDeadlineAt,
   resolveScoreSheetAssessmentDeadlineAt,
   scoreSheetAssessmentInputSchema,
@@ -211,12 +212,7 @@ async function readScoreSheetAssessments(): Promise<ScoreSheetAssessment[]> {
     .where(eq(systemSettings.key, SCORE_SHEET_ASSESSMENTS_SETTINGS_KEY))
     .limit(1);
   if (!row) return [];
-  return parseScoreSheetAssessments(row.value).map((assessment) => ({
-    ...assessment,
-    conversionTemplateSnapshot: assessment.conversionTemplateSnapshot
-      ? normalizeLegacyCustomScoreConversionTemplate(assessment.conversionTemplateSnapshot)
-      : assessment.conversionTemplateSnapshot,
-  }));
+  return parseScoreSheetAssessments(row.value).map(normalizeLegacyScoreSheetAssessment);
 }
 
 type ScoreTemplateUsage = {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  normalizeLegacyScoreSheetAssessment,
+  scoreSheetAssessmentSchema,
+} from "@shared/score-sheet-assessment";
+import {
   normalizeLegacyCustomScoreConversionTemplate,
   scoreConversionTemplateInputSchema,
   scoreConversionTemplateSchema,
@@ -133,5 +137,87 @@ describe("custom score conversion scales", () => {
     });
 
     expect(normalizeLegacyCustomScoreConversionTemplate(explicit).sections[0].convertedMaxScore).toBe(100);
+  });
+
+  it("normalizes legacy conversion snapshots on an assessment without mutating stored data", () => {
+    const now = new Date().toISOString();
+    const conversionTemplateId = crypto.randomUUID();
+    const sectionId = crypto.randomUUID();
+    const scoreSheetTemplateId = crypto.randomUUID();
+    const conversionTemplate = scoreConversionTemplateSchema.parse({
+      id: conversionTemplateId,
+      createdAt: now,
+      updatedAt: now,
+      typeKey: "custom",
+      typeName: "IELTS WRITING",
+      sections: [{
+        id: sectionId,
+        name: "TASK 1",
+        rawMinScore: 0,
+        rawMaxScore: 36,
+        rawStep: 1,
+        rawUnit: "điểm thô",
+        convertedMinScore: 0,
+        convertedMaxScore: 100,
+        convertedStep: 0.5,
+        convertedUnit: "band",
+        mappings: [{
+          id: crypto.randomUUID(),
+          rawFrom: 22,
+          rawTo: 24,
+          internalScore: 7,
+          convertedScore: 7,
+        }],
+      }],
+      overallRule: {
+        method: "average",
+        formula: "",
+        gradeBands: [],
+        passThreshold: { enabled: false, minScore: 0, maxScore: 0, scoreSource: "overallConvertedScore" },
+      },
+    });
+    const assessment = scoreSheetAssessmentSchema.parse({
+      id: crypto.randomUUID(),
+      code: "IELTS-WRITING-TEST",
+      name: "IELTS Writing",
+      scoreSheetTemplateId,
+      creationMode: "session",
+      manualSelectionMode: null,
+      manualClassId: null,
+      manualStudentIds: [],
+      excludedManualStudentIds: [],
+      scoreDeadlineAt: null,
+      attemptCount: 1,
+      scoringPolicy: "latest",
+      templateSnapshot: {
+        id: scoreSheetTemplateId,
+        createdAt: now,
+        updatedAt: now,
+        code: "IELTS-WRITING",
+        name: "IELTS Writing",
+        scoreConversionTemplateId: conversionTemplateId,
+        skills: [{
+          id: sectionId,
+          name: "TASK 1",
+          sectionId,
+          parts: [],
+          partFormula: { method: "sum", formula: "" },
+          rawMaxScore: 36,
+        }],
+        overallRule: { method: "average", formula: "" },
+        evaluationCriteriaIds: [],
+        attemptCount: 1,
+        scoringPolicy: "latest",
+      },
+      conversionTemplateSnapshot: conversionTemplate,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const effective = normalizeLegacyScoreSheetAssessment(assessment);
+
+    expect(effective.conversionTemplateSnapshot?.sections[0].convertedMaxScore).toBe(7);
+    expect(effective.conversionTemplateSnapshot?.scaleConfigVersion).toBe(1);
+    expect(assessment.conversionTemplateSnapshot?.sections[0].convertedMaxScore).toBe(100);
   });
 });
