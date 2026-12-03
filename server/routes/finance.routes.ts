@@ -32,7 +32,7 @@ import {
   locations,
   users,
 } from "@shared/schema";
-import { eq, asc, sql, and, isNotNull, gte, lte, inArray } from "drizzle-orm";
+import { eq, asc, desc, sql, and, isNotNull, gte, lte, inArray } from "drizzle-orm";
 import { getEffectivePermissions } from "../storage/permissions.storage";
 import { ensureVirtualAccount } from "../services/bidv/bidv-virtual-account.service";
 import { resolveInvoiceRecipientUserIds, sendInvoiceCreatedNotification, sendInvoicePaidNotification } from "../lib/invoice-notification";
@@ -543,7 +543,8 @@ export function registerFinanceRoutes(app: Express): void {
   app.get("/api/finance/funds", async (req, res) => {
     try {
       const permissions = await getFundPermissions(req);
-      if (!req.isSuperAdmin && !permissions.canView && !permissions.canViewAll) {
+      const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
+      if (!req.isSuperAdmin && !permissions.canView && !permissions.canViewAll && !canConfirmInvoices) {
         return res.status(403).json({ message: "Bạn không có quyền xem danh sách quỹ." });
       }
       const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
@@ -572,6 +573,69 @@ export function registerFinanceRoutes(app: Express): void {
       res.json(rows);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/finance/fund-transactions", async (req, res) => {
+    try {
+      const scopes = await getInvoiceVisibilityScopes(req);
+      if (scopes.length === 0) return res.json([]);
+      const conditions = [isNotNull(invoices.fundId)];
+      const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
+      if (!req.isSuperAdmin) {
+        if (allowedLocationIds.length === 0) return res.json([]);
+        conditions.push(inArray(invoices.locationId, allowedLocationIds) as any);
+      }
+      const rows = await db
+        .select({
+          invoiceId: invoices.id,
+          invoiceCode: invoices.code,
+          invoiceType: invoices.type,
+          invoiceStatus: invoices.status,
+          fundId: invoices.fundId,
+          amount: invoices.grandTotal,
+          paidAt: invoices.paidAt,
+          updatedAt: invoices.updatedAt,
+          createdAt: invoices.createdAt,
+          fundName: financeFunds.name,
+          fundCode: financeFunds.code,
+          locationName: locations.name,
+          creatorName: sql<string | null>`COALESCE(${staff.fullName}, ${users.username})`,
+        })
+        .from(invoices)
+        .innerJoin(financeFunds, eq(invoices.fundId, financeFunds.id))
+        .leftJoin(locations, eq(invoices.locationId, locations.id))
+        .leftJoin(staff, eq(invoices.paidBy, staff.userId))
+        .leftJoin(users, eq(invoices.paidBy, users.id))
+        .where(and(...conditions))
+        .orderBy(desc(invoices.paidAt), desc(invoices.updatedAt))
+        .limit(5000);
+
+      res.json(rows
+        .filter(row => isInvoiceStatusVisible(row.invoiceType, row.invoiceStatus, scopes))
+        .map(({ invoiceId, invoiceCode: rawCode, invoiceType, fundId, amount, paidAt, updatedAt, createdAt, fundName, fundCode, locationName, creatorName }) => {
+          const invoiceCode = rawCode?.trim() || invoiceId.slice(0, 8).toUpperCase();
+          const isIncome = invoiceType === "Thu";
+          const title = `${isIncome ? "Nhập" : "Xuất"} quỹ từ hóa đơn phiếu ${isIncome ? "thu" : "chi"}: ${invoiceCode}`;
+          return {
+            id: invoiceId,
+            invoiceCode,
+            fundId,
+            fund: fundName,
+            fundCode,
+            kind: isIncome ? "Nhập quỹ" : "Xuất quỹ",
+            title,
+            amount,
+            status: "Đã xác nhận",
+            description: title,
+            date: paidAt ?? updatedAt ?? createdAt,
+            creator: creatorName ?? "—",
+            branch: locationName ?? "—",
+            invoiceType,
+          };
+        }));
+    } catch (err: any) {
+      res.status(500).json({ message: err.message ?? "Không tải được giao dịch quỹ." });
     }
   });
 
@@ -644,6 +708,13 @@ export function registerFinanceRoutes(app: Express): void {
       if (!existing) return res.status(404).json({ message: "Không tìm thấy quỹ." });
       if (!canAccessFundLocation(req, existing.locationId)) {
         return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
+      }
+      const [linkedInvoice] = await db.select({ id: invoices.id })
+        .from(invoices)
+        .where(eq(invoices.fundId, existing.id))
+        .limit(1);
+      if (linkedInvoice) {
+        return res.status(409).json({ message: "Quỹ đã được gắn với hóa đơn; hãy chuyển sang không hoạt động thay vì xóa." });
       }
       await db.delete(financeFunds).where(eq(financeFunds.id, existing.id));
       res.status(204).send();
@@ -2597,19 +2668,44 @@ export function registerFinanceRoutes(app: Express): void {
         ? req.body.paymentMethod.trim()
         : "";
       const startsPayment = before.status === "unpaid" && isPaidInvoiceStatus(status);
+      const entersConfirmed = status === "confirmed" && before.status !== "confirmed";
       const allowedPaymentMethods = new Set(["cash", "transfer", "deposit_wallet", "card", "installment"]);
       if (startsPayment && !allowedPaymentMethods.has(paymentMethod)) {
         return res.status(400).json({ message: "Vui lòng chọn hình thức thanh toán." });
+      }
+      let selectedFundId: string | undefined;
+      if (entersConfirmed) {
+        const parsedFundId = z.string().uuid().safeParse(req.body?.fundId);
+        if (!parsedFundId.success) {
+          return res.status(400).json({ message: "Vui lòng chọn quỹ để ghi nhận giao dịch." });
+        }
+        const [fund] = await db.select({
+          id: financeFunds.id,
+          locationId: financeFunds.locationId,
+          isActive: financeFunds.isActive,
+        }).from(financeFunds).where(eq(financeFunds.id, parsedFundId.data)).limit(1);
+        if (!fund || !fund.isActive || fund.locationId !== before.locationId) {
+          return res.status(400).json({ message: "Quỹ không hoạt động hoặc không thuộc cơ sở của hóa đơn." });
+        }
+        if (!req.isSuperAdmin && !(req.allowedLocationIds ?? []).includes(fund.locationId)) {
+          return res.status(403).json({ message: "Bạn không có quyền sử dụng quỹ tại cơ sở này." });
+        }
+        selectedFundId = fund.id;
       }
       const hasAppliedBankAccount = Object.prototype.hasOwnProperty.call(req.body ?? {}, "appliedBankAccount");
       const parsedBankAccount = hasAppliedBankAccount
         ? invoiceStatusBankAccountSchema.safeParse(req.body.appliedBankAccount)
         : undefined;
-      if (startsPayment && parsedBankAccount && !parsedBankAccount.success) {
+      if ((startsPayment || entersConfirmed) && parsedBankAccount && !parsedBankAccount.success) {
         return res.status(400).json({ message: "Thông tin ngân hàng không hợp lệ." });
       }
-      const paymentDetails = startsPayment ? {
-        paymentMethod,
+      const shouldUpdatePaymentDetails = startsPayment || entersConfirmed;
+      const paymentDetails = shouldUpdatePaymentDetails || selectedFundId ? {
+        paymentMethod: startsPayment
+          ? paymentMethod
+          : (typeof req.body?.paymentMethod === "string" && req.body.paymentMethod.trim()
+            ? req.body.paymentMethod.trim()
+            : undefined),
         account: Object.prototype.hasOwnProperty.call(req.body ?? {}, "account")
           ? (typeof req.body.account === "string" ? (req.body.account.trim() || null) : null)
           : undefined,
@@ -2617,6 +2713,7 @@ export function registerFinanceRoutes(app: Express): void {
           ? (typeof req.body.counterAccount === "string" ? (req.body.counterAccount.trim() || null) : null)
           : undefined,
         appliedBankAccount: parsedBankAccount?.success ? parsedBankAccount.data : undefined,
+        fundId: selectedFundId,
       } : undefined;
       const updated = await storage.updateInvoiceStatus(req.params.id, status, userId, paymentDetails);
 
@@ -2636,6 +2733,7 @@ export function registerFinanceRoutes(app: Express): void {
             counterAccount: before.counterAccount ?? null,
             paymentMethod: before.paymentMethod ?? null,
             appliedBankAccount: before.appliedBankAccount ?? null,
+            fundId: before.fundId ?? null,
           },
           newContent: {
             status: updated.status,
@@ -2643,6 +2741,7 @@ export function registerFinanceRoutes(app: Express): void {
             counterAccount: updated.counterAccount ?? null,
             paymentMethod: updated.paymentMethod ?? null,
             appliedBankAccount: updated.appliedBankAccount ?? null,
+            fundId: updated.fundId ?? null,
           },
         }).catch(() => {});
       }

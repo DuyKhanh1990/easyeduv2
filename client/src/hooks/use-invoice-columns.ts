@@ -36,6 +36,7 @@ export const ALL_COLUMNS: ColumnDef[] = [
   { key: "paidBy",      labelKey: "finance.payer",                                               defaultVisible: false },
   { key: "paidAt",      labelKey: "finance.paidDate",                    sortKey: "paidAt",      defaultVisible: false },
   { key: "paymentMethod", labelKey: "finance.column.paymentMethod",                            defaultVisible: true },
+  { key: "fund",        labelKey: "finance.column.fund",                                       defaultVisible: true },
   { key: "updater",     labelKey: "finance.column.updater",                                      defaultVisible: false },
   { key: "updatedAt",   labelKey: "finance.column.updatedAt",            sortKey: "updatedAt",   defaultVisible: false },
   { key: "commission",  labelKey: "finance.column.commission",           sortKey: "commission",  defaultVisible: false, align: "right" },

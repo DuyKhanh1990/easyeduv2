@@ -25,8 +25,10 @@ export function InvoiceStatusDropdown({
   updateStatusMutation,
   initialAccount,
   initialCounterAccount,
+    initialPaymentMethod,
   locationId,
   initialAppliedBankAccount,
+    initialFundId,
 }: {
   invoiceId: string;
   currentStatus: string;
@@ -34,8 +36,10 @@ export function InvoiceStatusDropdown({
   updateStatusMutation: UpdateStatusMutation;
   initialAccount?: string | null;
   initialCounterAccount?: string | null;
+  initialPaymentMethod?: string | null;
   locationId?: string | null;
   initialAppliedBankAccount?: InvoicePaymentStatusDetails["appliedBankAccount"];
+  initialFundId?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [quickPaymentOpen, setQuickPaymentOpen] = useState(false);
@@ -56,7 +60,10 @@ export function InvoiceStatusDropdown({
 
   const selectStatus = (status: string) => {
     setOpen(false);
-    if (currentStatus === "unpaid" && (status === "paid" || status === "confirmed")) {
+    if (
+      (currentStatus === "unpaid" && (status === "paid" || status === "confirmed"))
+      || (status === "confirmed" && currentStatus !== "confirmed")
+    ) {
       setPendingStatus(status);
       setQuickPaymentOpen(true);
       return;
@@ -113,8 +120,12 @@ export function InvoiceStatusDropdown({
         title="Thông tin thu/chi hóa đơn"
         initialAccount={initialAccount}
         initialCounterAccount={initialCounterAccount}
+        initialPaymentMethod={initialPaymentMethod}
         locationId={locationId}
         initialAppliedBankAccount={initialAppliedBankAccount}
+        initialFundId={initialFundId}
+        showFund={pendingStatus === "confirmed"}
+        requirePaymentMethod={currentStatus === "unpaid"}
         onConfirm={details => {
           if (!pendingStatus) return;
           updateStatusMutation.mutate(

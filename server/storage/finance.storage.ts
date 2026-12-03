@@ -2,7 +2,7 @@ import { alias } from "drizzle-orm/pg-core";
 import {
   db, eq, and, or, asc, desc, inArray, sql, ilike, gte, lte, isNotNull, isNull,
   financeTransactionCategories, financePromotions,
-  financeVouchers, financeVoucherUsages,
+  financeVouchers, financeVoucherUsages, financeFunds,
   invoices, invoiceItems, invoicePaymentSchedule, invoiceCommissions,
   invoicePrintTemplates,
   students, locations, staff, crmRelationships,
@@ -1217,6 +1217,7 @@ export async function getInvoices(filters: {
     updaterName:  updaterStaff.fullName,
     paidByName:   paidByStaff.fullName,
     className:    classes.name,
+    fundName:     financeFunds.name,
   };
 
   let rows: any[];
@@ -1231,6 +1232,7 @@ export async function getInvoices(filters: {
         .leftJoin(updaterStaff, eq(invoices.updatedBy, updaterStaff.userId))
         .leftJoin(paidByStaff,  eq(invoices.paidBy, paidByStaff.userId))
         .leftJoin(classes,      eq(invoices.classId, classes.id))
+        .leftJoin(financeFunds, eq(invoices.fundId, financeFunds.id))
         .where(tabWhere).orderBy(orderBy).limit(limit).offset(offset);
     } else {
       const schedulePageConditions: any[] = [scheduleRowFilterCondition("invoice_payment_schedule")];
@@ -1286,6 +1288,7 @@ export async function getInvoices(filters: {
           .leftJoin(updaterStaff, eq(invoices.updatedBy, updaterStaff.userId))
           .leftJoin(paidByStaff,  eq(invoices.paidBy, paidByStaff.userId))
           .leftJoin(classes,      eq(invoices.classId, classes.id))
+          .leftJoin(financeFunds, eq(invoices.fundId, financeFunds.id))
           .where(inArray(invoices.id, pageInvoiceIds))
           .orderBy(orderBy)
         : [];
@@ -1299,6 +1302,7 @@ export async function getInvoices(filters: {
       .leftJoin(updaterStaff, eq(invoices.updatedBy, updaterStaff.userId))
       .leftJoin(paidByStaff,  eq(invoices.paidBy, paidByStaff.userId))
       .leftJoin(classes,      eq(invoices.classId, classes.id))
+      .leftJoin(financeFunds, eq(invoices.fundId, financeFunds.id))
       .where(tabWhere).orderBy(orderBy);
   }
 
@@ -1315,6 +1319,7 @@ export async function getInvoices(filters: {
     updaterName: r.updaterName,
     paidByName: r.paidByName ?? null,
     className: r.className ?? null,
+    fundName: r.fundName ?? null,
     einvoiceStatus: (r.invoice as any).einvoiceStatus ?? null,
     einvoiceFkey: (r.invoice as any).einvoiceFkey ?? null,
     einvoiceMaTraCuu: (r.invoice as any).einvoiceMaTraCuu ?? null,
@@ -2956,6 +2961,7 @@ export async function updateInvoiceStatus(
     account?: string | null;
     counterAccount?: string | null;
     appliedBankAccount?: { bankName?: string; bankAccount: string; accountHolder?: string } | null;
+    fundId?: string | null;
   },
 ): Promise<any> {
   const [inv] = await db.select().from(invoices).where(eq(invoices.id, invoiceId));
@@ -2967,6 +2973,7 @@ export async function updateInvoiceStatus(
   if (paymentDetails?.account !== undefined) extraFields.account = paymentDetails.account;
   if (paymentDetails?.counterAccount !== undefined) extraFields.counterAccount = paymentDetails.counterAccount;
   if (paymentDetails?.appliedBankAccount !== undefined) extraFields.appliedBankAccount = paymentDetails.appliedBankAccount;
+  if (paymentDetails?.fundId !== undefined) extraFields.fundId = paymentDetails.fundId;
 
   if (isPaidInvoiceStatus(status)) {
     extraFields.paidAmount = grandTotal.toFixed(2);

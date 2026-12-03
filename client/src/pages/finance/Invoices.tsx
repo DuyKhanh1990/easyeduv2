@@ -949,8 +949,10 @@ function renderInvoiceCell(
               updateStatusMutation={updateStatusMutation}
               initialAccount={inv.account}
               initialCounterAccount={inv.counterAccount}
+              initialPaymentMethod={inv.paymentMethod}
               locationId={inv.locationId}
               initialAppliedBankAccount={inv.appliedBankAccount}
+              initialFundId={inv.fundId}
             />
           ) : <Badge className={`text-xs font-medium ${status.className}`}>{invoiceStatusLabel(inv.status, t)}</Badge>}
         </td>
@@ -1000,6 +1002,12 @@ function renderInvoiceCell(
           : method || "—";
       return <td key="paymentMethod" className="p-3 whitespace-nowrap text-muted-foreground text-xs">{label}</td>;
     }
+    case "fund":
+      return (
+        <td key="fund" className="p-3 whitespace-nowrap text-muted-foreground text-xs">
+          {inv.fundName ?? inv.parentInvoice?.fundName ?? "—"}
+        </td>
+      );
     case "updater":
       return <td key="updater" className="p-3 whitespace-nowrap text-muted-foreground text-xs">{inv.updaterName || "—"}</td>;
     case "updatedAt":
@@ -1824,6 +1832,7 @@ export default function Invoices() {
       counterAccount,
       paymentMethod,
       appliedBankAccount,
+      fundId,
     }: {
       invoiceIds: string[];
       scheduleIds: string[];
@@ -1832,10 +1841,11 @@ export default function Invoices() {
       counterAccount?: string | null;
       paymentMethod?: string;
       appliedBankAccount?: InvoicePaymentStatusDetails["appliedBankAccount"];
+      fundId?: string;
     }) => {
       await Promise.all([
         ...invoiceIds.map(id => apiRequest("PATCH", `/api/finance/invoices/${id}/status`, {
-          status, account, counterAccount, paymentMethod, appliedBankAccount,
+          status, account, counterAccount, paymentMethod, appliedBankAccount, fundId,
         })),
         ...scheduleIds.map(id => apiRequest("PATCH", `/api/finance/invoice-schedules/${id}/status`, {
           status, account, counterAccount, paymentMethod, appliedBankAccount,
@@ -1844,6 +1854,7 @@ export default function Invoices() {
     },
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
       const label = invoiceStatusLabel(vars.status, t);
       const totalTargets = vars.invoiceIds.length + vars.scheduleIds.length;
       toast({
@@ -2235,6 +2246,13 @@ export default function Invoices() {
       setConfirmBulkReturnToUnpaidOpen(true);
       return;
     }
+    const hasInvoiceEnteringConfirmed = invoices.some(
+      invoice => selectedIds.has(invoice.id) && invoice.status !== "confirmed",
+    );
+    if (status === "confirmed" && hasInvoiceEnteringConfirmed) {
+      setBulkPaymentStatus("confirmed");
+      return;
+    }
     if ((status === "paid" || status === "confirmed") && hasUnpaidSelection) {
       setBulkPaymentStatus(status);
       return;
@@ -2261,6 +2279,18 @@ export default function Invoices() {
       && new Set(resolvedPaymentLocationIds).size === 1
       ? resolvedPaymentLocationIds[0]
       : undefined;
+  const selectedFundIds = [...new Set(
+    Array.from(selectedIds)
+      .map(id => invoices.find(invoice => invoice.id === id)?.fundId)
+      .filter((fundId): fundId is string => !!fundId),
+  )];
+  const bulkInitialFundId = selectedFundIds.length === 1
+    && Array.from(selectedIds).every(id => {
+      const invoice = invoices.find(row => row.id === id);
+      return !invoice || !invoice.fundId || invoice.fundId === selectedFundIds[0];
+    })
+    ? selectedFundIds[0]
+    : undefined;
 
   const toggleExpand = (id: string) => {
     setExpandedIds(prev => {
@@ -4046,6 +4076,10 @@ export default function Invoices() {
         isPending={bulkUpdateStatusMutation.isPending}
         title="Thông tin thanh toán cho các hóa đơn đã chọn"
         locationId={bulkPaymentLocationId}
+        showFund={bulkPaymentStatus === "confirmed" && selectedIds.size > 0}
+        initialFundId={bulkInitialFundId}
+        requirePaymentMethod={Array.from(selectedIds).some(id => invoices.find(invoice => invoice.id === id)?.status === "unpaid")
+          || Array.from(selectedSchedules.values()).some(schedule => schedule.status === "unpaid")}
         onConfirm={details => {
           if (!bulkPaymentStatus) return;
           bulkUpdateStatusMutation.mutate({

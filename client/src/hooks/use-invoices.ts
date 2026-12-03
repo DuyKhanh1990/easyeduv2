@@ -211,6 +211,7 @@ export function useInvoices(queryParams: InvoiceQueryParams = {}) {
       counterAccount,
       paymentMethod,
       appliedBankAccount,
+      fundId,
     }: {
       invoiceId: string;
       status: string;
@@ -222,6 +223,7 @@ export function useInvoices(queryParams: InvoiceQueryParams = {}) {
         bankAccount: string;
         accountHolder?: string;
       } | null;
+      fundId?: string;
     }) =>
       apiRequest("PATCH", `/api/finance/invoices/${invoiceId}/status`, {
         status,
@@ -229,9 +231,11 @@ export function useInvoices(queryParams: InvoiceQueryParams = {}) {
         counterAccount,
         paymentMethod,
         appliedBankAccount,
+        fundId,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [BASE_KEY] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
     },
   });
 

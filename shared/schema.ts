@@ -172,6 +172,7 @@ export const invoices = pgTable("invoices", {
   category: varchar("category", { length: 100 }),                   // Học phí, Chi Lương...
   account: varchar("account", { length: 20 }),                      // 111 - Tiền mặt
   counterAccount: varchar("counter_account", { length: 20 }),       // 511 - Doanh thu
+  fundId: uuid("fund_id").references(() => financeFunds.id, { onDelete: "restrict" }),
   // Số tiền (giữ nguyên các cột cũ, bổ sung mới)
   totalAmount: decimal("total_amount", { precision: 15, scale: 2 }).notNull().default("0"),    // Tổng trước KM/PT
   totalPromotion: decimal("total_promotion", { precision: 15, scale: 2 }).notNull().default("0"), // Tổng khuyến mãi
@@ -221,6 +222,7 @@ export const invoices = pgTable("invoices", {
   studentStatusIdx: index("invoices_student_status_idx").on(table.studentId, table.status),
   locationCreatedAtIdx: index("invoices_location_created_at_idx").on(table.locationId, table.createdAt),
   typeStatusIdx: index("invoices_type_status_idx").on(table.type, table.status),
+  fundIdIdx: index("invoices_fund_id_idx").on(table.fundId),
 }));
 
 // ==========================================
@@ -423,7 +425,12 @@ export type StudentComment = typeof studentComments.$inferSelect;
 export type InsertStudentComment = z.infer<typeof insertStudentCommentSchema>;
 
 // Invoice schemas & types
-export const insertInvoiceSchema = createInsertSchema(invoices).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertInvoiceSchema = createInsertSchema(invoices).omit({
+  id: true,
+  fundId: true,
+  createdAt: true,
+  updatedAt: true,
+});
 export const insertInvoiceItemSchema = createInsertSchema(invoiceItems).omit({ id: true, createdAt: true });
 export const insertInvoicePaymentScheduleSchema = createInsertSchema(invoicePaymentSchedule).omit({ id: true, createdAt: true });
 

@@ -1,6 +1,8 @@
 export interface InvoiceRow {
   id: string;
   locationId?: string | null;
+  fundId?: string | null;
+  fundName?: string | null;
   studentId: string | null;
   studentCode?: string | null;
   branch: string | null;

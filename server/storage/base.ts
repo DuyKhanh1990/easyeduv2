@@ -26,7 +26,7 @@ export {
   studentWalletTransactions, attendanceFeeRules,
   teacherBookingBatches, teacherBookingSlots, teacherBookingClassSeries,
   invoicePrintTemplates,
-  financeTransactionCategories, financePromotions, financeVouchers, financeVoucherUsages,
+  financeTransactionCategories, financePromotions, financeVouchers, financeVoucherUsages, financeFunds,
   rolePermissions,
   questions,
   exams,

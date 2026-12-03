@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -28,8 +29,9 @@ export type AppliedBankAccount = {
 export type InvoicePaymentStatusDetails = {
   account?: string | null;
   counterAccount?: string | null;
-  paymentMethod: string;
+  paymentMethod?: string;
   appliedBankAccount?: AppliedBankAccount | null;
+  fundId?: string;
 };
 
 const OPTIONAL_ACCOUNT_OPTIONS = [
@@ -45,8 +47,12 @@ export function InvoicePaymentStatusDialog({
   title = "Thông tin thanh toán",
   initialAccount,
   initialCounterAccount,
+  initialPaymentMethod,
   locationId,
   initialAppliedBankAccount,
+  initialFundId,
+  showFund = false,
+  requirePaymentMethod = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -55,15 +61,34 @@ export function InvoicePaymentStatusDialog({
   title?: string;
   initialAccount?: string | null;
   initialCounterAccount?: string | null;
+  initialPaymentMethod?: string | null;
   locationId?: string | null;
   initialAppliedBankAccount?: AppliedBankAccount | null;
+  initialFundId?: string | null;
+  showFund?: boolean;
+  requirePaymentMethod?: boolean;
 }) {
   const { lang, t } = useLanguage();
   const { data: locations = [] } = useLocations();
+  const { data: funds = [], isLoading: fundsLoading, isError: fundsError } = useQuery<Array<{
+    id: string;
+    locationId: string;
+    code: string;
+    name: string;
+    isActive: boolean;
+  }>>({
+    queryKey: ["/api/finance/funds"],
+    enabled: open && showFund,
+  });
   const [account, setAccount] = useState("");
   const [counterAccount, setCounterAccount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [bankAccount, setBankAccount] = useState("");
+  const [fundId, setFundId] = useState("");
+  const eligibleFunds = useMemo(
+    () => funds.filter(fund => fund.isActive && fund.locationId === locationId),
+    [funds, locationId],
+  );
 
   const locationBanks = useMemo(() => {
     const raw = locations.find(location => location.id === locationId)?.bankAccounts;
@@ -84,10 +109,11 @@ export function InvoicePaymentStatusDialog({
     if (open) {
       setAccount(initialAccount ?? "");
       setCounterAccount(initialCounterAccount ?? "");
-      setPaymentMethod("");
+      setPaymentMethod(initialPaymentMethod ?? "");
       setBankAccount(initialAppliedBankAccount?.bankAccount ?? "");
+      setFundId(initialFundId ?? "");
     }
-  }, [open, initialAccount, initialCounterAccount, initialAppliedBankAccount]);
+  }, [open, initialAccount, initialCounterAccount, initialPaymentMethod, initialAppliedBankAccount, initialFundId]);
 
   const searchPlaceholder = lang === "en"
     ? "Search by account code or name..."
@@ -183,6 +209,33 @@ export function InvoicePaymentStatusDialog({
               )}
             </div>
           )}
+
+          {showFund && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">
+                Quỹ <span className="text-destructive">*</span>
+              </label>
+              <Select value={fundId} onValueChange={setFundId}>
+                <SelectTrigger className="h-10" data-testid="quick-payment-fund">
+                  <SelectValue placeholder="Chọn quỹ nhận tiền" />
+                </SelectTrigger>
+                <SelectContent>
+                  {eligibleFunds.map(fund => (
+                    <SelectItem key={fund.id} value={fund.id}>
+                      {fund.code} - {fund.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {fundsError ? (
+                <p className="text-xs text-destructive">Không tải được danh sách quỹ. Vui lòng thử lại.</p>
+              ) : !locationId ? (
+                <p className="text-xs text-muted-foreground">Chỉ chọn quỹ khi hóa đơn thuộc cùng một cơ sở.</p>
+              ) : !fundsLoading && eligibleFunds.length === 0 ? (
+                <p className="text-xs text-destructive">Cơ sở này chưa có quỹ đang hoạt động.</p>
+              ) : null}
+            </div>
+          )}
         </div>
 
         <DialogFooter>
@@ -199,13 +252,14 @@ export function InvoicePaymentStatusDialog({
             onClick={() => onConfirm({
               account: account || undefined,
               counterAccount: counterAccount || undefined,
-              paymentMethod,
+              paymentMethod: paymentMethod || undefined,
               appliedBankAccount: paymentMethod === "transfer"
                 ? locationBanks.find(bank => bank.bankAccount === bankAccount)
                   ?? (bankAccount ? { bankAccount } : locationId ? null : undefined)
                 : null,
+              fundId: showFund ? fundId || undefined : undefined,
             })}
-            disabled={!paymentMethod || isPending}
+            disabled={(requirePaymentMethod && !paymentMethod) || (showFund && (!fundId || fundsLoading || fundsError)) || isPending}
             data-testid="quick-payment-confirm"
           >
             {isPending ? t("finance.processing") : "Xác nhận"}

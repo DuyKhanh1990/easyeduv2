@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useLanguage } from "@/hooks/use-language";
 import {
@@ -22,11 +23,14 @@ type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
 type FundKind = "Nhập quỹ" | "Xuất quỹ";
 
 type Transaction = {
-  id: number;
+  id: string;
+  invoiceCode: string;
+  fundId: string;
   fund: string;
+  fundCode: string;
   kind: FundKind;
   title: string;
-  amount: number;
+  amount: string | number;
   status: FundStatus;
   description: string;
   date: string;
@@ -34,40 +38,32 @@ type Transaction = {
   branch: string;
 };
 
-const transactions: Transaction[] = [
-  { id: 26, fund: "Quỹ tiền mặt", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 236", amount: 11000000, status: "Đã xác nhận", description: "Nhập quỹ từ hóa đơn số 236", date: "20/04/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Cầu Giấy" },
-  { id: 33, fund: "Vietcombank", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 483", amount: 700000, status: "Đã xác nhận", description: "Nhập quỹ từ hóa đơn số 483", date: "20/09/2026", creator: "CEO CENTER", branch: "Cơ sở Đống Đa" },
-  { id: 29, fund: "Techcombank", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 310", amount: 4000000, status: "Chờ xác nhận", description: "Nhập quỹ từ hóa đơn số 310", date: "15/06/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Cầu Giấy" },
-  { id: 31, fund: "Quỹ công đoàn", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 394", amount: 600000, status: "Chờ xác nhận", description: "Nhập quỹ từ hóa đơn số 394", date: "20/07/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Hai Bà Trưng" },
-  { id: 27, fund: "Quỹ công đoàn", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 312", amount: 3000000, status: "Đã xác nhận", description: "Nhập quỹ từ hóa đơn số 312", date: "03/06/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Cầu Giấy" },
-  { id: 6, fund: "Quỹ công đoàn", kind: "Xuất quỹ", title: "Xuất quỹ từ hóa đơn số 57", amount: 12500000, status: "Chờ xác nhận", description: "Xuất quỹ từ hóa đơn số 57", date: "30/03/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Đống Đa" },
-  { id: 35, fund: "Quỹ khen thưởng", kind: "Nhập quỹ", title: "Bổ sung quỹ khen thưởng tháng 8", amount: 7000000, status: "Đã xác nhận", description: "Điều chuyển nội bộ", date: "18/08/2026", creator: "Lê Thu Hà", branch: "Cơ sở Cầu Giấy" },
-  { id: 36, fund: "Quỹ khen thưởng", kind: "Xuất quỹ", title: "Chi khen thưởng giáo viên", amount: 500000, status: "Chờ xác nhận", description: "Chi thưởng cuối kỳ", date: "19/08/2026", creator: "Lê Thu Hà", branch: "Cơ sở Cầu Giấy" },
-  { id: 18, fund: "Quỹ tiền mặt", kind: "Xuất quỹ", title: "Chi văn phòng phẩm", amount: 1350000, status: "Đã xác nhận", description: "Mua văn phòng phẩm tháng 4", date: "22/04/2026", creator: "Trần Minh Anh", branch: "Cơ sở Hai Bà Trưng" },
-  { id: 21, fund: "Vietcombank", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 421", amount: 2400000, status: "Chờ xác nhận", description: "Nhập quỹ từ hóa đơn số 421", date: "08/07/2026", creator: "CEO CENTER", branch: "Cơ sở Đống Đa" },
-  { id: 14, fund: "Techcombank", kind: "Xuất quỹ", title: "Thanh toán chi phí vận hành", amount: 1850000, status: "Đã xác nhận", description: "Chi phí vận hành tháng 5", date: "12/05/2026", creator: "Nguyễn Đức Hùng", branch: "Cơ sở Cầu Giấy" },
-  { id: 11, fund: "Quỹ công đoàn", kind: "Nhập quỹ", title: "Đóng góp quỹ công đoàn", amount: 950000, status: "Đã xác nhận", description: "Khoản đóng góp tháng 3", date: "28/03/2026", creator: "Trần Minh Anh", branch: "Cơ sở Hai Bà Trưng" },
-  { id: 9, fund: "Quỹ tiền mặt", kind: "Nhập quỹ", title: "Nhập quỹ từ hóa đơn số 183", amount: 3200000, status: "Chờ xác nhận", description: "Nhập quỹ từ hóa đơn số 183", date: "14/03/2026", creator: "Lê Thu Hà", branch: "Cơ sở Đống Đa" },
-];
-
-const fundOrder = ["Quỹ tiền mặt", "Vietcombank", "Techcombank", "Quỹ công đoàn", "Quỹ khen thưởng"];
-const money = (amount: number) => `${new Intl.NumberFormat("vi-VN").format(amount)} ₫`;
+const money = (amount: number | string) => `${new Intl.NumberFormat("vi-VN").format(Number(amount) || 0)} ₫`;
+const formatTransactionDate = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString("vi-VN");
+};
 
 export default function FundTransactions() {
   const { t } = useLanguage();
+  const { data: transactions = [], isLoading, isError } = useQuery<Transaction[]>({
+    queryKey: ["/api/finance/fund-transactions"],
+  });
   const [statusTab, setStatusTab] = useState<"Tất cả" | FundStatus>("Tất cả");
   const [search, setSearch] = useState("");
   const [branch, setBranch] = useState("Tất cả cơ sở");
   const [type, setType] = useState("Tất cả loại");
   const [showFilters, setShowFilters] = useState(false);
-  const [selectedAction, setSelectedAction] = useState<number | null>(null);
+  const [selectedAction, setSelectedAction] = useState<string | null>(null);
   const [detail, setDetail] = useState<Transaction | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
+  const branches = useMemo(() => [...new Set(transactions.map(row => row.branch).filter(Boolean))].sort(), [transactions]);
   const filtered = useMemo(() => transactions.filter((row) => {
     const needle = search.trim().toLocaleLowerCase("vi");
-    const matchesText = !needle || [row.title, row.description, row.creator, String(row.id), row.fund]
+    const matchesText = !needle || [row.title, row.description, row.creator, row.invoiceCode, row.fund]
       .some((value) => value.toLocaleLowerCase("vi").includes(needle));
     return matchesText
       && (statusTab === "Tất cả" || row.status === statusTab)
@@ -75,9 +71,22 @@ export default function FundTransactions() {
       && (type === "Tất cả loại" || row.kind === type);
   }), [search, statusTab, branch, type]);
 
-  const groupedFunds = useMemo(() => fundOrder
-    .map((name) => ({ name, rows: filtered.filter((row) => row.fund === name) }))
-    .filter((group) => group.rows.length > 0), [filtered]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageRows = useMemo(
+    () => filtered.slice((page - 1) * pageSize, page * pageSize),
+    [filtered, page, pageSize],
+  );
+  useEffect(() => setPage(1), [search, statusTab, branch, type, pageSize]);
+
+  const groupedFunds = useMemo(() => {
+    const groups = new Map<string, { name: string; rows: Transaction[] }>();
+    for (const row of pageRows) {
+      const group = groups.get(row.fundId) ?? { name: `${row.fundCode} · ${row.fund}`, rows: [] };
+      group.rows.push(row);
+      groups.set(row.fundId, group);
+    }
+    return [...groups.values()];
+  }, [pageRows]);
 
   const clearFilters = () => {
     setSearch("");
@@ -101,9 +110,9 @@ export default function FundTransactions() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <div className="hidden items-center gap-1.5 rounded border border-[#eedca7] bg-[#fff9e8] px-2.5 py-1.5 text-[11px] font-medium text-[#886b2c] sm:flex">
+                <div className="hidden items-center gap-1.5 rounded border border-[#d9e5d9] bg-[#f2f8f2] px-2.5 py-1.5 text-[11px] font-medium text-[#55705a] sm:flex">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#d6a944]" />
-                  Dữ liệu minh họa · Không phải giao dịch thực
+                  Phiếu thu / chi từ hóa đơn đã xác nhận
                 </div>
                 <button
                   type="button"
@@ -147,7 +156,7 @@ export default function FundTransactions() {
               <div className="flex items-center gap-2">
                 <div className="hidden items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#4c5870] sm:flex">
                   <CalendarDays className="h-3.5 w-3.5 text-[#7e8794]" />
-                  1 tháng 1, 2026 – 31 tháng 12, 2026
+                  Tất cả thời gian
                   <ChevronDown className="h-3 w-3 text-[#818894]" />
                 </div>
                 <button
@@ -170,9 +179,7 @@ export default function FundTransactions() {
                   Cơ sở
                   <select value={branch} onChange={(event) => setBranch(event.target.value)} className="h-8 rounded border border-[#d9dce1] bg-white px-2 text-xs font-normal normal-case text-[#344052] outline-none focus:border-[#7c8bb8]">
                     <option>Tất cả cơ sở</option>
-                    <option>Cơ sở Cầu Giấy</option>
-                    <option>Cơ sở Đống Đa</option>
-                    <option>Cơ sở Hai Bà Trưng</option>
+                    {branches.map(name => <option key={name}>{name}</option>)}
                   </select>
                 </label>
                 <label className="flex min-w-[150px] flex-1 flex-col gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#777f8b]">
@@ -207,7 +214,7 @@ export default function FundTransactions() {
               )}
             </label>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => window.alert("Bản minh họa tĩnh — dữ liệu chưa được kết nối để tải xuống.")} className="inline-flex h-8 items-center gap-1.5 rounded border border-[#d9dce1] bg-[#f5f5f4] px-3 text-xs font-semibold text-[#424a57] hover:bg-[#ececeb]">
+              <button type="button" disabled title="Chức năng tải xuống sẽ được bổ sung sau" className="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded border border-[#e3e4e6] bg-[#f2f2f1] px-3 text-xs font-semibold text-[#a3a7ac]">
                 <ArrowDownToLine className="h-3.5 w-3.5" />
                 Tải xuống
               </button>
@@ -236,14 +243,14 @@ export default function FundTransactions() {
               </thead>
               <tbody>
                 {groupedFunds.map(({ name, rows }) => {
-                  const income = rows.filter((row) => row.kind === "Nhập quỹ").reduce((sum, row) => sum + row.amount, 0);
-                  const expense = rows.filter((row) => row.kind === "Xuất quỹ").reduce((sum, row) => sum + row.amount, 0);
+                  const income = rows.filter((row) => row.kind === "Nhập quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
+                  const expense = rows.filter((row) => row.kind === "Xuất quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
                   return (
                     <FundGroup key={name} name={name} total={`${money(income)} / ${expense ? money(expense) : "0"}`}>
                       {rows.map((row) => (
                         <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
                           <td className="border-b border-[#e9eaec] px-3 py-2.5"><input aria-label={`Chọn phiếu ${row.id}`} type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></td>
-                          <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.id}</td>
+                          <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.invoiceCode}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.kind}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5">
                             <button type="button" onClick={() => setDetail(row)} className="text-left font-medium text-[#39769e] hover:text-[#245d82] hover:underline">
@@ -259,7 +266,7 @@ export default function FundTransactions() {
                             </span>
                           </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.description}</td>
-                          <td className="border-b border-[#e9eaec] px-2 py-2.5 tabular-nums text-[#596273]">{row.date}</td>
+                          <td className="border-b border-[#e9eaec] px-2 py-2.5 tabular-nums text-[#596273]">{formatTransactionDate(row.date)}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.creator}</td>
                           <td className="sticky right-0 border-b border-l border-[#e9eaec] bg-white px-2 py-1.5 text-center shadow-[-4px_0_8px_rgba(35,43,56,0.035)] group-hover/row:bg-[#f8f9fb]">
                             <button type="button" aria-label={`Thao tác phiếu ${row.id}`} aria-expanded={selectedAction === row.id} onClick={() => setSelectedAction(selectedAction === row.id ? null : row.id)} className="inline-flex h-8 w-9 items-center justify-center rounded text-[#737b84] hover:bg-[#eceef2] hover:text-[#37445d]">
@@ -270,7 +277,7 @@ export default function FundTransactions() {
                                 <button type="button" onClick={() => { setDetail(row); setSelectedAction(null); }} className="flex w-full items-center gap-2 rounded px-2 py-2 text-xs text-[#465064] hover:bg-[#f2f4f7]">
                                   <Eye className="h-3.5 w-3.5" /> Xem chi tiết
                                 </button>
-                                <p className="border-t border-[#eceef0] px-2 py-2 text-[10px] leading-4 text-[#9299a2]">Bản xem trước · Chưa có nghiệp vụ</p>
+                                 <p className="border-t border-[#eceef0] px-2 py-2 text-[10px] leading-4 text-[#9299a2]">Phiếu liên kết với hóa đơn; chưa chỉnh sửa tại đây.</p>
                               </div>
                             )}
                           </td>
@@ -284,8 +291,10 @@ export default function FundTransactions() {
                     <td colSpan={10} className="px-6 py-16 text-center">
                       <div className="mx-auto flex max-w-xs flex-col items-center">
                         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#f0f1f3] text-[#8b929d]"><Search className="h-4 w-4" /></div>
-                        <p className="text-sm font-semibold text-[#475164]">Không tìm thấy giao dịch phù hợp</p>
-                        <p className="mt-1 text-xs text-[#818a98]">Thử đổi từ khóa hoặc xóa các bộ lọc đang chọn.</p>
+                        <p className="text-sm font-semibold text-[#475164]">
+                          {isLoading ? "Đang tải giao dịch quỹ..." : isError ? "Không tải được giao dịch quỹ" : transactions.length ? "Không tìm thấy giao dịch phù hợp" : "Chưa có giao dịch quỹ"}
+                        </p>
+                        {!isLoading && !isError && <p className="mt-1 text-xs text-[#818a98]">{transactions.length ? "Thử đổi từ khóa hoặc xóa các bộ lọc đang chọn." : "Hóa đơn đã xác nhận và gắn quỹ sẽ hiển thị tại đây."}</p>}
                         <button type="button" onClick={clearFilters} className="mt-3 text-xs font-semibold text-[#3e54a0] hover:underline">Xóa bộ lọc</button>
                       </div>
                     </td>
@@ -297,28 +306,28 @@ export default function FundTransactions() {
 
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e4e7] bg-[#fffefa] px-4 py-2.5 text-[11px] text-[#6e7682] sm:px-5">
             <div className="flex items-center gap-2">
-              <span>Tổng cộng: <strong className="font-semibold text-[#424b59]">{filtered.length}</strong> giao dịch minh họa</span>
+              <span>Tổng cộng: <strong className="font-semibold text-[#424b59]">{filtered.length}</strong> giao dịch</span>
               {filtered.length > 0 && <span className="hidden text-[#a0a5ad] sm:inline">·</span>}
-              {filtered.length > 0 && <span className="hidden sm:inline">Số liệu chỉ phục vụ minh họa giao diện</span>}
+              {filtered.length > 0 && <span className="hidden sm:inline">Được tạo từ hóa đơn đã xác nhận</span>}
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-1.5">
                 Chuyển đến trang:
                 <select value={page} onChange={(event) => setPage(Number(event.target.value))} className="h-6 rounded border border-[#dcdee1] bg-white px-1.5 text-[11px] text-[#485161] outline-none">
-                  <option value={1}>1</option>
+                  {Array.from({ length: pageCount }, (_, index) => index + 1).map(value => <option key={value} value={value}>{value}</option>)}
                 </select>
               </label>
               <label className="hidden items-center gap-1.5 sm:flex">
                 Số hàng mỗi trang:
-                <select className="h-6 rounded border border-[#dcdee1] bg-white px-1.5 text-[11px] text-[#485161] outline-none" defaultValue="20">
+                <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="h-6 rounded border border-[#dcdee1] bg-white px-1.5 text-[11px] text-[#485161] outline-none">
                   <option value="20">20</option>
                   <option value="50">50</option>
                 </select>
               </label>
-              <span>{filtered.length ? `1–${filtered.length} / ${filtered.length}` : "0 giao dịch"}</span>
+              <span>{filtered.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filtered.length)} / ${filtered.length}` : "0 giao dịch"}</span>
               <div className="flex items-center gap-1">
-                <button type="button" disabled aria-label="Trang trước" onClick={() => setPage(1)} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronLeft className="h-3.5 w-3.5" /></button>
-                <button type="button" disabled aria-label="Trang sau" onClick={() => setPage(1)} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronRight className="h-3.5 w-3.5" /></button>
+                <button type="button" disabled={page <= 1} aria-label="Trang trước" onClick={() => setPage(value => Math.max(1, value - 1))} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronLeft className="h-3.5 w-3.5" /></button>
+                <button type="button" disabled={page >= pageCount} aria-label="Trang sau" onClick={() => setPage(value => Math.min(pageCount, value + 1))} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronRight className="h-3.5 w-3.5" /></button>
               </div>
             </div>
           </footer>
@@ -330,8 +339,8 @@ export default function FundTransactions() {
           <section role="dialog" aria-modal="true" aria-label={detail ? "Chi tiết giao dịch" : "Thêm giao dịch"} className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
               <div>
-                <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Phiếu ${detail.id} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
-                <p className="mt-1 text-xs text-[#78818d]">Bản minh họa giao diện, không ghi nhận dữ liệu.</p>
+                <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Hóa đơn ${detail.invoiceCode} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
+                <p className="mt-1 text-xs text-[#78818d]">{detail ? "Thông tin được lấy từ hóa đơn đã xác nhận." : "Tạo phiếu thủ công sẽ được bổ sung sau."}</p>
               </div>
               <button type="button" aria-label="Đóng" onClick={() => { setDetail(null); setShowCreate(false); }} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
             </div>
@@ -341,7 +350,7 @@ export default function FundTransactions() {
                 <DetailItem label="Cơ sở" value={detail.branch} />
                 <DetailItem label="Số tiền" value={money(detail.amount)} />
                 <DetailItem label="Trạng thái" value={detail.status} />
-                <DetailItem label="Ngày tạo" value={detail.date} />
+                <DetailItem label="Ngày tạo" value={formatTransactionDate(detail.date)} />
                 <DetailItem label="Người tạo" value={detail.creator} />
                 <div className="col-span-2"><DetailItem label="Tiêu đề / mô tả" value={detail.title} /></div>
               </div>
@@ -353,7 +362,7 @@ export default function FundTransactions() {
                   <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Số tiền<input disabled placeholder="Nhập số tiền" className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs placeholder:text-[#a0a5ad]" /></label>
                   <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Cơ sở<select disabled className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs text-[#818894]"><option>Chọn cơ sở</option></select></label>
                 </div>
-                <p className="rounded-md border border-[#eedca7] bg-[#fff9e8] px-3 py-2.5 text-xs leading-5 text-[#806a39]">Biểu mẫu đang ở chế độ xem trước. Chưa có API hoặc thao tác lưu giao dịch.</p>
+                <p className="rounded-md border border-[#eedca7] bg-[#fff9e8] px-3 py-2.5 text-xs leading-5 text-[#806a39]">Hiện tại trang chỉ hiển thị phiếu được tạo từ hóa đơn; chưa hỗ trợ tạo phiếu thủ công.</p>
               </div>
             )}
             <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
