@@ -112,6 +112,7 @@ type ScoreSheetTemplateDialogProps = {
   open: boolean;
   template: ScoreSheetTemplate | null;
   initialTemplate?: ScoreSheetTemplate | null;
+  readOnly?: boolean;
   conversionTemplates: ScoreConversionTemplate[];
   conversionTemplatesLoading: boolean;
   saving: boolean;
@@ -141,6 +142,7 @@ export function ScoreSheetTemplateDialog({
   open,
   template,
   initialTemplate = null,
+  readOnly = false,
   conversionTemplates,
   conversionTemplatesLoading,
   saving,
@@ -421,6 +423,7 @@ export function ScoreSheetTemplateDialog({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (readOnly) return;
     setFormError("");
     const gradeBands = draft.gradeBands ?? [];
     if (gradeBands.some((band) => !band.label.trim())) {
@@ -483,13 +486,22 @@ export function ScoreSheetTemplateDialog({
         <DialogContent className="flex h-[98vh] max-h-[98vh] w-[98vw] max-w-[98vw] flex-col gap-0 overflow-hidden bg-slate-100 p-0">
           <DialogHeader className="shrink-0 border-b bg-white px-5 py-4 pr-14 sm:px-6">
             <DialogTitle>
-              {template ? "Sửa bảng điểm mẫu" : initialTemplate ? "Sao chép bảng điểm mẫu" : "Thêm bảng điểm mẫu"}
+              {readOnly
+                ? "Xem bảng điểm mẫu"
+                : template
+                  ? "Sửa bảng điểm mẫu"
+                  : initialTemplate
+                    ? "Sao chép bảng điểm mẫu"
+                    : "Thêm bảng điểm mẫu"}
             </DialogTitle>
             <DialogDescription>
-              Tạo cấu trúc bảng điểm và tùy chọn liên kết với một bảng quy đổi quốc tế.
+              {readOnly
+                ? "Thông tin bảng điểm đã lưu ở chế độ chỉ xem."
+                : "Tạo cấu trúc bảng điểm và tùy chọn liên kết với một bảng quy đổi quốc tế."}
             </DialogDescription>
           </DialogHeader>
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
+            <fieldset disabled={readOnly} className="flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
               <div className="grid items-start gap-4 lg:grid-cols-2">
             <section className="grid gap-4 rounded-lg border bg-white p-4 sm:grid-cols-2">
@@ -1173,13 +1185,16 @@ export function ScoreSheetTemplateDialog({
 
               {formError && <p className="text-sm text-destructive" role="alert">{formError}</p>}
             </div>
+            </fieldset>
             <DialogFooter className="shrink-0 border-t bg-white px-5 py-3 sm:px-6">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-                Hủy
+                {readOnly ? "Đóng" : "Hủy"}
               </Button>
-              <Button type="submit" disabled={saving || hasInvalidSkillMaximums}>
-                {saving ? "Đang lưu..." : "Lưu bảng điểm mẫu"}
-              </Button>
+              {!readOnly && (
+                <Button type="submit" disabled={saving || hasInvalidSkillMaximums}>
+                  {saving ? "Đang lưu..." : "Lưu bảng điểm mẫu"}
+                </Button>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>

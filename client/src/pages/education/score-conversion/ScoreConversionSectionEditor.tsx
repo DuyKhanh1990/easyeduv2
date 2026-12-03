@@ -11,6 +11,7 @@ type ScoreConversionMapping = ScoreConversionSection["mappings"][number];
 type ScoreConversionSectionEditorProps = {
   sections: ScoreConversionSection[];
   activeSectionId: string;
+  readOnly?: boolean;
   onActiveSectionChange: (sectionId: string) => void;
   onAddSection: () => void;
   onUpdateSection: (
@@ -34,6 +35,7 @@ const numericValue = (value: string) => (value === "" ? 0 : Number(value));
 export function ScoreConversionSectionEditor({
   sections,
   activeSectionId,
+  readOnly = false,
   onActiveSectionChange,
   onAddSection,
   onUpdateSection,
@@ -50,10 +52,12 @@ export function ScoreConversionSectionEditor({
         <div>
           <h3 className="font-semibold">Các phần thi và thang điểm</h3>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={onAddSection}>
-          <Plus className="mr-1 h-4 w-4" />
-          Thêm phần thi
-        </Button>
+        {!readOnly && (
+          <Button type="button" variant="outline" size="sm" onClick={onAddSection}>
+            <Plus className="mr-1 h-4 w-4" />
+            Thêm phần thi
+          </Button>
+        )}
       </div>
 
       <Tabs
@@ -84,6 +88,7 @@ export function ScoreConversionSectionEditor({
                     value={section.name}
                     onChange={(event) => onUpdateSection(section.id, { name: event.target.value })}
                     maxLength={120}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -94,6 +99,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.rawMinScore}
                     onChange={(event) => onUpdateSection(section.id, { rawMinScore: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -104,6 +110,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.rawMaxScore}
                     onChange={(event) => onUpdateSection(section.id, { rawMaxScore: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -115,6 +122,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.rawStep}
                     onChange={(event) => onUpdateSection(section.id, { rawStep: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -124,6 +132,7 @@ export function ScoreConversionSectionEditor({
                     value={section.rawUnit}
                     onChange={(event) => onUpdateSection(section.id, { rawUnit: event.target.value })}
                     maxLength={40}
+                    disabled={readOnly}
                   />
                 </div>
               </div>
@@ -145,6 +154,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.convertedMinScore}
                     onChange={(event) => onUpdateSection(section.id, { convertedMinScore: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -155,6 +165,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.convertedMaxScore}
                     onChange={(event) => onUpdateSection(section.id, { convertedMaxScore: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -166,6 +177,7 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.convertedStep}
                     onChange={(event) => onUpdateSection(section.id, { convertedStep: numericValue(event.target.value) })}
+                    disabled={readOnly}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -175,6 +187,7 @@ export function ScoreConversionSectionEditor({
                     value={section.convertedUnit}
                     onChange={(event) => onUpdateSection(section.id, { convertedUnit: event.target.value })}
                     maxLength={40}
+                    disabled={readOnly}
                   />
                 </div>
               </div>
@@ -185,7 +198,7 @@ export function ScoreConversionSectionEditor({
                 <div>
                   <h4 className="font-medium">Bảng quy đổi {section.name}</h4>
                 </div>
-                <div className="flex items-center gap-1">
+                {!readOnly && <div className="flex items-center gap-1">
                   <Button
                     type="button"
                     variant="ghost"
@@ -222,7 +235,7 @@ export function ScoreConversionSectionEditor({
                     <Plus className="mr-1 h-4 w-4" />
                     Thêm khoảng điểm
                   </Button>
-                </div>
+                </div>}
               </div>
 
               <div className="overflow-x-auto">
@@ -249,6 +262,7 @@ export function ScoreConversionSectionEditor({
                             onChange={(event) => onUpdateMapping(section.id, mapping.id, {
                               rawFrom: numericValue(event.target.value),
                             })}
+                            disabled={readOnly}
                           />
                         </td>
                         <td className="px-2 py-1.5">
@@ -261,6 +275,7 @@ export function ScoreConversionSectionEditor({
                             onChange={(event) => onUpdateMapping(section.id, mapping.id, {
                               rawTo: numericValue(event.target.value),
                             })}
+                            disabled={readOnly}
                           />
                         </td>
                         <td className="px-2 py-1.5">
@@ -273,6 +288,7 @@ export function ScoreConversionSectionEditor({
                             onChange={(event) => onUpdateMapping(section.id, mapping.id, {
                               internalScore: numericValue(event.target.value),
                             })}
+                            disabled={readOnly}
                           />
                         </td>
                         <td className="px-2 py-1.5">
@@ -285,10 +301,11 @@ export function ScoreConversionSectionEditor({
                             onChange={(event) => onUpdateMapping(section.id, mapping.id, {
                               convertedScore: numericValue(event.target.value),
                             })}
+                            disabled={readOnly}
                           />
                         </td>
                         <td className="px-1 py-1.5">
-                          <Button
+                          {!readOnly && <Button
                             type="button"
                             variant="ghost"
                             size="icon"
@@ -296,7 +313,7 @@ export function ScoreConversionSectionEditor({
                             onClick={() => onRemoveMapping(section.id, mapping.id)}
                           >
                             <Trash2 className="h-4 w-4" />
-                          </Button>
+                          </Button>}
                         </td>
                       </tr>
                     )) : (

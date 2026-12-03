@@ -26,6 +26,7 @@ type ScoreConversionTemplateDialogProps = {
   open: boolean;
   template: ScoreConversionTemplate | null;
   initialTemplate: ScoreConversionTemplate | null;
+  readOnly?: boolean;
   templates: ScoreConversionTemplate[];
   initialTypeKey: ScoreConversionTypeKey;
   saving: boolean;
@@ -39,6 +40,7 @@ export function ScoreConversionTemplateDialog({
   open,
   template,
   initialTemplate,
+  readOnly = false,
   templates,
   initialTypeKey,
   saving,
@@ -296,6 +298,7 @@ export function ScoreConversionTemplateDialog({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (readOnly) return;
     const validationError = validateDraft();
     setFormError(validationError);
     if (validationError) return;
@@ -315,10 +318,18 @@ export function ScoreConversionTemplateDialog({
       <DialogContent className="w-[98vw] max-w-[98vw] max-h-[92vh] overflow-y-auto bg-slate-100">
         <DialogHeader>
           <DialogTitle>
-            {template ? "Sửa bảng điểm quy đổi" : initialTemplate ? "Sao chép bảng điểm quy đổi" : "Thêm bảng điểm quy đổi"}
+            {readOnly
+              ? "Xem bảng điểm quy đổi"
+              : template
+                ? "Sửa bảng điểm quy đổi"
+                : initialTemplate
+                  ? "Sao chép bảng điểm quy đổi"
+                  : "Thêm bảng điểm quy đổi"}
           </DialogTitle>
           <DialogDescription>
-            Tạo bảng quy đổi dùng chung cho loại bài kiểm tra; bảng này chưa gắn với một bài kiểm tra cụ thể.
+            {readOnly
+              ? "Thông tin cấu hình đã lưu ở chế độ chỉ xem."
+              : "Tạo bảng quy đổi dùng chung cho loại bài kiểm tra; bảng này chưa gắn với một bài kiểm tra cụ thể."}
           </DialogDescription>
         </DialogHeader>
 
@@ -326,8 +337,8 @@ export function ScoreConversionTemplateDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="score-conversion-type">Loại bài kiểm tra</Label>
-              <Select value={draft.typeKey} onValueChange={(value) => changeType(value as ScoreConversionTypeKey)}>
-                <SelectTrigger id="score-conversion-type" aria-label="Loại bài kiểm tra">
+              <Select value={draft.typeKey} onValueChange={(value) => changeType(value as ScoreConversionTypeKey)} disabled={readOnly}>
+                <SelectTrigger id="score-conversion-type" aria-label="Loại bài kiểm tra" disabled={readOnly}>
                   <SelectValue placeholder="Chọn loại bài kiểm tra" />
                 </SelectTrigger>
                 <SelectContent>
@@ -353,6 +364,7 @@ export function ScoreConversionTemplateDialog({
                   onChange={(event) => setDraft((current) => ({ ...current, typeName: event.target.value }))}
                   placeholder="Ví dụ: Bài kiểm tra nội bộ"
                   maxLength={100}
+                  disabled={readOnly}
                 />
               </div>
             )}
@@ -363,6 +375,7 @@ export function ScoreConversionTemplateDialog({
               <ScoreConversionSectionEditor
                 sections={draft.sections}
                 activeSectionId={activeSectionId}
+                readOnly={readOnly}
                 onActiveSectionChange={setActiveSectionId}
                 onAddSection={addSection}
                 onUpdateSection={updateSection}
@@ -389,6 +402,7 @@ export function ScoreConversionTemplateDialog({
               <Label htmlFor="overall-method">Công thức tính điểm Tổng</Label>
               <Select
                 value={draft.overallRule.method}
+                disabled={readOnly}
                 onValueChange={(value) => {
                   const method = value as "sum" | "average" | "custom";
                   if (method === "custom" && !draft.overallRule.formula.trim()) {
@@ -399,7 +413,7 @@ export function ScoreConversionTemplateDialog({
                   updateRule({ method });
                 }}
               >
-                <SelectTrigger id="overall-method"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="overall-method" disabled={readOnly}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="average">Trung bình các phần thi</SelectItem>
                   <SelectItem value="sum">Cộng điểm các phần thi</SelectItem>
@@ -423,22 +437,25 @@ export function ScoreConversionTemplateDialog({
                   onChange={(event) => updateRule({ formula: event.target.value })}
                   placeholder="=[Listening] * 2 + [Reading] * 20%"
                   maxLength={1000}
+                  disabled={readOnly}
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-muted-foreground">Biến có sẵn:</span>
-                  {draft.sections.map((section) => (
-                    <Button
-                      key={section.id}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      title={`Chèn biến [${section.name}]`}
-                      onClick={() => insertFormulaVariable(section.name)}
-                    >
-                      {section.name}
-                    </Button>
-                  ))}
-                </div>
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Biến có sẵn:</span>
+                    {draft.sections.map((section) => (
+                      <Button
+                        key={section.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        title={`Chèn biến [${section.name}]`}
+                        onClick={() => insertFormulaVariable(section.name)}
+                      >
+                        {section.name}
+                      </Button>
+                    ))}
+                  </div>
+                )}
                 {draft.overallRule.formula.trim() && (
                   <p
                     className={`text-xs ${
@@ -468,11 +485,13 @@ export function ScoreConversionTemplateDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              Hủy
+              {readOnly ? "Đóng" : "Hủy"}
             </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? "Đang lưu..." : "Lưu bảng quy đổi"}
-            </Button>
+            {!readOnly && (
+              <Button type="submit" disabled={saving}>
+                {saving ? "Đang lưu..." : "Lưu bảng quy đổi"}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

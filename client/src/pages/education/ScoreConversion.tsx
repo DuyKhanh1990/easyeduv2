@@ -72,10 +72,6 @@ import {
 import { ScoreConversionTemplateDialog } from "./score-conversion/ScoreConversionTemplateDialog";
 import { ScoreSheetTemplateDialog } from "./score-conversion/ScoreSheetTemplateDialog";
 import {
-  ScoreTemplateDetailsDialog,
-  type ScoreTemplateDetailsSelection,
-} from "./score-conversion/ScoreTemplateDetailsDialog";
-import {
   StaffScoreSheetAssessmentStudentsDialog,
   type StaffAssignedScoreSheetAssessment,
 } from "@/components/education/StaffScoreSheetAssessmentStudentsDialog";
@@ -379,11 +375,12 @@ export default function ScoreConversion() {
   const { data: myPermissions } = useMyPermissions();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<ScoreConversionTemplate | null>(null);
+  const [viewingConversionTemplate, setViewingConversionTemplate] = useState<ScoreConversionTemplate | null>(null);
   const [initialConversionTemplate, setInitialConversionTemplate] = useState<ScoreConversionTemplate | null>(null);
-  const [viewingTemplateDetails, setViewingTemplateDetails] = useState<ScoreTemplateDetailsSelection | null>(null);
   const [scoreSheetDialogOpen, setScoreSheetDialogOpen] = useState(false);
   const [manualCreateOpen, setManualCreateOpen] = useState(false);
   const [editingScoreSheetTemplate, setEditingScoreSheetTemplate] = useState<ScoreSheetTemplate | null>(null);
+  const [viewingScoreSheetTemplate, setViewingScoreSheetTemplate] = useState<ScoreSheetTemplate | null>(null);
   const [initialScoreSheetTemplate, setInitialScoreSheetTemplate] = useState<ScoreSheetTemplate | null>(null);
   const [pendingTemplateDelete, setPendingTemplateDelete] = useState<PendingTemplateDelete | null>(null);
   const [pendingStudentRemoval, setPendingStudentRemoval] = useState<PendingStudentRemoval | null>(null);
@@ -923,18 +920,28 @@ export default function ScoreConversion() {
 
   const openCreateDialog = () => {
     setEditingTemplate(null);
+    setViewingConversionTemplate(null);
     setInitialConversionTemplate(null);
     setDialogOpen(true);
   };
 
   const openEditDialog = (template: ScoreConversionTemplate) => {
     setEditingTemplate(template);
+    setViewingConversionTemplate(null);
+    setInitialConversionTemplate(null);
+    setDialogOpen(true);
+  };
+
+  const openViewConversionTemplate = (template: ScoreConversionTemplate) => {
+    setEditingTemplate(null);
+    setViewingConversionTemplate(template);
     setInitialConversionTemplate(null);
     setDialogOpen(true);
   };
 
   const openCopyConversionTemplateDialog = (template: ScoreConversionTemplate) => {
     setEditingTemplate(null);
+    setViewingConversionTemplate(null);
     setInitialConversionTemplate(createScoreConversionTemplateCopy(template, savedTemplates));
     setDialogOpen(true);
   };
@@ -945,18 +952,28 @@ export default function ScoreConversion() {
 
   const openCreateScoreSheetTemplateDialog = () => {
     setEditingScoreSheetTemplate(null);
+    setViewingScoreSheetTemplate(null);
     setInitialScoreSheetTemplate(null);
     setScoreSheetDialogOpen(true);
   };
 
   const openEditScoreSheetTemplateDialog = (template: ScoreSheetTemplate) => {
     setEditingScoreSheetTemplate(template);
+    setViewingScoreSheetTemplate(null);
+    setInitialScoreSheetTemplate(null);
+    setScoreSheetDialogOpen(true);
+  };
+
+  const openViewScoreSheetTemplate = (template: ScoreSheetTemplate) => {
+    setEditingScoreSheetTemplate(null);
+    setViewingScoreSheetTemplate(template);
     setInitialScoreSheetTemplate(null);
     setScoreSheetDialogOpen(true);
   };
 
   const openCopyScoreSheetTemplateDialog = (template: ScoreSheetTemplate) => {
     setEditingScoreSheetTemplate(null);
+    setViewingScoreSheetTemplate(null);
     setInitialScoreSheetTemplate(createScoreSheetTemplateCopy(
       template,
       scoreSheetTemplatesQuery.data ?? [],
@@ -1091,7 +1108,7 @@ export default function ScoreConversion() {
                                       size="icon"
                                       aria-label={`Xem bảng ${template.typeName}`}
                                       title="Xem chi tiết cấu hình điểm quy đổi"
-                                      onClick={() => setViewingTemplateDetails({ kind: "conversion", template })}
+                                      onClick={() => openViewConversionTemplate(template)}
                                     >
                                       <Eye className="h-4 w-4" />
                                     </Button>
@@ -1253,7 +1270,7 @@ export default function ScoreConversion() {
                                         size="icon"
                                         aria-label={`Xem bảng điểm mẫu ${template.name}`}
                                         title="Xem đầy đủ thông tin bảng điểm mẫu"
-                                        onClick={() => setViewingTemplateDetails({ kind: "score-sheet", template })}
+                                        onClick={() => openViewScoreSheetTemplate(template)}
                                       >
                                         <Eye className="h-4 w-4" />
                                       </Button>
@@ -2276,36 +2293,37 @@ export default function ScoreConversion() {
       </div>
       <ScoreConversionTemplateDialog
         open={dialogOpen}
-        template={editingTemplate}
+        template={viewingConversionTemplate ?? editingTemplate}
         initialTemplate={initialConversionTemplate}
+        readOnly={Boolean(viewingConversionTemplate)}
         templates={savedTemplates}
         initialTypeKey={initialTypeKey}
         saving={saveMutation.isPending}
         onOpenChange={(open) => {
           setDialogOpen(open);
-          if (!open) setInitialConversionTemplate(null);
+          if (!open) {
+            setInitialConversionTemplate(null);
+            setViewingConversionTemplate(null);
+          }
         }}
         onSave={handleSave}
       />
       <ScoreSheetTemplateDialog
         open={scoreSheetDialogOpen}
-        template={editingScoreSheetTemplate}
+        template={viewingScoreSheetTemplate ?? editingScoreSheetTemplate}
         initialTemplate={initialScoreSheetTemplate}
+        readOnly={Boolean(viewingScoreSheetTemplate)}
         conversionTemplates={savedTemplates}
         conversionTemplatesLoading={templatesQuery.isLoading}
         saving={saveScoreSheetTemplateMutation.isPending}
         onOpenChange={(open) => {
           setScoreSheetDialogOpen(open);
-          if (!open) setInitialScoreSheetTemplate(null);
+          if (!open) {
+            setInitialScoreSheetTemplate(null);
+            setViewingScoreSheetTemplate(null);
+          }
         }}
         onSave={handleSaveScoreSheetTemplate}
-      />
-      <ScoreTemplateDetailsDialog
-        selection={viewingTemplateDetails}
-        conversionTemplates={savedTemplates}
-        onOpenChange={(open) => {
-          if (!open) setViewingTemplateDetails(null);
-        }}
       />
       <Dialog open={manualCreateOpen} onOpenChange={setManualCreateOpen}>
         <DialogContent className="flex h-[85vh] max-h-[900px] flex-col overflow-hidden p-0 sm:max-w-2xl">
