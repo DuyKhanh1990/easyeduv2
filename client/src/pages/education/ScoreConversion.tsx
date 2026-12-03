@@ -72,6 +72,10 @@ import {
 import { ScoreConversionTemplateDialog } from "./score-conversion/ScoreConversionTemplateDialog";
 import { ScoreSheetTemplateDialog } from "./score-conversion/ScoreSheetTemplateDialog";
 import {
+  ScoreTemplateDetailsDialog,
+  type ScoreTemplateDetailsSelection,
+} from "./score-conversion/ScoreTemplateDetailsDialog";
+import {
   StaffScoreSheetAssessmentStudentsDialog,
   type StaffAssignedScoreSheetAssessment,
 } from "@/components/education/StaffScoreSheetAssessmentStudentsDialog";
@@ -376,6 +380,7 @@ export default function ScoreConversion() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<ScoreConversionTemplate | null>(null);
   const [initialConversionTemplate, setInitialConversionTemplate] = useState<ScoreConversionTemplate | null>(null);
+  const [viewingTemplateDetails, setViewingTemplateDetails] = useState<ScoreTemplateDetailsSelection | null>(null);
   const [scoreSheetDialogOpen, setScoreSheetDialogOpen] = useState(false);
   const [manualCreateOpen, setManualCreateOpen] = useState(false);
   const [editingScoreSheetTemplate, setEditingScoreSheetTemplate] = useState<ScoreSheetTemplate | null>(null);
@@ -1043,11 +1048,17 @@ export default function ScoreConversion() {
                           <th className="px-4 py-3 font-medium">Phần thi</th>
                           <th className="px-4 py-3 font-medium">Khoảng quy đổi</th>
                           <th className="px-4 py-3 font-medium">Cách tính điểm tổng</th>
-                          {(canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && <th className="w-36 px-4 py-3" />}
+                          {(canViewConversionConfig || canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && <th className="w-40 px-4 py-3" />}
                         </tr>
                       </thead>
                       <tbody>
-                        {templatesQuery.data.map((template) => (
+                        {templatesQuery.data.map((template) => {
+                          const viewOnly = !canEditConversionConfig
+                            || !canDeleteConversionConfig
+                            || templateUsageUnavailable
+                            || conversionTemplateIdsWithPublishedScores.has(template.id)
+                            || conversionTemplateIdsInUse.has(template.id);
+                          return (
                           <tr key={template.id} className="border-b last:border-0">
                             <td className="px-4 py-3 font-medium">{template.typeName}</td>
                             <td className="px-4 py-3">
@@ -1071,9 +1082,20 @@ export default function ScoreConversion() {
                                     : "Trung bình các phần thi"}
                               </span>
                             </td>
-                            {(canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && (
+                            {(canViewConversionConfig || canCreateConversionConfig || canEditConversionConfig || canDeleteConversionConfig) && (
                               <td className="px-4 py-3">
                                 <div className="flex items-center justify-end gap-1">
+                                  {canViewConversionConfig && viewOnly && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={`Xem bảng ${template.typeName}`}
+                                      title="Xem chi tiết cấu hình điểm quy đổi"
+                                      onClick={() => setViewingTemplateDetails({ kind: "conversion", template })}
+                                    >
+                                      <Eye className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                   {canCreateConversionConfig && (
                                     <Button
                                       variant="ghost"
@@ -1145,7 +1167,8 @@ export default function ScoreConversion() {
                               </td>
                             )}
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1200,7 +1223,7 @@ export default function ScoreConversion() {
                           <th className="px-4 py-3 font-medium">Tên bảng điểm</th>
                           <th className="px-4 py-3 font-medium">Bảng quy đổi</th>
                           <th className="px-4 py-3 font-medium">Kỹ năng</th>
-                          {(canEditScoreSheetTemplate || canDeleteScoreSheetTemplate || canCreateScoreSheetTemplate) && <th className="w-24 px-4 py-3" />}
+                          {(canViewScoreSheetTemplates || canEditScoreSheetTemplate || canDeleteScoreSheetTemplate || canCreateScoreSheetTemplate) && <th className="w-40 px-4 py-3" />}
                         </tr>
                       </thead>
                       <tbody>
@@ -1208,6 +1231,11 @@ export default function ScoreConversion() {
                           const conversion = savedTemplates.find(
                             (item) => item.id === template.scoreConversionTemplateId,
                           );
+                          const viewOnly = !canEditScoreSheetTemplate
+                            || !canDeleteScoreSheetTemplate
+                            || templateUsageUnavailable
+                            || scoreSheetTemplateIdsWithPublishedScores.has(template.id)
+                            || scoreSheetTemplateIdsInUse.has(template.id);
                           return (
                             <tr key={template.id} className="border-b last:border-0">
                               <td className="px-4 py-3 font-medium">{template.code}</td>
@@ -1216,9 +1244,20 @@ export default function ScoreConversion() {
                                 {conversion?.typeName ?? (template.scoreConversionTemplateId ? "Không tìm thấy bảng quy đổi" : "Không áp dụng")}
                               </td>
                               <td className="px-4 py-3">{conversion?.sections.length ?? template.skills.length}</td>
-                              {(canCreateScoreSheetTemplate || canEditScoreSheetTemplate || canDeleteScoreSheetTemplate) && (
+                              {(canViewScoreSheetTemplates || canCreateScoreSheetTemplate || canEditScoreSheetTemplate || canDeleteScoreSheetTemplate) && (
                                 <td className="px-4 py-3">
                                   <div className="flex items-center justify-end gap-1">
+                                    {canViewScoreSheetTemplates && viewOnly && (
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Xem bảng điểm mẫu ${template.name}`}
+                                        title="Xem đầy đủ thông tin bảng điểm mẫu"
+                                        onClick={() => setViewingTemplateDetails({ kind: "score-sheet", template })}
+                                      >
+                                        <Eye className="h-4 w-4" />
+                                      </Button>
+                                    )}
                                     {canCreateScoreSheetTemplate && (
                                       <Button
                                         variant="ghost"
@@ -2260,6 +2299,13 @@ export default function ScoreConversion() {
           if (!open) setInitialScoreSheetTemplate(null);
         }}
         onSave={handleSaveScoreSheetTemplate}
+      />
+      <ScoreTemplateDetailsDialog
+        selection={viewingTemplateDetails}
+        conversionTemplates={savedTemplates}
+        onOpenChange={(open) => {
+          if (!open) setViewingTemplateDetails(null);
+        }}
       />
       <Dialog open={manualCreateOpen} onOpenChange={setManualCreateOpen}>
         <DialogContent className="flex h-[85vh] max-h-[900px] flex-col overflow-hidden p-0 sm:max-w-2xl">
