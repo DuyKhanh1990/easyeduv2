@@ -53,8 +53,7 @@ type FundTransactionFormData = {
   locationId: string;
   fundId: string;
   title: string;
-  amount: string;
-  invoiceId: string | null;
+  invoiceId: string;
   invoiceScheduleId: string | null;
   recipientName: string;
   description: string;
@@ -107,6 +106,7 @@ export default function FundTransactions() {
     onSuccess: () => {
       setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       toast({ title: "Đã cập nhật phiếu quỹ" });
     },
     onError: (error: Error) => toast({
@@ -121,6 +121,7 @@ export default function FundTransactions() {
     onSuccess: () => {
       setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       toast({ title: "Đã xóa phiếu quỹ" });
     },
     onError: (error: Error) => toast({
@@ -594,24 +595,15 @@ type StaffOption = {
   fullName?: string | null;
 };
 
-type InvoiceOptionRow = {
-  id: string;
-  code?: string | null;
-  name?: string | null;
-  type?: string | null;
-  grandTotal?: string | number | null;
-  paymentSchedule?: Array<{
-    id: string;
-    label?: string | null;
-    code?: string | null;
-    amount?: string | number | null;
-  }> | null;
-};
-
 type FundInvoiceOption = {
   value: string;
   invoiceId: string;
   invoiceScheduleId: string | null;
+  invoiceCode: string;
+  invoiceLabel: string;
+  amount: string | number;
+  title: string;
+  description: string;
   label: string;
 };
 
@@ -630,11 +622,12 @@ function EditFundTransactionDialog({
   const [locationId, setLocationId] = useState(transaction.locationId);
   const [fundId, setFundId] = useState(transaction.fundId);
   const [title, setTitle] = useState(transaction.title);
-  const [amount, setAmount] = useState(String(transaction.amount));
   const [invoiceRef, setInvoiceRef] = useState(
     getFundInvoiceRef(transaction.invoiceId, transaction.invoiceScheduleId),
   );
-  const [recipientName, setRecipientName] = useState(transaction.recipientName ?? "");
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [selectedInvoiceOption, setSelectedInvoiceOption] = useState<FundInvoiceOption | null>(null);
+  const [recipientName, setRecipientName] = useState(transaction.recipientName || transaction.creator || "");
   const [description, setDescription] = useState(transaction.description ?? "");
   const [createdAt, setCreatedAt] = useState(toBangkokDateInput(transaction.date));
   const [status, setStatus] = useState<"pending" | "confirmed">(
@@ -648,12 +641,11 @@ function EditFundTransactionDialog({
     queryKey: [locationId ? `/api/staff?locationId=${locationId}&minimal=true` : "/api/staff?minimal=true"],
     enabled: Boolean(locationId),
   });
-  const invoiceType = transaction.kind === "Nhập quỹ" ? "Thu" : "Chi";
-  const invoiceQueryPath = locationId
-    ? `/api/finance/invoices?locationId=${encodeURIComponent(locationId)}&type=${invoiceType}&tabFilter=all&limit=200&page=1`
-    : "/api/finance/invoices?tabFilter=all&limit=200&page=1";
-  const { data: invoiceResult } = useQuery<{ data?: InvoiceOptionRow[] }>({
-    queryKey: [invoiceQueryPath],
+  const invoiceOptionsPath = locationId
+    ? `/api/finance/fund-transactions/eligible-invoices?locationId=${encodeURIComponent(locationId)}&kind=${encodeURIComponent(transaction.kind)}&transactionId=${encodeURIComponent(transaction.id)}&search=${encodeURIComponent(invoiceSearch)}`
+    : "/api/finance/fund-transactions/eligible-invoices";
+  const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery<FundInvoiceOption[]>({
+    queryKey: [invoiceOptionsPath],
     enabled: Boolean(locationId),
   });
 
@@ -661,42 +653,15 @@ function EditFundTransactionDialog({
     () => funds.filter(fund => fund.locationId === locationId && (fund.isActive || fund.id === transaction.fundId)),
     [funds, locationId, transaction.fundId],
   );
-  const invoiceOptions = useMemo(() => {
-    const options: FundInvoiceOption[] = [];
-    for (const invoice of invoiceResult?.data ?? []) {
-      const schedules = invoice.paymentSchedule ?? [];
-      if (schedules.length) {
-        for (const [index, schedule] of schedules.entries()) {
-          options.push({
-            value: getFundInvoiceRef(invoice.id, schedule.id),
-            invoiceId: invoice.id,
-            invoiceScheduleId: schedule.id,
-            label: `${invoice.code ?? "Hóa đơn"} · ${schedule.label || schedule.code || `Đợt ${index + 1}`} · ${money(schedule.amount ?? 0)}`,
-          });
-        }
-      } else {
-        options.push({
-          value: getFundInvoiceRef(invoice.id, null),
-          invoiceId: invoice.id,
-          invoiceScheduleId: null,
-          label: `${invoice.code ?? "Hóa đơn"} · ${invoice.name ?? "Không có tiêu đề"} · ${money(invoice.grandTotal ?? 0)}`,
-        });
-      }
-    }
-    if (
-      transaction.invoiceId &&
-      transaction.locationId === locationId &&
-      !options.some(option => option.value === getFundInvoiceRef(transaction.invoiceId, transaction.invoiceScheduleId))
-    ) {
-      options.unshift({
-        value: getFundInvoiceRef(transaction.invoiceId, transaction.invoiceScheduleId),
-        invoiceId: transaction.invoiceId,
-        invoiceScheduleId: transaction.invoiceScheduleId,
-        label: transaction.invoiceLabel || transaction.invoiceCode,
-      });
-    }
-    return options;
-  }, [invoiceResult?.data, locationId, transaction]);
+  const selectedInvoice = invoiceOptions.find(option => option.value === invoiceRef) ?? selectedInvoiceOption;
+  const visibleInvoiceOptions = selectedInvoice && !invoiceOptions.some(option => option.value === selectedInvoice.value)
+    ? [selectedInvoice, ...invoiceOptions]
+    : invoiceOptions;
+
+  useEffect(() => {
+    const match = invoiceOptions.find(option => option.value === invoiceRef);
+    if (match) setSelectedInvoiceOption(match);
+  }, [invoiceOptions, invoiceRef]);
 
   useEffect(() => {
     if (availableFunds.length && !availableFunds.some(fund => fund.id === fundId)) {
@@ -706,14 +671,14 @@ function EditFundTransactionDialog({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const selectedInvoice = invoiceOptions.find(option => option.value === invoiceRef);
+    const selectedInvoice = invoiceOptions.find(option => option.value === invoiceRef) ?? selectedInvoiceOption;
+    if (!selectedInvoice) return;
     onSave({
       locationId,
       fundId,
       title: title.trim(),
-      amount,
-      invoiceId: selectedInvoice?.invoiceId ?? null,
-      invoiceScheduleId: selectedInvoice?.invoiceScheduleId ?? null,
+      invoiceId: selectedInvoice.invoiceId,
+      invoiceScheduleId: selectedInvoice.invoiceScheduleId,
       recipientName: recipientName.trim(),
       description: description.trim(),
       createdAt: new Date(`${createdAt}T12:00:00+07:00`).toISOString(),
@@ -747,6 +712,8 @@ function EditFundTransactionDialog({
                 setLocationId(event.target.value);
                 setFundId("");
                 setInvoiceRef("");
+                setInvoiceSearch("");
+                setSelectedInvoiceOption(null);
               }}
               className={inputClass}
             >
@@ -759,8 +726,15 @@ function EditFundTransactionDialog({
             <input id="fund-edit-title" required maxLength={1000} value={title} onChange={event => setTitle(event.target.value)} className={inputClass} />
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-amount">Số tiền *</label>
-            <input id="fund-edit-amount" required type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} className={inputClass} />
+            <label className={labelClass} htmlFor="fund-edit-amount">Số tiền</label>
+            <input
+              id="fund-edit-amount"
+              value={invoiceRef ? money(selectedInvoice?.amount ?? transaction.amount) : ""}
+              placeholder="Tự động lấy từ hóa đơn liên quan"
+              readOnly
+              aria-readonly="true"
+              className={`${inputClass} cursor-not-allowed bg-[#f6f6f4]`}
+            />
           </div>
           <div>
             <label className={labelClass} htmlFor="fund-edit-fund">Quỹ *</label>
@@ -770,11 +744,42 @@ function EditFundTransactionDialog({
             </select>
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-invoice">Hóa đơn liên quan</label>
-            <select id="fund-edit-invoice" value={invoiceRef} onChange={event => setInvoiceRef(event.target.value)} className={inputClass} disabled={!locationId}>
-              <option value="">Không liên kết hóa đơn</option>
-              {invoiceOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            <label className={labelClass} htmlFor="fund-edit-invoice-search">Hóa đơn liên quan *</label>
+            <input
+              id="fund-edit-invoice-search"
+              value={invoiceSearch}
+              onChange={event => setInvoiceSearch(event.target.value)}
+              placeholder="Tìm mã hóa đơn, tên hoặc đợt"
+              className={inputClass}
+              disabled={!locationId}
+            />
+            <select
+              required
+              aria-label="Chọn hóa đơn hoặc đợt thanh toán"
+              value={invoiceRef}
+              onChange={event => {
+                const value = event.target.value;
+                const selected = invoiceOptions.find(option => option.value === value) ?? null;
+                setInvoiceRef(value);
+                setSelectedInvoiceOption(selected);
+                if (selected) {
+                  setTitle(selected.title);
+                  setDescription(selected.description);
+                }
+              }}
+              className={`${inputClass} mt-1.5`}
+              disabled={!locationId || invoicesLoading}
+            >
+              <option value="">{invoicesLoading ? "Đang tải hóa đơn..." : "Chọn hóa đơn hoặc đợt"}</option>
+              {visibleInvoiceOptions.map(option => (
+                <option key={option.value} value={option.value}>
+                  {`${option.invoiceCode} · ${option.invoiceLabel} · ${money(option.amount)}`}
+                </option>
+              ))}
             </select>
+            {!invoicesLoading && invoiceOptions.length === 0 && (
+              <p className="mt-1 text-[11px] text-[#8a6570]">Không có hóa đơn/đợt phù hợp với tìm kiếm này.</p>
+            )}
           </div>
           <div>
             <label className={labelClass} htmlFor="fund-edit-recipient">Tên người nhận nộp</label>
@@ -813,7 +818,7 @@ function EditFundTransactionDialog({
 
         <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
           <button type="button" disabled={isPending} onClick={onClose} className="h-9 rounded-md border border-[#d9dce1] bg-white px-4 text-sm font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">Hủy</button>
-          <button type="submit" disabled={isPending || !fundId} className="h-9 rounded-md bg-[#4055a2] px-4 text-sm font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
+          <button type="submit" disabled={isPending || !fundId || !invoiceRef || !selectedInvoice} className="h-9 rounded-md bg-[#4055a2] px-4 text-sm font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
             {isPending ? "Đang lưu..." : "Lưu"}
           </button>
         </div>
