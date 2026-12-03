@@ -34,10 +34,22 @@ WHERE transaction.id = numbered.id
 INSERT INTO public.invoice_code_sequences (key, current_value)
 SELECT
   numbered.location_id::text || ':' || numbered.prefix,
-  MAX(numbered.sequence_number)::integer
+  GREATEST(
+    MAX(numbered.sequence_number)::integer,
+    COALESCE(
+      MAX(
+        CASE
+          WHEN numbered.voucher_code ~ ('^' || numbered.prefix || '-[0-9]+$')
+          THEN SPLIT_PART(numbered.voucher_code, '-', 2)::integer
+        END
+      ),
+      0
+    )
+  )
 FROM (
   SELECT
     location_id,
+    voucher_code,
     CASE
       WHEN kind = 'Nhập quỹ' THEN 'NQ'
       WHEN kind = 'Xuất quỹ' THEN 'XQ'
