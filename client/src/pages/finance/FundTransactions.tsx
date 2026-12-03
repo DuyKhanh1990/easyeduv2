@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useLanguage } from "@/hooks/use-language";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
 import {
   ArrowDownToLine,
   BadgeCheck,
@@ -24,6 +26,7 @@ type FundKind = "Nhập quỹ" | "Xuất quỹ";
 
 type Transaction = {
   id: string;
+  invoiceId: string | null;
   invoiceCode: string;
   fundId: string;
   fund: string;
@@ -46,6 +49,8 @@ const formatTransactionDate = (value: string) => {
 
 export default function FundTransactions() {
   const { t } = useLanguage();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { data: transactions = [], isLoading, isError } = useQuery<Transaction[]>({
     queryKey: ["/api/finance/fund-transactions"],
   });
@@ -56,9 +61,24 @@ export default function FundTransactions() {
   const [showFilters, setShowFilters] = useState(false);
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
   const [detail, setDetail] = useState<Transaction | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<Transaction | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const confirmMutation = useMutation({
+    mutationFn: (transactionId: string) =>
+      apiRequest("PATCH", `/api/finance/fund-transactions/${transactionId}/status`, { status: "confirmed" }),
+    onSuccess: () => {
+      setConfirmTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      toast({ title: "Đã xác nhận giao dịch quỹ" });
+    },
+    onError: (error: Error) => toast({
+      title: "Không thể xác nhận giao dịch quỹ",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
 
   const branches = useMemo(() => [...new Set(transactions.map(row => row.branch).filter(Boolean))].sort(), [transactions]);
   const filtered = useMemo(() => transactions.filter((row) => {
@@ -112,7 +132,7 @@ export default function FundTransactions() {
               <div className="flex items-center gap-2">
                 <div className="hidden items-center gap-1.5 rounded border border-[#d9e5d9] bg-[#f2f8f2] px-2.5 py-1.5 text-[11px] font-medium text-[#55705a] sm:flex">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#d6a944]" />
-                  Phiếu thu / chi từ hóa đơn đã xác nhận
+                   Trạng thái giao dịch quỹ được quản lý riêng với hóa đơn
                 </div>
                 <button
                   type="button"
@@ -243,8 +263,9 @@ export default function FundTransactions() {
               </thead>
               <tbody>
                 {groupedFunds.map(({ name, rows }) => {
-                  const income = rows.filter((row) => row.kind === "Nhập quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
-                  const expense = rows.filter((row) => row.kind === "Xuất quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
+                  const confirmedRows = rows.filter(row => row.status === "Đã xác nhận");
+                  const income = confirmedRows.filter((row) => row.kind === "Nhập quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
+                  const expense = confirmedRows.filter((row) => row.kind === "Xuất quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
                   return (
                     <FundGroup key={name} name={name} total={`${money(income)} / ${expense ? money(expense) : "0"}`}>
                       {rows.map((row) => (
@@ -259,11 +280,23 @@ export default function FundTransactions() {
                           </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 font-semibold tabular-nums text-[#394250]">{money(row.amount)}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5">
-                            <span className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white ${row.status === "Đã xác nhận" ? "bg-[#4d61a5]" : "bg-[#d43b70]"}`}>
-                              {row.status === "Đã xác nhận" ? <BadgeCheck className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
-                              {row.status}
-                              <ChevronDown className="h-2.5 w-2.5 opacity-80" />
-                            </span>
+                            {row.status === "Chờ xác nhận" ? (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTarget(row)}
+                                disabled={confirmMutation.isPending}
+                                className="inline-flex items-center gap-1 rounded bg-[#d43b70] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#bd2d5f] disabled:opacity-60"
+                              >
+                                <Clock3 className="h-3 w-3" />
+                                {row.status}
+                                <ChevronDown className="h-2.5 w-2.5 opacity-80" />
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded bg-[#4d61a5] px-2 py-1 text-[10px] font-semibold text-white">
+                                <BadgeCheck className="h-3 w-3" />
+                                {row.status}
+                              </span>
+                            )}
                           </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.description}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 tabular-nums text-[#596273]">{formatTransactionDate(row.date)}</td>
@@ -308,7 +341,7 @@ export default function FundTransactions() {
             <div className="flex items-center gap-2">
               <span>Tổng cộng: <strong className="font-semibold text-[#424b59]">{filtered.length}</strong> giao dịch</span>
               {filtered.length > 0 && <span className="hidden text-[#a0a5ad] sm:inline">·</span>}
-              {filtered.length > 0 && <span className="hidden sm:inline">Được tạo từ hóa đơn đã xác nhận</span>}
+               {filtered.length > 0 && <span className="hidden sm:inline">Trạng thái giao dịch quỹ độc lập với hóa đơn</span>}
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-1.5">
@@ -340,7 +373,7 @@ export default function FundTransactions() {
             <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
               <div>
                 <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Hóa đơn ${detail.invoiceCode} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
-                <p className="mt-1 text-xs text-[#78818d]">{detail ? "Thông tin được lấy từ hóa đơn đã xác nhận." : "Tạo phiếu thủ công sẽ được bổ sung sau."}</p>
+                <p className="mt-1 text-xs text-[#78818d]">{detail ? "Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn." : "Tạo phiếu thủ công sẽ được bổ sung sau."}</p>
               </div>
               <button type="button" aria-label="Đóng" onClick={() => { setDetail(null); setShowCreate(false); }} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
             </div>
@@ -368,6 +401,29 @@ export default function FundTransactions() {
             <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
               <button type="button" onClick={() => { setDetail(null); setShowCreate(false); }} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5]">Đóng</button>
               {!detail && <button type="button" disabled className="h-8 cursor-not-allowed rounded bg-[#aeb6d0] px-3.5 text-xs font-semibold text-white">Chưa khả dụng</button>}
+            </div>
+          </section>
+        </div>
+      )}
+      {confirmTarget && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]">
+          <section role="alertdialog" aria-modal="true" aria-labelledby="fund-confirm-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
+            <div className="px-5 py-5">
+              <h2 id="fund-confirm-title" className="text-base font-bold text-[#2d394c]">Xác nhận giao dịch quỹ?</h2>
+              <p className="mt-2 text-sm leading-5 text-[#667080]">
+                Phiếu “{confirmTarget.title}” sẽ chuyển sang Đã xác nhận. Trạng thái hóa đơn sẽ không thay đổi.
+              </p>
+              <p className="mt-3 text-xs text-[#78818d]">
+                {confirmTarget.fundCode} · {confirmTarget.fund} · {money(confirmTarget.amount)}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
+              <button type="button" disabled={confirmMutation.isPending} onClick={() => setConfirmTarget(null)} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">
+                Hủy
+              </button>
+              <button type="button" disabled={confirmMutation.isPending} onClick={() => confirmMutation.mutate(confirmTarget.id)} className="h-8 rounded bg-[#3e54a0] px-3.5 text-xs font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
+                {confirmMutation.isPending ? "Đang xử lý..." : "Xác nhận"}
+              </button>
             </div>
           </section>
         </div>

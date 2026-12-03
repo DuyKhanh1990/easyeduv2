@@ -1559,6 +1559,40 @@ export const insertFinanceFundSchema = createInsertSchema(financeFunds).omit({
 export type FinanceFund = typeof financeFunds.$inferSelect;
 export type InsertFinanceFund = z.infer<typeof insertFinanceFundSchema>;
 
+export const financeFundTransactions = pgTable("finance_fund_transactions", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  fundId: uuid("fund_id").notNull().references(() => financeFunds.id, { onDelete: "restrict" }),
+  locationId: uuid("location_id").notNull().references(() => locations.id),
+  invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  invoiceCode: varchar("invoice_code", { length: 50 }),
+  kind: varchar("kind", { length: 20 }).notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  amount: decimal("amount", { precision: 15, scale: 2 }).notNull().default("0"),
+  status: varchar("status", { length: 20 }).notNull().default("pending"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  confirmedBy: uuid("confirmed_by").references(() => users.id, { onDelete: "set null" }),
+  confirmedAt: timestamp("confirmed_at"),
+}, (table) => ({
+  invoiceUniqueIdx: uniqueIndex("finance_fund_transactions_invoice_id_unique").on(table.invoiceId),
+  fundStatusCreatedAtIdx: index("finance_fund_transactions_fund_status_created_at_idx")
+    .on(table.fundId, table.status, table.createdAt),
+  locationCreatedAtIdx: index("finance_fund_transactions_location_created_at_idx")
+    .on(table.locationId, table.createdAt),
+}));
+
+export const insertFinanceFundTransactionSchema = createInsertSchema(financeFundTransactions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  confirmedAt: true,
+});
+export type FinanceFundTransaction = typeof financeFundTransactions.$inferSelect;
+export type InsertFinanceFundTransaction = z.infer<typeof insertFinanceFundTransactionSchema>;
+
 // ==========================================
 // FINANCE - VOUCHERS
 // ==========================================

@@ -29,6 +29,7 @@ import {
   classSessions,
   courseFeePackages,
   financeFunds,
+  financeFundTransactions,
   locations,
   users,
 } from "@shared/schema";
@@ -578,64 +579,94 @@ export function registerFinanceRoutes(app: Express): void {
 
   app.get("/api/finance/fund-transactions", async (req, res) => {
     try {
-      const scopes = await getInvoiceVisibilityScopes(req);
-      if (scopes.length === 0) return res.json([]);
-      const conditions = [isNotNull(invoices.fundId)];
+      const permissions = await getFundPermissions(req);
+      const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
+      if (!req.isSuperAdmin && !permissions.canView && !permissions.canViewAll && !canConfirmInvoices) {
+        return res.status(403).json({ message: "Bạn không có quyền xem giao dịch quỹ." });
+      }
+      const conditions: any[] = [];
       const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
       if (!req.isSuperAdmin) {
         if (allowedLocationIds.length === 0) return res.json([]);
-        conditions.push(inArray(invoices.locationId, allowedLocationIds) as any);
+        conditions.push(inArray(financeFundTransactions.locationId, allowedLocationIds));
       }
       const rows = await db
         .select({
-          invoiceId: invoices.id,
-          invoiceCode: invoices.code,
-          invoiceType: invoices.type,
-          invoiceStatus: invoices.status,
-          fundId: invoices.fundId,
-          amount: invoices.grandTotal,
-          paidAt: invoices.paidAt,
-          updatedAt: invoices.updatedAt,
-          createdAt: invoices.createdAt,
+          id: financeFundTransactions.id,
+          invoiceId: financeFundTransactions.invoiceId,
+          invoiceCode: financeFundTransactions.invoiceCode,
+          kind: financeFundTransactions.kind,
+          title: financeFundTransactions.title,
+          description: financeFundTransactions.description,
+          amount: financeFundTransactions.amount,
+          status: financeFundTransactions.status,
+          createdAt: financeFundTransactions.createdAt,
+          confirmedAt: financeFundTransactions.confirmedAt,
+          fundId: financeFundTransactions.fundId,
           fundName: financeFunds.name,
           fundCode: financeFunds.code,
           locationName: locations.name,
           creatorName: sql<string | null>`COALESCE(${staff.fullName}, ${users.username})`,
         })
-        .from(invoices)
-        .innerJoin(financeFunds, eq(invoices.fundId, financeFunds.id))
-        .leftJoin(locations, eq(invoices.locationId, locations.id))
-        .leftJoin(staff, eq(invoices.paidBy, staff.userId))
-        .leftJoin(users, eq(invoices.paidBy, users.id))
-        .where(and(...conditions))
-        .orderBy(desc(invoices.paidAt), desc(invoices.updatedAt))
+        .from(financeFundTransactions)
+        .innerJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
+        .innerJoin(locations, eq(financeFundTransactions.locationId, locations.id))
+        .leftJoin(staff, eq(staff.userId, financeFundTransactions.createdBy))
+        .leftJoin(users, eq(users.id, financeFundTransactions.createdBy))
+        .where(conditions.length ? and(...conditions) : undefined)
+        .orderBy(desc(financeFundTransactions.createdAt))
         .limit(5000);
 
-      res.json(rows
-        .filter(row => isInvoiceStatusVisible(row.invoiceType, row.invoiceStatus, scopes))
-        .map(({ invoiceId, invoiceCode: rawCode, invoiceType, fundId, amount, paidAt, updatedAt, createdAt, fundName, fundCode, locationName, creatorName }) => {
-          const invoiceCode = rawCode?.trim() || invoiceId.slice(0, 8).toUpperCase();
-          const isIncome = invoiceType === "Thu";
-          const title = `${isIncome ? "Nhập" : "Xuất"} quỹ từ hóa đơn phiếu ${isIncome ? "thu" : "chi"}: ${invoiceCode}`;
-          return {
-            id: invoiceId,
-            invoiceCode,
-            fundId,
-            fund: fundName,
-            fundCode,
-            kind: isIncome ? "Nhập quỹ" : "Xuất quỹ",
-            title,
-            amount,
-            status: "Đã xác nhận",
-            description: title,
-            date: paidAt ?? updatedAt ?? createdAt,
-            creator: creatorName ?? "—",
-            branch: locationName ?? "—",
-            invoiceType,
-          };
-        }));
+      res.json(rows.map(row => ({
+        ...row,
+        invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
+        fund: row.fundName,
+        status: row.status === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận",
+        date: row.confirmedAt ?? row.createdAt,
+        creator: row.creatorName ?? "—",
+        branch: row.locationName ?? "—",
+      })));
     } catch (err: any) {
       res.status(500).json({ message: err.message ?? "Không tải được giao dịch quỹ." });
+    }
+  });
+
+  app.patch("/api/finance/fund-transactions/:id/status", async (req, res) => {
+    try {
+      if (req.body?.status !== "confirmed") {
+        return res.status(400).json({ message: "Trạng thái giao dịch quỹ không hợp lệ." });
+      }
+      const permissions = await getFundPermissions(req);
+      const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
+      if (!req.isSuperAdmin && !permissions.canEdit && !canConfirmInvoices) {
+        return res.status(403).json({ message: "Bạn không có quyền xác nhận giao dịch quỹ." });
+      }
+      const [transaction] = await db.select({
+        id: financeFundTransactions.id,
+        locationId: financeFundTransactions.locationId,
+        status: financeFundTransactions.status,
+      }).from(financeFundTransactions)
+        .where(eq(financeFundTransactions.id, req.params.id))
+        .limit(1);
+      if (!transaction) return res.status(404).json({ message: "Không tìm thấy giao dịch quỹ." });
+      if (!req.isSuperAdmin && !(req.allowedLocationIds ?? []).includes(transaction.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền xác nhận giao dịch tại cơ sở này." });
+      }
+      if (transaction.status === "confirmed") return res.json(transaction);
+      const userId = (req as any).user?.id ?? null;
+      const [updated] = await db.update(financeFundTransactions).set({
+        status: "confirmed",
+        confirmedBy: userId,
+        confirmedAt: new Date(),
+        updatedBy: userId,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(financeFundTransactions.id, transaction.id),
+        eq(financeFundTransactions.status, "pending"),
+      )).returning();
+      res.json(updated ?? transaction);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message ?? "Không thể xác nhận giao dịch quỹ." });
     }
   });
 
@@ -2715,6 +2746,37 @@ export function registerFinanceRoutes(app: Express): void {
         fundId: selectedFundId,
       } : undefined;
       const updated = await storage.updateInvoiceStatus(req.params.id, status, userId, paymentDetails);
+
+      if (entersConfirmed && selectedFundId && updated.locationId) {
+        const invoiceCode = updated.code?.trim() || updated.id.slice(0, 8).toUpperCase();
+        const kind = updated.type === "Thu" ? "Nhập quỹ" : "Xuất quỹ";
+        const title = `${kind} từ hóa đơn phiếu ${updated.type === "Thu" ? "thu" : "chi"}: ${invoiceCode}`;
+        await db.insert(financeFundTransactions).values({
+          fundId: selectedFundId,
+          locationId: updated.locationId,
+          invoiceId: updated.id,
+          invoiceCode,
+          kind,
+          title,
+          description: title,
+          amount: updated.grandTotal ?? "0",
+          status: "pending",
+          createdBy: userId ?? null,
+        }).onConflictDoUpdate({
+          target: financeFundTransactions.invoiceId,
+          set: {
+            fundId: selectedFundId,
+            locationId: updated.locationId,
+            invoiceCode,
+            kind,
+            title,
+            description: title,
+            amount: updated.grandTotal ?? "0",
+            updatedBy: userId ?? null,
+            updatedAt: new Date(),
+          },
+        });
+      }
 
       if (before && before.status !== status) {
         createInvoiceAuditLog({
