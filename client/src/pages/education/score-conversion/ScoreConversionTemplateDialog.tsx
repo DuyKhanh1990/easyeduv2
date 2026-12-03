@@ -16,6 +16,7 @@ import {
   createDefaultDraft,
   createEmptyMapping,
   draftFromTemplate,
+  prepareScoreConversionTemplateForSave,
   SCORE_CONVERSION_TYPES,
 } from "./score-conversion-presets";
 import { generateRawScoreRanges } from "./score-conversion-range-generator";
@@ -272,6 +273,12 @@ export function ScoreConversionTemplateDialog({
         ) {
           return `Vui lòng kiểm tra khoảng điểm và điểm quy đổi của phần ${section.name}.`;
         }
+        if (
+          mapping.convertedScore < section.convertedMinScore ||
+          mapping.convertedScore > section.convertedMaxScore
+        ) {
+          return `Điểm quy đổi của phần ${section.name} phải nằm trong thang điểm đã khai báo.`;
+        }
         if (index > 0 && mapping.rawFrom <= ordered[index - 1].rawTo + 1e-8) {
           return `Các khoảng điểm thô của phần ${section.name} không được chồng lấn hoặc dùng chung mốc.`;
         }
@@ -294,25 +301,7 @@ export function ScoreConversionTemplateDialog({
     if (validationError) return;
 
     try {
-      await onSave({
-        ...draft,
-        typeName: draft.typeName.trim(),
-        sections: draft.sections.map((section) => ({
-          ...section,
-          name: section.name.trim(),
-          rawUnit: section.rawUnit.trim(),
-          convertedMinScore: section.mappings.reduce(
-            (minimum, mapping) => Math.min(minimum, mapping.convertedScore),
-            section.convertedMinScore,
-          ),
-          convertedMaxScore: section.mappings.reduce(
-            (maximum, mapping) => Math.max(maximum, mapping.convertedScore),
-            section.convertedMaxScore,
-          ),
-          convertedUnit: section.convertedUnit.trim(),
-        })),
-        overallRule: { ...draft.overallRule },
-      });
+      await onSave(prepareScoreConversionTemplateForSave(draft));
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Không thể lưu bảng quy đổi.");
     }

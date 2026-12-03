@@ -76,7 +76,7 @@ export function ScoreConversionSectionEditor({
         {sections.map((section) => (
           <TabsContent key={section.id} value={section.id} className="space-y-4">
             <div className="rounded-lg border bg-white p-3">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <div className="space-y-1.5">
                   <Label htmlFor={`section-name-${section.id}`}>Tên phần thi</Label>
                   <Input
@@ -115,6 +115,66 @@ export function ScoreConversionSectionEditor({
                     step="any"
                     value={section.rawStep}
                     onChange={(event) => onUpdateSection(section.id, { rawStep: numericValue(event.target.value) })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`raw-unit-${section.id}`}>Đơn vị điểm thô</Label>
+                  <Input
+                    id={`raw-unit-${section.id}`}
+                    value={section.rawUnit}
+                    onChange={(event) => onUpdateSection(section.id, { rawUnit: event.target.value })}
+                    maxLength={40}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-lg border bg-white p-3">
+              <div>
+                <h4 className="font-medium">Thang điểm quy đổi</h4>
+                <p className="text-xs text-muted-foreground">
+                  Điểm tối đa ở đây là mẫu số hiển thị bên cạnh điểm học viên.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor={`converted-min-${section.id}`}>Điểm quy đổi từ</Label>
+                  <Input
+                    id={`converted-min-${section.id}`}
+                    type="number"
+                    step="any"
+                    value={section.convertedMinScore}
+                    onChange={(event) => onUpdateSection(section.id, { convertedMinScore: numericValue(event.target.value) })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`converted-max-${section.id}`}>Điểm quy đổi tối đa</Label>
+                  <Input
+                    id={`converted-max-${section.id}`}
+                    type="number"
+                    step="any"
+                    value={section.convertedMaxScore}
+                    onChange={(event) => onUpdateSection(section.id, { convertedMaxScore: numericValue(event.target.value) })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`converted-step-${section.id}`}>Bước điểm quy đổi</Label>
+                  <Input
+                    id={`converted-step-${section.id}`}
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={section.convertedStep}
+                    onChange={(event) => onUpdateSection(section.id, { convertedStep: numericValue(event.target.value) })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`converted-unit-${section.id}`}>Đơn vị quy đổi</Label>
+                  <Input
+                    id={`converted-unit-${section.id}`}
+                    value={section.convertedUnit}
+                    onChange={(event) => onUpdateSection(section.id, { convertedUnit: event.target.value })}
+                    maxLength={40}
                   />
                 </div>
               </div>

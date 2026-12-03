@@ -170,3 +170,4 @@
 - [Customer export download](customer-export-download.md) — Customers Excel export is one click; keep temporary tickets internal, shared across production processes, and retain streamed workbook delivery.
 - [Teacher salary payslip selection](teacher-salary-payslip-selection.md) — export checked rows for one teacher; count paid work only and let print settings choose orientation.
 - [E-invoice tuition names](einvoice-tuition-item-name.md) — checkbox switches tuition item name between current product and note, with description fallback when note is blank.
+- [Custom score conversion scales](score-conversion-custom-scale.md) — presets and Custom share scoring; explicit converted scale is authoritative and must not be silently widened.

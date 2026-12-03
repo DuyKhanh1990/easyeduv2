@@ -192,6 +192,22 @@ export function draftFromTemplate(template: ScoreConversionTemplate): ScoreConve
   };
 }
 
+export function prepareScoreConversionTemplateForSave(
+  draft: ScoreConversionTemplateInput,
+): ScoreConversionTemplateInput {
+  return {
+    ...draft,
+    typeName: draft.typeName.trim(),
+    sections: draft.sections.map((section) => ({
+      ...section,
+      name: section.name.trim(),
+      rawUnit: section.rawUnit.trim(),
+      convertedUnit: section.convertedUnit.trim(),
+    })),
+    overallRule: { ...draft.overallRule },
+  };
+}
+
 export function createScoreConversionTemplateCopy(
   template: ScoreConversionTemplate,
   existingTemplates: ScoreConversionTemplate[],
