@@ -1007,6 +1007,7 @@ const navMap: Record<string, string> = {
   "Hoá đơn": "Invoices",
   "Công nợ": "Debt",
   "Học phí trả sau": "Deferred Tuition",
+  "Nhập xuất quỹ": "Fund Transactions",
   "Đối soát": "Reconciliation",
   "Cấu hình tài chính": "Finance Settings",
   "Khuyến mãi / Phụ thu": "Promotions / Surcharges",

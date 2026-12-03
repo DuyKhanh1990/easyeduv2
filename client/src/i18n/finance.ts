@@ -1,6 +1,9 @@
 export const financeTranslations = {
   vi: {
     "finance.newlyGenerated": "Mới phát sinh",
+    "finance.fundTransactions.title": "Nhập xuất quỹ",
+    "finance.fundTransactions.subtitle": "Quản lý các giao dịch nhập và xuất quỹ.",
+    "finance.fundTransactions.placeholder": "Nghiệp vụ nhập xuất quỹ sẽ được bổ sung sau.",
     "deferred.title": "Học phí trả sau",
     "deferred.subtitle": "Theo dõi học phí phát sinh theo buổi học và tạo phiếu thu.",
     "deferred.monthPicker": "Chọn tháng năm",
@@ -979,6 +982,9 @@ export const financeTranslations = {
     "deferred.status.makeupWait": "Waiting for makeup",
     "deferred.status.makeupScheduled": "Makeup scheduled",
     "deferred.status.makeupDone": "Makeup completed",
+    "finance.fundTransactions.title": "Fund transactions",
+    "finance.fundTransactions.subtitle": "Manage fund deposits and withdrawals.",
+    "finance.fundTransactions.placeholder": "Fund transaction features will be added later.",
     "financeConfig.title": "Finance settings",
     "financeConfig.subtitle": "Manage configuration categories for the finance module",
     "financeConfig.noVisibleTabs": "All tabs are hidden. Please enable them again in Module management.",

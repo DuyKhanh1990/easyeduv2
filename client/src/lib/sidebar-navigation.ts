@@ -316,6 +316,7 @@ export const navigation: NavEntry[] = [
       },
       { name: "Công nợ", href: "/invoices/debt", icon: FileText, permissionHref: "/invoices" },
       { name: "Học phí trả sau", href: "/deferred-tuition", icon: CreditCard, permissionHref: "/invoices" },
+      { name: "Nhập xuất quỹ", href: "/fund-transactions", icon: Wallet, permissionHref: "/invoices" },
       { name: "Đối soát", href: "/reconciliation", icon: ArrowLeftRight, defaultVisible: false },
       {
         name: "Cấu hình tài chính",

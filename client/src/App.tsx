@@ -47,6 +47,7 @@ const Schedule = lazy(() => import("@/pages/education/Schedule").then(m => ({ de
 const FinanceConfig = lazy(() => import("@/pages/finance/FinanceConfig"));
 const Invoices = lazy(() => import("@/pages/finance/Invoices"));
 const DeferredTuition = lazy(() => import("@/pages/finance/DeferredTuition"));
+const FundTransactions = lazy(() => import("@/pages/finance/FundTransactions"));
 const Reconciliation = lazy(() => import("@/pages/finance/BidvReconciliation"));
 const StorePage = lazy(() => import("@/pages/store/StorePage").then(m => ({ default: m.StorePage })));
 
@@ -124,6 +125,7 @@ function Router() {
         <Route path="/invoices/:id" component={Invoices} />
         <Route path="/invoices" component={Invoices} />
         <Route path="/deferred-tuition" component={DeferredTuition} />
+        <Route path="/fund-transactions" component={FundTransactions} />
         <Route path="/finance-config" component={FinanceConfig} />
         <Route path="/reconciliation" component={Reconciliation} />
         <Route path="/bidv-reconciliation" component={() => <Redirect to="/reconciliation" />} />
