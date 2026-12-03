@@ -1,3 +1,5 @@
+import { calculateInvoiceVatAmount, formatInvoiceVatRate } from "@shared/invoice-vat";
+
 const RECEIPT_FOOTER_MIGRATION_MARKER = 'data-receipt-footer-editable="v1"';
 
 const ITEM_TEMPLATE_KEYS = new Set([
@@ -24,10 +26,10 @@ export function invoiceItemTemplateValues(item: Record<string, any>): Record<str
   const beforeVat = item.subtotal != null
     ? Number(item.subtotal) || 0
     : amount - promotion + surcharge;
-  const vatRate = Number(item.vatRate) || 0;
+  const vatRate = Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 0;
   const vatAmount = item.vatAmount != null
     ? Number(item.vatAmount) || 0
-    : beforeVat * vatRate / 100;
+    : calculateInvoiceVatAmount(beforeVat, vatRate);
 
   return {
     ten_san_pham: String(item.packageName ?? item.name ?? ""),
@@ -35,7 +37,7 @@ export function invoiceItemTemplateValues(item: Record<string, any>): Record<str
     so_luong: String(quantity),
     so_tien: formatItemMoney(amount),
     thanh_tien_truoc_vat: formatItemMoney(beforeVat),
-    vat_rate: `${vatRate}%`,
+    vat_rate: formatInvoiceVatRate(vatRate),
     tien_vat: formatItemMoney(vatAmount),
     thanh_tien_sau_vat: formatItemMoney(beforeVat + vatAmount),
   };

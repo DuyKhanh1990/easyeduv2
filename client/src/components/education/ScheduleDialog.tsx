@@ -41,7 +41,12 @@ import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { Label } from "@/components/ui/label";
 import { FinancePromotionDialog, type FinancePromotionType } from "@/pages/finance/components/FinancePromotionDialog";
 import { countRemainingClassSessions, isAfterClassEndDate } from "@/lib/count-remaining-class-sessions";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import {
+  calculateInvoiceVatAmount,
+  formatInvoiceVatRate,
+  INVOICE_VAT_RATES,
+  NO_VAT_RATE,
+} from "@shared/invoice-vat";
 
 interface ScheduleDialogProps {
   isOpen: boolean;
@@ -243,7 +248,7 @@ export function ScheduleDialog({
         autoInvoice: true,
         promotionKeys: [] as string[],
         surchargeKeys: [] as string[],
-        vatRate: 0,
+        vatRate: NO_VAT_RATE,
         useDeposit: undefined,
       };
     })
@@ -514,7 +519,7 @@ export function ScheduleDialog({
     autoInvoice: globalAutoInvoice,
     promotionKeys: [] as string[],
     surchargeKeys: [] as string[],
-    vatRate: 0,
+    vatRate: NO_VAT_RATE,
     useDeposit: undefined,
   });
 
@@ -643,7 +648,7 @@ export function ScheduleDialog({
     const promo = getTotalPromoAmount(config, base);
     const surcharge = getTotalSurchargeAmount(config, base);
     const beforeVat = Math.max(0, base - promo + surcharge);
-    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? 0));
+    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? NO_VAT_RATE));
     const grand = beforeVat + vat;
     return { base, promo, surcharge, beforeVat, vat, grand };
   };
@@ -1470,7 +1475,7 @@ export function ScheduleDialog({
 
                       <TableCell>
                         <Select
-                          value={String(config.vatRate ?? 0)}
+                          value={String(config.vatRate ?? NO_VAT_RATE)}
                           onValueChange={(value) => updateStudentConfig(idx, { vatRate: Number(value) })}
                         >
                           <SelectTrigger className="h-8 w-full px-1.5 text-xs">
@@ -1478,7 +1483,7 @@ export function ScheduleDialog({
                           </SelectTrigger>
                           <SelectContent>
                             {INVOICE_VAT_RATES.map((rate) => (
-                              <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
+                              <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -1569,7 +1574,7 @@ export function ScheduleDialog({
                                   </span>
                                 )}
                                 <span className="text-slate-600">
-                                  VAT ({Number(config.vatRate ?? 0)}%): <span className="font-medium">{fmtMoney(invoicePreview.vat)}đ</span>
+                                  VAT ({formatInvoiceVatRate(Number(config.vatRate ?? NO_VAT_RATE))}): <span className="font-medium">{fmtMoney(invoicePreview.vat)}đ</span>
                                 </span>
                                 <span className="font-semibold text-primary text-[10px]">
                                   Tổng: {fmtMoney(invoicePreview.grand)}đ

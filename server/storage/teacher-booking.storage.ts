@@ -34,6 +34,7 @@ import {
   users,
 } from "./base";
 import { asc, like, ne } from "drizzle-orm";
+import { NO_VAT_RATE } from "@shared/invoice-vat";
 import { getNextLocationCode } from "./finance.storage";
 import { calculateAutoInvoiceDepositTotals } from "@shared/invoice-deposit-accounting";
 import {
@@ -1246,7 +1247,7 @@ async function confirmTeacherBookingLegacy(input: ConfirmTeacherBookingInput) {
         unitPrice: itemUnitPrice.toFixed(2),
         quantity: configuredCount,
         subtotal: packageState.totalAmount.toFixed(2),
-        vatRate: 0,
+        vatRate: NO_VAT_RATE,
         vatAmount: "0.00",
         sortOrder: 0,
         category: "Học phí",

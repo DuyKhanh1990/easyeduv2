@@ -35,7 +35,12 @@ import { useAuth } from "@/hooks/use-auth";
 import { useMyPermissions } from "@/hooks/use-my-permissions";
 import { fmtMoney, getTodayVietnamDate, isInvoicePaidLike } from "@/types/invoice-types";
 import { isLegacyAutoInvoiceDepositDoubleCount } from "@shared/invoice-deposit-accounting";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import {
+  calculateInvoiceVatAmount,
+  formatInvoiceVatRate,
+  INVOICE_VAT_RATES,
+  NO_VAT_RATE,
+} from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { FinancePromotionDialog, type FinancePromotionType } from "./components/FinancePromotionDialog";
 import { INVOICE_ACCOUNT_OPTIONS } from "./invoiceAccountOptions";
@@ -376,7 +381,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
   const [isSurchargeGroupVisible, setIsSurchargeGroupVisible] = useState(false);
   const [surchargeSourcePickerOpen, setSurchargeSourcePickerOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([
-    { id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: 0, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: "" },
+    { id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: NO_VAT_RATE, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: "" },
   ]);
   const [openPromoId, setOpenPromoId] = useState<string | null>(null);
   const [openSurchargeId, setOpenSurchargeId] = useState<string | null>(null);
@@ -461,7 +466,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
         setSelectedStaffId(null);
         setSubjectName("");
         setStudentSearch("");
-        setProducts([{ id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: 0, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: "" }]);
+        setProducts([{ id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: NO_VAT_RATE, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: "" }]);
         setIsSurchargeGroupVisible(false);
         setSurchargeSourcePickerOpen(false);
         setInvoicePromoKeys([]);
@@ -585,7 +590,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
             ),
           unitPrice: parseFloat(item.unitPrice) || 0,
           quantity: item.quantity ?? 1,
-          vatRate: Number(item.vatRate) || 0,
+          vatRate: Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 0,
           promotionKeys: item.promotionKeys ?? [],
           surchargeKeys: [],
           manualPromotionRows: Array.isArray(item.manualPromotionRows) && item.manualPromotionRows.length > 0
@@ -643,7 +648,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
         return [baseProduct, feeLine];
       }));
     } else {
-      setProducts([{ id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: 0, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: fallbackCatId }]);
+      setProducts([{ id: "1", packageId: null, packageType: null, name: "", unitPrice: 0, quantity: 1, vatRate: NO_VAT_RATE, promotionKeys: [], surchargeKeys: [], manualPromotionRows: [], manualSurchargeRows: [], categoryId: fallbackCatId }]);
     }
 
     if (Array.isArray(inv.paymentSchedule) && inv.paymentSchedule.length > 0) {
@@ -728,7 +733,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
   const { data: locations = [] } = useQuery<any[]>({ queryKey: ["/api/locations"] });
   const { data: allCategories = [] } = useQuery<any[]>({ queryKey: ["/api/finance/transaction-categories"] });
   const getCategoryVatRate = (categoryId: string) =>
-    Number(allCategories.find((category: any) => category.id === categoryId)?.vatRate ?? 0);
+    Number(allCategories.find((category: any) => category.id === categoryId)?.vatRate ?? NO_VAT_RATE);
 
   const selectedLocation = (locations as any[]).find((l: any) => l.id === locationId);
   const locationBanks: { bankName: string; bankAccount: string; accountHolder: string }[] = (() => {
@@ -1739,7 +1744,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
       name: t("finance.surcharge"),
       unitPrice: 0,
       quantity: 1,
-      vatRate: 0,
+      vatRate: NO_VAT_RATE,
       promotionKeys: [],
       surchargeKeys: [],
       manualPromotionRows: [],
@@ -1820,7 +1825,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
         name: option.name,
         unitPrice: amount,
         quantity: 1,
-        vatRate: 0,
+        vatRate: NO_VAT_RATE,
         promotionKeys: [],
         surchargeKeys: [],
         manualPromotionRows: [],
@@ -1917,7 +1922,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
       const promoAmt = promotionResult.adjustmentAmount;
       const surchargeAmt = surchargeResult.adjustmentAmount;
       const itemCat = allCategories.find((c: any) => c.id === p.categoryId);
-      const vatRate = p.vatRate ?? 0;
+      const vatRate = p.vatRate ?? NO_VAT_RATE;
       const vatAmount = p.vatAmountOverride !== undefined && promotionResult.adjustmentAmount === 0
         ? p.vatAmountOverride
         : calculateInvoiceVatAmount(surchargeResult.finalAmount, vatRate);
@@ -3123,7 +3128,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
                               </SelectTrigger>
                               <SelectContent>
                                 {INVOICE_VAT_RATES.map(rate => (
-                                  <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
+                                  <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
@@ -3236,7 +3241,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
                                           onClick={() => addSurchargeForProduct(product.id)}
                                         >
                                           <span className="block truncate font-medium">{product.name || t("finance.create.packageName")}</span>
-                                          <span className="block text-xs text-muted-foreground">{t("finance.vat")} {product.vatRate}%</span>
+                                          <span className="block text-xs text-muted-foreground">{t("finance.vat")} {formatInvoiceVatRate(product.vatRate)}</span>
                                         </button>
                                       ))}
                                     </div>
@@ -3261,7 +3266,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
                             <td className="p-2 text-right text-muted-foreground">—</td>
                             <td className="p-2 text-right font-semibold">{fmtMoney(row.amount)}</td>
                             <td className="p-2 text-center">
-                              {row.vatRate}%
+                              {formatInvoiceVatRate(row.vatRate)}
                               <p className="mt-0.5 whitespace-nowrap text-[9px] text-muted-foreground">{t("finance.taxAmount")}: {fmtMoney(row.vatAmount)}</p>
                             </td>
                             <td className="p-2 text-right font-semibold">{fmtMoney(row.amount + row.vatAmount)}</td>
@@ -3375,13 +3380,13 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
                           <tr key={`surcharge-empty-${p.id}`} className="border-b last:border-0">
                             <td className="p-2">
                               <span className="text-xs text-muted-foreground">{t("finance.create.noSurcharge")}</span>
-                              <p className="mt-0.5 text-[10px] text-muted-foreground">{p.name || t("finance.create.packageName")} · {t("finance.vat")} {p.vatRate}%</p>
+                              <p className="mt-0.5 text-[10px] text-muted-foreground">{p.name || t("finance.create.packageName")} · {t("finance.vat")} {formatInvoiceVatRate(p.vatRate)}</p>
                             </td>
                             <td className="p-2 text-right text-muted-foreground">—</td>
                             <td className="p-2 text-center text-muted-foreground">—</td>
                             <td className="p-2 text-right text-muted-foreground">—</td>
                             <td className="p-2 text-right text-muted-foreground">—</td>
-                            <td className="p-2 text-center text-muted-foreground">{p.vatRate}%</td>
+                            <td className="p-2 text-center text-muted-foreground">{formatInvoiceVatRate(p.vatRate)}</td>
                             <td className="p-2 text-right text-muted-foreground">—</td>
                             <td className="p-1 text-center">{actionButton}</td>
                           </tr>
@@ -3399,7 +3404,7 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
                           <td className="p-2 text-right text-muted-foreground">—</td>
                           <td className="p-2 text-right font-semibold">{fmtMoney(row.amount)}</td>
                           <td className="p-2 text-center">
-                            {p.vatRate}%
+                            {formatInvoiceVatRate(p.vatRate)}
                             <p className="mt-0.5 whitespace-nowrap text-[9px] text-muted-foreground">{t("finance.taxAmount")}: {fmtMoney(row.vatAmount)}</p>
                           </td>
                           <td className="p-2 text-right font-semibold">{fmtMoney(row.amount + row.vatAmount)}</td>

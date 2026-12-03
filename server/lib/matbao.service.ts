@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { calculateMatBaoTaxAmount, mapMatBaoBuyerFields, mapMatBaoVatFields } from "./matbao-vat";
 import { db } from "../storage/base";
 import { systemSettings } from "@shared/schema";
 import { eq } from "drizzle-orm";
@@ -213,14 +214,15 @@ class MatBaoService {
       if (tChat === 3 && prefix === "+" && !isPublish) {
         const feeAmount = Math.round(amount);
         fees.push({ TLPhi: label, TPhi: feeAmount });
-        feeTax += Math.round((feeAmount * taxRate) / 100);
+        feeTax += calculateMatBaoTaxAmount(feeAmount, taxRate);
         return;
       }
       // tChat=2 (Khuyến mãi) phải gửi giá trị ÂM để mẫu PDF của Mắt Bão tự trừ ở dòng "Cộng tiền hàng".
       // tChat=3 (Phụ thu/Chiết khấu) gửi giá trị dương (cộng vào tổng).
       const sign = prefix === "-" ? -1 : 1;
       const ThTien = Math.round(amount) * sign;
-      const TThue = Math.round((Math.abs(ThTien) * taxRate) / 100) * sign;
+      const { TSuat, TThue: unsignedTax } = mapMatBaoVatFields(Math.abs(ThTien), taxRate);
+      const TThue = unsignedTax * sign;
       stt += 1;
       lines.push({
         TChat: tChat,
@@ -233,7 +235,7 @@ class MatBaoService {
         TLCKhau: 0,
         STCKhau: 0,
         ThTien,
-        TSuat: taxRate,
+        TSuat,
         TThue,
         TgTien: ThTien + TThue,
       });
@@ -243,8 +245,7 @@ class MatBaoService {
       const SLuong = it.quantity ?? 1;
       const DGia = it.price;
       const ThTien = DGia * SLuong;
-      const TSuat = it.taxRate ?? 0;
-      const TThue = Math.round((ThTien * TSuat) / 100);
+      const { TSuat, TThue } = mapMatBaoVatFields(ThTien, it.taxRate ?? 0);
       stt += 1;
       lines.push({
         TChat: 1,
@@ -298,12 +299,11 @@ class MatBaoService {
       TGia: 1,
       HTTToan: "TM/CK",
       GChu: "",
-      NMua_Ten: inv.studentName,
+      ...mapMatBaoBuyerFields(inv.studentName),
       NMua_MST: inv.taxCode || "",
       NMua_DChi: inv.address || "",
       NMua_SDThoai: inv.phone || "",
       NMua_DCTDTu: inv.email || "",
-      NMua_HVTNMHang: inv.studentName,
       DSHHDVu: items,
       ...(fees.length > 0 ? { DSLPhi: fees } : {}),
       TgThTien,

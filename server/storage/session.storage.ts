@@ -30,7 +30,7 @@ import {
 } from "../lib/student-session-schedule-range";
 import { sendInvoiceCreatedNotification } from "../lib/invoice-notification";
 import { getBusinessDateString } from "../lib/business-date";
-import { calculateInvoiceVatAmount, isInvoiceVatRate } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import {
   buildClassTransferFallbackInvoiceAllocations,
   calculateClassTransferSourceCredit,
@@ -1547,7 +1547,7 @@ export async function extendStudentSessions(data: {
       const shouldCreateInvoice = inv ? inv.autoInvoice : data.autoInvoice;
       if (shouldCreateInvoice) {
         const beforeVat = Math.max(0, inv?.grandTotal ?? 0);
-        const vatRate = inv?.vatRate ?? 0;
+        const vatRate = inv?.vatRate ?? NO_VAT_RATE;
         if (!isInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
         const vatAmount = calculateInvoiceVatAmount(beforeVat, vatRate);
         const grandTotal = beforeVat + vatAmount;

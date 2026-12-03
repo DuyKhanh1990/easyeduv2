@@ -13,6 +13,7 @@ import {
   isCoursePackageType,
 } from "../lib/matbao-invoice-mapping";
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
+import { NO_VAT_RATE } from "@shared/invoice-vat";
 
 const signSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1),
@@ -232,8 +233,10 @@ export function registerEInvoiceRoutes(app: Express) {
             const exportQty = getMatBaoInvoiceQuantity(it.packageType, qty);
             const base = price * exportQty;
             const isSurchargeLine = String(it.category ?? "").toLowerCase() === "phụ thu";
+            const configuredVatRate = Number(it.vatRate ?? 0);
             const taxRate = it.packageType === "buổi" || it.packageType === "Kho" || isSurchargeLine
-              ? Number(it.vatRate ?? 0)
+              || configuredVatRate === NO_VAT_RATE
+              ? configuredVatRate
               : 0;
             const legacySurchargeAmount = Math.max(0, parseFloat(it.surchargeAmount ?? "0") || 0);
             const legacySurcharges = legacySurchargeAmount > 0

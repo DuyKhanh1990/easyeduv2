@@ -6,6 +6,7 @@ import {
   getMatBaoInvoiceSourceName,
   isCoursePackageType,
 } from "./matbao-invoice-mapping";
+import { calculateMatBaoTaxAmount, mapMatBaoBuyerFields, mapMatBaoVatFields } from "./matbao-vat";
 
 describe("Mắt Bão invoice quantity mapping", () => {
   it.each(["khoá", "khóa", "KHOA", "course", "theo khóa"])(
@@ -67,5 +68,21 @@ describe("Mắt Bão invoice item name mapping", () => {
       .toBe("Gói học hiện tại");
     expect(getMatBaoInvoiceItemName("Phụ thu", "Phí tài liệu", "Nội dung ghi chú", true))
       .toBe("Phí tài liệu");
+  });
+});
+
+describe("Mắt Bão tax and buyer mapping", () => {
+  it("keeps No VAT as a distinct rate with zero tax", () => {
+    expect(calculateMatBaoTaxAmount(5_000_000, -1)).toBe(0);
+    expect(calculateMatBaoTaxAmount(5_000_000, 0)).toBe(0);
+    expect(calculateMatBaoTaxAmount(5_000_000, 8)).toBe(400_000);
+    expect(mapMatBaoVatFields(5_000_000, -1)).toEqual({ TSuat: -1, TThue: 0 });
+  });
+
+  it("sends the buyer name only in the buyer-name field", () => {
+    expect(mapMatBaoBuyerFields("Nguyễn Văn A")).toEqual({
+      NMua_Ten: "",
+      NMua_HVTNMHang: "Nguyễn Văn A",
+    });
   });
 });

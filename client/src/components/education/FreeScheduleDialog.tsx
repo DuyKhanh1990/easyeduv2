@@ -15,7 +15,12 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAutoInvoicePolicy } from "@/hooks/use-auto-invoice-policy";
 import { FinancePromotionDialog, type FinancePromotionType } from "@/pages/finance/components/FinancePromotionDialog";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import {
+  calculateInvoiceVatAmount,
+  formatInvoiceVatRate,
+  INVOICE_VAT_RATES,
+  NO_VAT_RATE,
+} from "@shared/invoice-vat";
 
 const fmtMoney = (value: number) => Math.round(value).toLocaleString("vi-VN");
 type AdjustmentKind = "promotion" | "surcharge";
@@ -90,7 +95,7 @@ export function FreeScheduleDialog({
       autoInvoice: false,
       promotionKeys: [],
       surchargeKeys: [],
-      vatRate: 0,
+      vatRate: NO_VAT_RATE,
     })));
   }, [isOpen, students, classData, defaultStart, defaultEnd]);
 
@@ -145,7 +150,7 @@ export function FreeScheduleDialog({
       .filter((option: any) => (config.surchargeKeys || []).includes(option.id))
       .reduce((sum: number, option: any) => sum + getAdjustmentAmount(option, base), 0);
     const beforeVat = Math.max(0, base - promo + surcharge);
-    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? 0));
+    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? NO_VAT_RATE));
     return { base, promo, surcharge, vat, grand: beforeVat + vat };
   };
   const toggleAdjustment = (index: number, kind: AdjustmentKind, id: string) => {
@@ -341,7 +346,7 @@ export function FreeScheduleDialog({
                     <div>
                       <Label className="sr-only">VAT cho {config.fullName}</Label>
                       <Select
-                        value={String(config.vatRate ?? 0)}
+                        value={String(config.vatRate ?? NO_VAT_RATE)}
                         onValueChange={(value) => updateConfig(index, { vatRate: Number(value) })}
                       >
                         <SelectTrigger className="h-8 px-1.5 text-xs">
@@ -349,7 +354,7 @@ export function FreeScheduleDialog({
                         </SelectTrigger>
                         <SelectContent>
                           {INVOICE_VAT_RATES.map((rate) => (
-                            <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
+                            <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -382,7 +387,7 @@ export function FreeScheduleDialog({
                             {invoicePreview.surcharge > 0 && (
                               <span className="text-orange-600">Phụ thu: <span className="font-medium">+{fmtMoney(invoicePreview.surcharge)} đ</span></span>
                             )}
-                            <span className="text-slate-600">VAT ({Number(config.vatRate ?? 0)}%): <span className="font-medium">{fmtMoney(invoicePreview.vat)} đ</span></span>
+                            <span className="text-slate-600">VAT ({formatInvoiceVatRate(Number(config.vatRate ?? NO_VAT_RATE))}): <span className="font-medium">{fmtMoney(invoicePreview.vat)} đ</span></span>
                             <span className="font-semibold text-primary">Tổng: {fmtMoney(invoicePreview.grand)} đ</span>
                           </>
                         )}

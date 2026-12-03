@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useStaff } from "@/hooks/use-staff";
 import { fmtDate as formatInvoiceDate, isInvoicePaidLike } from "@/types/invoice-types";
 import { INVOICE_PRINT_BASE_STYLES } from "./invoice-print-base-styles";
+import { formatInvoiceVatRate } from "@shared/invoice-vat";
 import {
   expandInvoiceItemTemplateRows,
   prepareReceiptTemplateForEditing,
@@ -329,7 +330,7 @@ function renderVatReceiptItemsHtml(
     const quantity = Number(item.quantity) || 1;
     const itemPromotion = Number(item.promotionAmount ?? item.discount) || 0;
     const itemSurcharge = Number(item.surchargeAmount ?? item.extra) || 0;
-    const vatRate = Number(item.vatRate) || 0;
+    const vatRate = Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 0;
     const vatAmount = Number(item.vatAmount) || 0;
     // Course-package quantity is a reference count; the saved unitPrice is the
     // fixed package price, matching CreateInvoiceDialog's calcBase behavior.
@@ -342,7 +343,7 @@ function renderVatReceiptItemsHtml(
       <td style="${cell("right")}">${fmtMoney(unitPrice)}</td>
       <td style="${cell("center")}">${quantity}</td>
       <td style="${cell("right")}">${fmtMoney(amount)}</td>
-      <td style="${cell("center")}">${vatRate}</td>
+      <td style="${cell("center")}">${formatInvoiceVatRate(vatRate)}</td>
       <td style="${cell("right")}"><b>${fmtMoney(amount + vatAmount)}</b></td>
     </tr>`;
     const categoryKey = String(item.category ?? "")
@@ -452,7 +453,7 @@ function renderItemsHtml(
     const qty = Number(item.quantity) || 1;
     const itemKm = Number(item.promotionAmount ?? item.discount) || 0;
     const itemPt = Number(item.surchargeAmount ?? item.extra) || 0;
-    const vatRate = Number(item.vatRate) || 0;
+    const vatRate = Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 0;
     const vatAmount = Number(item.vatAmount) || 0;
     const itemBase = item.packageType === "khoá" ? price : price * qty;
     subtotalAfterItemAdj += itemBase - itemKm + itemPt;
@@ -464,7 +465,7 @@ function renderItemsHtml(
           <td style="${cell("right")}">${fmtMoney(price)}</td>
           <td style="${cell("center")}">${qty}</td>
           <td style="${cell("right")}">${fmtMoney(itemBase)}</td>
-          <td style="${cell("center")}">${vatRate}</td>
+          <td style="${cell("center")}">${formatInvoiceVatRate(vatRate)}</td>
           <td style="${cell("right")}"><b>${fmtMoney(itemBase + vatAmount)}</b></td>
         </tr>`
       : `<tr>

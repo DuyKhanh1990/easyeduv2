@@ -242,7 +242,7 @@ export const invoiceItems = pgTable("invoice_items", {
   promotionAmount: decimal("promotion_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   surchargeAmount: decimal("surcharge_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   subtotal: decimal("subtotal", { precision: 15, scale: 2 }).notNull().default("0"),
-  vatRate: integer("vat_rate").notNull().default(0),
+  vatRate: integer("vat_rate").notNull().default(-1),
   vatAmount: decimal("vat_amount", { precision: 15, scale: 2 }).notNull().default("0"),
   sortOrder: integer("sort_order").default(0),
   category: varchar("category", { length: 100 }),               // Danh mục (per item)
@@ -1500,7 +1500,7 @@ export const financeTransactionCategories = pgTable("finance_transaction_categor
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   name: varchar("name", { length: 255 }).notNull(),
   type: varchar("type", { length: 20 }).notNull(), // 'income' | 'expense'
-  vatRate: integer("vat_rate").notNull().default(0),
+  vatRate: integer("vat_rate").notNull().default(-1),
   isDefault: boolean("is_default").default(false).notNull(),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),

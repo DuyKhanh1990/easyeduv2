@@ -24,6 +24,7 @@ import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import type { InvoicePrintTemplateRow } from "@shared/schema";
 import { fmtDate as formatInvoiceDate } from "@/types/invoice-types";
+import { formatInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import {
   expandInvoiceItemTemplateRows,
   prepareReceiptTemplateForEditing,
@@ -284,7 +285,7 @@ const SAMPLE_DATA = {
       quantity: 48,
       discount: 4600000,
       extra: 50000,
-      vatRate: 0,
+      vatRate: NO_VAT_RATE,
       vatAmount: 0,
       promotions: [
         { name: "Anh em học chung", amount: 960000 },
@@ -658,7 +659,7 @@ export function renderItemsVat(items: typeof SAMPLE_DATA.items, total: number): 
       <td style="${cell("right")}">${fmtMoney(item.price)}</td>
       <td style="${cell("center")}">${item.quantity}</td>
       <td style="${cell("right")}">${fmtMoney(base)}</td>
-      <td style="${cell("center")}">${item.vatRate ?? 0}</td>
+      <td style="${cell("center")}">${formatInvoiceVatRate(item.vatRate ?? NO_VAT_RATE)}</td>
       <td style="${cell("right")}"><b>${fmtMoney(base + vatAmount)}</b></td>
     </tr>`;
     const categoryKey = String((item as any).category ?? "")

@@ -17,7 +17,7 @@ import {
   resolveInvoiceRecipientUserIds,
   sendInvoiceCreatedNotification,
 } from "../lib/invoice-notification";
-import { calculateInvoiceVatAmount, isInvoiceVatRate } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, isTaxableInvoiceVatRate } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { getBusinessDateString } from "../lib/business-date";
 
@@ -133,7 +133,7 @@ const issueItemSchema = z.object({
   stockBefore: z.number().int().min(0).default(0),
   promotionAmount: z.number().min(0).default(0),
   surchargeAmount: z.number().min(0).default(0),
-  vatRate: z.number().int().refine(isInvoiceVatRate, "Tỷ lệ VAT không hợp lệ").default(0),
+  vatRate: z.number().int().refine(isTaxableInvoiceVatRate, "Tỷ lệ VAT không hợp lệ").default(0),
   lineTotal: z.number().min(0).default(0),
   priceType: z.enum(["money", "star"]).default("money"),
   starPrice: z.number().int().min(0).default(0),
@@ -153,8 +153,8 @@ const issueItemSchema = z.object({
     name: z.string().trim().max(120).default(""),
     valueType: z.enum(["amount", "percent"]),
     value: z.number().min(0),
-    optionVatRate: z.number().int().refine(isInvoiceVatRate).default(0),
-    vatRate: z.number().int().refine(isInvoiceVatRate).default(0),
+    optionVatRate: z.number().int().refine(isTaxableInvoiceVatRate).default(0),
+    vatRate: z.number().int().refine(isTaxableInvoiceVatRate).default(0),
   })).default([]),
 });
 
@@ -187,13 +187,13 @@ const issueCreateSchema = z.object({
     name: z.string().trim().max(120).default(""),
     valueType: z.enum(["amount", "percent"]),
     value: z.number().min(0),
-    optionVatRate: z.number().int().refine(isInvoiceVatRate).default(0),
-    vatRate: z.number().int().refine(isInvoiceVatRate).default(0),
+    optionVatRate: z.number().int().refine(isTaxableInvoiceVatRate).default(0),
+    vatRate: z.number().int().refine(isTaxableInvoiceVatRate).default(0),
   })).default([]),
   surchargeInvoiceLines: z.array(z.object({
     name: z.string().min(1),
     amount: z.number().min(0),
-    vatRate: z.number().int().refine(isInvoiceVatRate),
+    vatRate: z.number().int().refine(isTaxableInvoiceVatRate),
   })).default([]),
   hasInvoice: z.boolean().default(false),
   invoiceNote: z.string().optional().nullable(),
@@ -369,7 +369,7 @@ async function createIssueInvoice(params: {
   const itemAmounts = params.items.map(item => {
     const beforeVat = Math.max(0, item.quantity * item.salePrice - item.promotionAmount + item.surchargeAmount);
     const vatRate = Number(item.vatRate ?? 0);
-    if (!isInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
+    if (!isTaxableInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
     return { beforeVat, vatRate, vatAmount: calculateInvoiceVatAmount(beforeVat, vatRate) };
   });
   const lineSubtotal = itemAmounts.reduce((sum, item) => sum + item.beforeVat, 0);

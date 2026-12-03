@@ -40,7 +40,7 @@ import { getPreferredSystemTrainingTeacherRoleId } from "@shared/teacher-role-pr
 import { canUseMySpaceCalendarAction } from "@shared/my-space-calendar-permissions";
 import { mergeSelectedTeacherRoleIds } from "../storage/teacher-role-updates";
 import { getAutoInvoicePolicy, resolveAutoInvoiceValue } from "../lib/auto-invoice-policy";
-import { calculateInvoiceVatAmount, isInvoiceVatRate } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import {
   canRunPastScheduleForRequest,
   isPastScheduleDate,
@@ -1993,7 +1993,7 @@ export function registerClassesRoutes(app: Express): void {
                 return sum + (row.valueType === "percent" ? Math.round(baseAmount * value / 100) : value);
               }, 0);
               const beforeVat = Math.max(0, baseAmount - totalPromotion + totalSurcharge);
-              const vatRate = Number(config.vatRate ?? 0);
+              const vatRate = Number(config.vatRate ?? NO_VAT_RATE);
               if (!isInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
               const vatAmount = calculateInvoiceVatAmount(beforeVat, vatRate);
               const grandTotal = beforeVat + vatAmount;

@@ -32,7 +32,12 @@ import { format } from "date-fns";
 import { useClasses } from "@/hooks/use-classes";
 import { useToast } from "@/hooks/use-toast";
 import { fmtMoney } from "@/types/invoice-types";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import {
+  calculateInvoiceVatAmount,
+  formatInvoiceVatRate,
+  INVOICE_VAT_RATES,
+  NO_VAT_RATE,
+} from "@shared/invoice-vat";
 import { VoucherHint } from "@/components/finance/VoucherHint";
 import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -201,7 +206,7 @@ export function AssignClassNewDialog({
     const promo = getTotalPromoAmount(config, base);
     const surcharge = getTotalSurchargeAmount(config, base);
     const beforeVat = Math.max(0, base - promo + surcharge);
-    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? 0));
+    const vat = calculateInvoiceVatAmount(beforeVat, Number(config.vatRate ?? NO_VAT_RATE));
     const grand = beforeVat + vat;
     return { base, promo, surcharge, beforeVat, vat, grand };
   };
@@ -363,7 +368,7 @@ export function AssignClassNewDialog({
           autoInvoice: defaultAutoInvoice,
           promotionKeys: [],
           surchargeKeys: [],
-          vatRate: 0,
+          vatRate: NO_VAT_RATE,
           useDeposit: undefined,
         }))
       );
@@ -1121,7 +1126,7 @@ export function AssignClassNewDialog({
 
                           <TableCell>
                             <Select
-                              value={String(config.vatRate ?? 0)}
+                              value={String(config.vatRate ?? NO_VAT_RATE)}
                               onValueChange={(value) => updateStudentConfig(idx, { vatRate: Number(value) })}
                             >
                               <SelectTrigger className="h-8 w-full px-1.5 text-xs">
@@ -1129,7 +1134,7 @@ export function AssignClassNewDialog({
                               </SelectTrigger>
                               <SelectContent>
                                 {INVOICE_VAT_RATES.map((rate) => (
-                                  <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
+                                  <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
@@ -1213,7 +1218,7 @@ export function AssignClassNewDialog({
                                         </span>
                                       )}
                                       <span className="text-slate-600">
-                                        VAT ({Number(config.vatRate ?? 0)}%): <span className="font-medium">{fmtMoney(invoicePreview.vat)}đ</span>
+                                        VAT ({formatInvoiceVatRate(Number(config.vatRate ?? NO_VAT_RATE))}): <span className="font-medium">{fmtMoney(invoicePreview.vat)}đ</span>
                                       </span>
                                       <span className="font-semibold text-primary text-[10px]">
                                         Tổng: {fmtMoney(invoicePreview.grand)}đ

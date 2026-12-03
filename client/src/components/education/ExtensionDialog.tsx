@@ -3,7 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { VoucherHint } from "@/components/finance/VoucherHint";
 import { apiRequest } from "@/lib/queryClient";
 import { useAutoInvoicePolicy } from "@/hooks/use-auto-invoice-policy";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import {
+  calculateInvoiceVatAmount,
+  formatInvoiceVatRate,
+  INVOICE_VAT_RATES,
+  NO_VAT_RATE,
+} from "@shared/invoice-vat";
 import {
   Dialog,
   DialogContent,
@@ -225,7 +230,7 @@ export function ExtensionDialog({
       setAllAutoInvoice(defaultAutoInvoice);
       setStudentDiscountIds({});
       setStudentSurchargeIds({});
-      setStudentVatRates(Object.fromEntries(selectedStudents.map((student) => [student.id, 0])));
+      setStudentVatRates(Object.fromEntries(selectedStudents.map((student) => [student.id, NO_VAT_RATE])));
     }
   }, [isOpen, selectedStudents, classData, defaultAutoInvoice]);
 
@@ -480,7 +485,7 @@ export function ExtensionDialog({
         : parseFloat(opt.valueAmount) || 0);
     }, 0);
     const beforeVat = Math.max(0, base - discAmt + surchAmt);
-    const vatRate = studentVatRates[s.id] ?? 0;
+    const vatRate = studentVatRates[s.id] ?? NO_VAT_RATE;
     const vatAmount = calculateInvoiceVatAmount(beforeVat, vatRate);
     return { base, discAmt, surchAmt, beforeVat, vatRate, vatAmount, total: beforeVat + vatAmount };
   };
@@ -1001,7 +1006,7 @@ export function ExtensionDialog({
                             </SelectTrigger>
                             <SelectContent>
                               {INVOICE_VAT_RATES.map((rate) => (
-                                <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
+                                <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
                               ))}
                             </SelectContent>
                           </Select>

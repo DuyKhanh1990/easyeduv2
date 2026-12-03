@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/hooks/use-language";
 import type { FinanceTransactionCategory, FinancePromotion, FinanceVoucher, Location } from "@shared/schema";
+import { formatInvoiceVatRate, INVOICE_VAT_RATES, NO_VAT_RATE } from "@shared/invoice-vat";
 import { FinancePromotionDialog } from "./components/FinancePromotionDialog";
 
 type ConfigTabPerm = { canAdd: boolean; canEdit: boolean; canDelete: boolean };
@@ -332,7 +333,7 @@ function CategoryPanel({
   const { toast } = useToast();
   const [addOpen, setAddOpen] = useState(false);
   const [inputVal, setInputVal] = useState("");
-  const [addVatRate, setAddVatRate] = useState("0");
+  const [addVatRate, setAddVatRate] = useState(String(NO_VAT_RATE));
   const [editingCategory, setEditingCategory] = useState<FinanceTransactionCategory | null>(null);
   const [editingVatRate, setEditingVatRate] = useState("0");
 
@@ -347,7 +348,7 @@ function CategoryPanel({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/transaction-categories", catType] });
       setInputVal("");
-      setAddVatRate("0");
+      setAddVatRate(String(NO_VAT_RATE));
       setAddOpen(false);
       toast({ title: t("financeConfig.categoryAdded") });
     },
@@ -415,7 +416,7 @@ function CategoryPanel({
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0 ml-2">
                     <Badge className={`text-xs ${badgeClass}`}>{badgeLabel}</Badge>
-                    <Badge variant="outline" className="text-xs">{t("financeConfig.suggestedVat")} {item.vatRate ?? 0}%</Badge>
+                    <Badge variant="outline" className="text-xs">{t("financeConfig.suggestedVat")} {formatInvoiceVatRate(item.vatRate ?? NO_VAT_RATE)}</Badge>
                     {canEdit && (
                       <Button
                         variant="ghost"
@@ -469,7 +470,7 @@ function CategoryPanel({
             <Select value={addVatRate} onValueChange={setAddVatRate}>
               <SelectTrigger data-testid={`select-new-category-vat-${catType}`}><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[0, 5, 8, 10].map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
+                {INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -496,7 +497,7 @@ function CategoryPanel({
             <Select value={editingVatRate} onValueChange={setEditingVatRate}>
               <SelectTrigger data-testid="select-edit-category-vat"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[0, 5, 8, 10].map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
+                {INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

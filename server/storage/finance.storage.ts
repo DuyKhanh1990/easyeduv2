@@ -16,11 +16,11 @@ import type {
   InvoicePrintTemplateRow, InsertInvoicePrintTemplate,
 } from "@shared/schema";
 import type { InvoiceVisibilityPermission } from "@shared/invoice-visibility-permissions";
-import { calculateInvoiceVatAmount, isInvoiceVatRate } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 
 function normalizeInvoiceVatItem(item: any) {
-  const vatRate = Number(item.vatRate ?? 0);
+  const vatRate = Number(item.vatRate ?? NO_VAT_RATE);
   if (!isInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
   const subtotal = Number.parseFloat(String(item.subtotal ?? "0")) || 0;
   return {

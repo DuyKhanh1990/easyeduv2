@@ -20,7 +20,7 @@ import {
   validateTeacherTimeCoverage,
 } from "@shared/teacher-time-assignments";
 import { calculateAutoInvoiceDepositTotals } from "@shared/invoice-deposit-accounting";
-import { calculateInvoiceVatAmount, isInvoiceVatRate } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import { distributeInvoiceFeeToSessions } from "./invoice-session-allocation.storage";
 import { getNextLocationCode } from "./finance.storage";
 import { sendInvoiceCreatedNotification } from "../lib/invoice-notification";
@@ -2386,7 +2386,7 @@ export async function scheduleClassStudents(classId: string, configs: any[], use
           }
 
           const beforeVat = Math.max(0, baseAmount - totalPromotion + totalSurcharge);
-          const vatRate = Number(config.vatRate ?? 0);
+          const vatRate = Number(config.vatRate ?? NO_VAT_RATE);
           if (!isInvoiceVatRate(vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
           const vatAmount = calculateInvoiceVatAmount(beforeVat, vatRate);
           const grandTotal = beforeVat + vatAmount;

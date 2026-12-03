@@ -1300,7 +1300,7 @@ export function registerFinanceRoutes(app: Express): void {
       const parsed = z.object({
         name: z.string().trim().min(1).max(255),
         type: z.enum(["income", "expense"]),
-        vatRate: z.number().int().refine(isInvoiceVatRate, "Invalid VAT rate").default(0),
+        vatRate: z.number().int().refine(isInvoiceVatRate, "Invalid VAT rate").default(-1),
       }).strict().safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Tên, loại danh mục hoặc mức VAT không hợp lệ." });
@@ -1318,7 +1318,7 @@ export function registerFinanceRoutes(app: Express): void {
         vatRate: z.number().int().refine(isInvoiceVatRate, "Invalid VAT rate"),
       }).strict().safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Chỉ được cập nhật VAT với mức 0%, 5%, 8% hoặc 10%." });
+        return res.status(400).json({ message: "Mức VAT phải là No VAT, 0%, 5%, 8% hoặc 10%." });
       }
       const data = await storage.updateFinanceTransactionCategory(req.params.id, parsed.data);
       res.json(data);

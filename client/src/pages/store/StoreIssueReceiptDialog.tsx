@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { X, Search, Trash2, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { calculateInvoiceVatAmount, INVOICE_VAT_RATES } from "@shared/invoice-vat";
+import { calculateInvoiceVatAmount, TAXABLE_INVOICE_VAT_RATES } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
@@ -124,7 +124,7 @@ function getSurchargeBreakdown(
   const lines: SurchargeInvoiceLine[] = [];
   const addLine = (name: string, lineAmount: number, rate: number) => {
     const safeAmount = Math.max(0, lineAmount);
-    const vatRate = INVOICE_VAT_RATES.includes(rate as (typeof INVOICE_VAT_RATES)[number]) ? rate : 0;
+    const vatRate = TAXABLE_INVOICE_VAT_RATES.includes(rate as (typeof TAXABLE_INVOICE_VAT_RATES)[number]) ? rate : 0;
     if (safeAmount <= 0) return;
     lines.push({ name, amount: safeAmount, vatRate });
     amount += safeAmount;
@@ -349,7 +349,7 @@ function IssueAdjustmentDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
+                        {TAXABLE_INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
                       </SelectContent>
                     </Select>
                   )}
@@ -405,7 +405,7 @@ function IssueAdjustmentDialog({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
+                        {TAXABLE_INVOICE_VAT_RATES.map(rate => <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>)}
                       </SelectContent>
                     </Select>
                   )}
@@ -1315,7 +1315,7 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {INVOICE_VAT_RATES.map(rate => (
+                                  {TAXABLE_INVOICE_VAT_RATES.map(rate => (
                                     <SelectItem key={rate} value={String(rate)}>{rate}%</SelectItem>
                                   ))}
                                 </SelectContent>
