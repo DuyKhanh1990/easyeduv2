@@ -44,16 +44,14 @@ if [ "$TABLE_COUNT" = "0" ]; then
   ./node_modules/.bin/drizzle-kit push --force
   ./node_modules/.bin/tsx scripts/ensure-indexes.ts
 elif [ "$HAS_CORE" = "t" ]; then
-  echo "[db-setup] Existing database: skipping schema push"
+  echo "[db-setup] Existing database: syncing additive schema before migrations"
+  SCHEMA_SYNC=apply ./node_modules/.bin/tsx scripts/sync-schema-additive.ts
 else
   echo "[db-setup] ERROR: database has tables but no public.students. Refusing to push. Manual check required."
   exit 1
 fi
 
 ./node_modules/.bin/tsx scripts/apply-deploy-migrations.ts
-if [ "$TABLE_COUNT" != "0" ] && [ "$HAS_CORE" = "t" ]; then
-  ./node_modules/.bin/tsx scripts/sync-schema-additive.ts
-fi
 
 USER_COUNT=$(psql "$DB_URL" -tAc "SELECT count(*) FROM public.users")
 if [ "$USER_COUNT" = "0" ]; then

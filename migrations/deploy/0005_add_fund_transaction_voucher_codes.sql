@@ -22,7 +22,11 @@ WITH numbered AS (
   FROM public.finance_fund_transactions
 )
 UPDATE public.finance_fund_transactions AS transaction
-SET voucher_code = numbered.prefix || '-' || LPAD(numbered.sequence_number::text, 2, '0')
+SET voucher_code = numbered.prefix || '-' || LPAD(
+  numbered.sequence_number::text,
+  GREATEST(2, LENGTH(numbered.sequence_number::text)),
+  '0'
+)
 FROM numbered
 WHERE transaction.id = numbered.id
   AND transaction.voucher_code IS NULL;
