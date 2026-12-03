@@ -1,5 +1,6 @@
 import {
   getMatBaoInvoiceItemName,
+  getMatBaoInvoiceNote,
   getMatBaoInvoiceQuantity,
   getMatBaoInvoiceSourceName,
 } from "@shared/einvoice-item-mapping";
@@ -114,7 +115,7 @@ function buildInvoiceLines(
         name: getMatBaoInvoiceItemName(
           category,
           getMatBaoInvoiceSourceName(category, item.packageName, item.currentPackageName),
-          invoice.note,
+          getMatBaoInvoiceNote(invoice.note, invoice.description),
           useNoteAsTuitionItemName,
         ),
       });
@@ -148,7 +149,7 @@ function buildInvoiceLines(
       name: getMatBaoInvoiceItemName(
         fallbackName,
         fallbackName,
-        invoice.note,
+          getMatBaoInvoiceNote(invoice.note, invoice.description),
         useNoteAsTuitionItemName,
       ),
     });
@@ -194,7 +195,7 @@ function buildScheduleLine(
   const name = getMatBaoInvoiceItemName(
     baseName,
     baseName,
-    invoice.note,
+    getMatBaoInvoiceNote(invoice.note, invoice.description),
     useNoteAsTuitionItemName,
   );
   return [{ kind: "Hàng hóa", name: `${name} — ${scheduleLabel}` }];

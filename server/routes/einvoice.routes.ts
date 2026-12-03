@@ -7,6 +7,7 @@ import { courseFeePackages, financePromotions, invoicePaymentSchedule } from "@s
 import { matbao, type MatBaoAdjustment } from "../lib/matbao.service";
 import {
   getMatBaoInvoiceItemName,
+  getMatBaoInvoiceNote,
   getMatBaoInvoiceQuantity,
   getMatBaoInvoiceSourceName,
   isCoursePackageType,
@@ -258,7 +259,7 @@ export function registerEInvoiceRoutes(app: Express) {
                   it.packageName,
                   it.packageId ? currentPackageNameById.get(it.packageId) : undefined,
                 ),
-                inv.note,
+                getMatBaoInvoiceNote(inv.note, inv.description),
                 useNoteAsTuitionItemName,
               ),
               price,
@@ -273,7 +274,7 @@ export function registerEInvoiceRoutes(app: Express) {
             name: getMatBaoInvoiceItemName(
               inv.category || inv.description || "Học phí",
               inv.category || inv.description || "Học phí",
-              inv.note,
+              getMatBaoInvoiceNote(inv.note, inv.description),
               useNoteAsTuitionItemName,
             ),
             price: parseFloat(inv.grandTotal ?? "0"),
@@ -412,7 +413,7 @@ export function registerEInvoiceRoutes(app: Express) {
       const lineName = `${getMatBaoInvoiceItemName(
         baseLineName,
         baseLineName,
-        inv.note,
+        getMatBaoInvoiceNote(inv.note, inv.description),
         useNoteAsTuitionItemName,
       )} — ${sched.label}`;
 

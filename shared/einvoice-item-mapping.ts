@@ -29,6 +29,13 @@ export function getMatBaoInvoiceItemName(
     : originalName;
 }
 
+export function getMatBaoInvoiceNote(
+  note: string | null | undefined,
+  description: string | null | undefined,
+): string | null | undefined {
+  return note?.trim() ? note : description;
+}
+
 export function getMatBaoInvoiceSourceName(
   category: string | null | undefined,
   storedName: string,

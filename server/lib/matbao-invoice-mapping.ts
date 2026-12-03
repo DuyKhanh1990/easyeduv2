@@ -1,5 +1,6 @@
 export {
   getMatBaoInvoiceItemName,
+  getMatBaoInvoiceNote,
   getMatBaoInvoiceQuantity,
   getMatBaoInvoiceSourceName,
   isTuitionInvoiceItemCategory,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getMatBaoInvoiceItemName,
+  getMatBaoInvoiceNote,
   getMatBaoInvoiceQuantity,
   getMatBaoInvoiceSourceName,
   isCoursePackageType,
@@ -23,6 +24,23 @@ describe("Mắt Bão invoice quantity mapping", () => {
 });
 
 describe("Mắt Bão invoice item name mapping", () => {
+  it("prefers note and falls back to description when note is empty", () => {
+    const note = "Ghi chú hiện tại";
+    const description = "Mô tả cũ";
+
+    expect(getMatBaoInvoiceNote(note, description)).toBe(note);
+    expect(getMatBaoInvoiceNote("   ", description)).toBe(description);
+    expect(getMatBaoInvoiceNote(null, description)).toBe(description);
+  });
+
+  it("uses a legacy description as the tuition item name when selected", () => {
+    const description = "Gói học phí theo ghi chú cũ";
+    const resolvedNote = getMatBaoInvoiceNote("", description);
+
+    expect(getMatBaoInvoiceItemName("Học phí", "Tên gói", resolvedNote, true))
+      .toBe(description);
+  });
+
   it("uses the current fee-package name for tuition and falls back to the saved name", () => {
     const currentName = "HỌC PHÍ PET 1 (TỪ 01/12/2026 ĐẾN 31/01/2027)";
 
