@@ -41,7 +41,7 @@ type Transaction = {
   branch: string;
 };
 
-const money = (amount: number | string) => `${new Intl.NumberFormat("vi-VN").format(Number(amount) || 0)} ₫`;
+const money = (amount: number | string) => `${new Intl.NumberFormat("vi-VN").format(Number(amount) || 0)} đ`;
 const formatTransactionDate = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString("vi-VN");
@@ -107,6 +107,17 @@ export default function FundTransactions() {
     }
     return [...groups.values()];
   }, [pageRows]);
+  const confirmedTotalsByFund = useMemo(() => {
+    const totals = new Map<string, { income: number; expense: number }>();
+    for (const row of transactions) {
+      if (row.status !== "Đã xác nhận") continue;
+      const total = totals.get(row.fundId) ?? { income: 0, expense: 0 };
+      if (row.kind === "Nhập quỹ") total.income += Number(row.amount) || 0;
+      else total.expense += Number(row.amount) || 0;
+      totals.set(row.fundId, total);
+    }
+    return totals;
+  }, [transactions]);
 
   const clearFilters = () => {
     setSearch("");
@@ -263,11 +274,11 @@ export default function FundTransactions() {
               </thead>
               <tbody>
                 {groupedFunds.map(({ name, rows }) => {
-                  const confirmedRows = rows.filter(row => row.status === "Đã xác nhận");
-                  const income = confirmedRows.filter((row) => row.kind === "Nhập quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
-                  const expense = confirmedRows.filter((row) => row.kind === "Xuất quỹ").reduce((sum, row) => sum + Number(row.amount), 0);
+                  const totals = confirmedTotalsByFund.get(rows[0]?.fundId) ?? { income: 0, expense: 0 };
+                  const remaining = totals.income - totals.expense;
+                  const summary = `Nhập: ${money(totals.income)} | Xuất: ${money(totals.expense)} | Còn: ${money(remaining)}`;
                   return (
-                    <FundGroup key={name} name={name} total={`${money(income)} / ${expense ? money(expense) : "0"}`}>
+                    <FundGroup key={name} name={name} summary={summary}>
                       {rows.map((row) => (
                         <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
                           <td className="border-b border-[#e9eaec] px-3 py-2.5"><input aria-label={`Chọn phiếu ${row.id}`} type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></td>
@@ -432,13 +443,12 @@ export default function FundTransactions() {
   );
 }
 
-function FundGroup({ name, total, children }: { name: string; total: string; children: ReactNode }) {
+function FundGroup({ name, summary, children }: { name: string; summary: string; children: ReactNode }) {
   return (
     <>
       <tr className="bg-[#f5f5f2]">
         <td colSpan={4} className="border-b border-[#e2e3e3] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.045em] text-[#444e5d]">{name}</td>
-        <td className="border-b border-[#e2e3e3] px-2 py-2 text-[10px] font-bold tabular-nums text-[#374151]">{total}</td>
-        <td colSpan={5} className="border-b border-[#e2e3e3] px-2 py-2" />
+        <td colSpan={6} className="whitespace-nowrap border-b border-[#e2e3e3] px-2 py-2 text-[13px] font-semibold tabular-nums text-[#374151]">{summary}</td>
       </tr>
       {children}
     </>
