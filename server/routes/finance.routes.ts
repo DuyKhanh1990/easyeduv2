@@ -601,7 +601,6 @@ export function registerFinanceRoutes(app: Express): void {
           amount: financeFundTransactions.amount,
           status: financeFundTransactions.status,
           createdAt: financeFundTransactions.createdAt,
-          confirmedAt: financeFundTransactions.confirmedAt,
           fundId: financeFundTransactions.fundId,
           fundName: financeFunds.name,
           fundCode: financeFunds.code,
@@ -622,7 +621,7 @@ export function registerFinanceRoutes(app: Express): void {
         invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
         fund: row.fundName,
         status: row.status === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận",
-        date: row.confirmedAt ?? row.createdAt,
+        date: row.createdAt,
         creator: row.creatorName ?? "—",
         branch: row.locationName ?? "—",
       })));

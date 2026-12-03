@@ -32,9 +32,9 @@ SELECT
   i.grand_total,
   'pending',
   i.paid_by,
-  COALESCE(i.paid_at, i.updated_at, i.created_at),
+  now(),
   i.updated_by,
-  i.updated_at
+  now()
 FROM public.invoices i
 WHERE i.fund_id IS NOT NULL
   AND i.location_id IS NOT NULL
