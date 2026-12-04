@@ -40,6 +40,7 @@ import { enUS, vi } from "date-fns/locale";
 import { useStaff } from "@/hooks/use-staff";
 import { CreateInvoiceDialog } from "./CreateInvoiceDialog";
 import { BulkInvoiceEntryDialog } from "./components/BulkInvoiceEntryDialog";
+import { BulkVatDialog } from "./components/BulkVatDialog";
 import { BulkCollectDialog, type BulkCollectPrintData } from "./components/BulkCollectDialog";
 import { BulkCollectPrintPreview } from "./components/BulkCollectPrintPreview";
 import {
@@ -1747,6 +1748,7 @@ export default function Invoices() {
   const [bulkCollectOpen, setBulkCollectOpen] = useState(false);
   const [bulkCollectPrintData, setBulkCollectPrintData] = useState<BulkCollectPrintData | null>(null);
   const [bulkCommissionOpen, setBulkCommissionOpen] = useState(false);
+  const [bulkVatOpen, setBulkVatOpen] = useState(false);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
 
@@ -1921,6 +1923,45 @@ export default function Invoices() {
       toast({
         title: t("finance.assignCommissionError"),
          description: err?.message ?? t("finance.noUpdateRetry"),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const bulkUpdateVatMutation = useMutation({
+    mutationFn: async ({
+      ids,
+      vatRate,
+      groups,
+    }: {
+      ids: string[];
+      vatRate: number;
+      groups: string[];
+    }) => {
+      const response = await apiRequest("POST", "/api/finance/invoices/bulk-vat", {
+        ids,
+        vatRate,
+        groups,
+      });
+      return response.json() as Promise<{
+        summary: { total: number; updated: number; skipped: number; failed: number };
+      }>;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      toast({
+        title: t("finance.bulkVatSuccess"),
+        description: t("finance.bulkVatSummary", data.summary),
+        variant: data.summary.failed > 0 ? "destructive" : "default",
+      });
+      setSelectedIds(new Set());
+      setSelectedSchedules(new Map());
+      setBulkVatOpen(false);
+    },
+    onError: (err: any) => {
+      toast({
+        title: t("finance.bulkVatError"),
+        description: err?.message ?? t("finance.tryAgain"),
         variant: "destructive",
       });
     },
@@ -2870,6 +2911,14 @@ export default function Invoices() {
                       }}
                     >
                       <Percent className="w-4 h-4 text-orange-500" /><span>{t("finance.assignCommission")}</span>
+                    </ActionMenuItem>}
+                    {invPerm.canEdit && <ActionMenuItem
+                      className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
+                      disabled={selectedIds.size === 0 || bulkUpdateVatMutation.isPending}
+                      onClick={() => setBulkVatOpen(true)}
+                      data-testid="menu-bulk-vat"
+                    >
+                      <Percent className="w-4 h-4 text-violet-600" /><span>VAT</span>
                     </ActionMenuItem>}
                     {invPerm.canEdit && <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
@@ -3886,6 +3935,20 @@ export default function Invoices() {
         onConfirm={(classId) => {
           bulkAssignClassMutation.mutate({ ids: selectedParentInvoiceIds, classId });
           setBulkAssignClassOpen(false);
+        }}
+      />
+
+      <BulkVatDialog
+        open={bulkVatOpen}
+        onOpenChange={setBulkVatOpen}
+        selectedCount={selectedIds.size}
+        isPending={bulkUpdateVatMutation.isPending}
+        onConfirm={({ vatRate, groups }) => {
+          bulkUpdateVatMutation.mutate({
+            ids: Array.from(selectedIds),
+            vatRate,
+            groups,
+          });
         }}
       />
 

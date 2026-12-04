@@ -6,7 +6,7 @@ import {
   getNetWalletAmountByInvoiceAndCategory,
   getStudentWalletBalance,
 } from "../storage/wallet.storage";
-import { saveInvoiceCommissions, getInvoiceFilterOptions, getThuChiReportEntries, getNextLocationCode, getAvailableFinanceVouchers } from "../storage/finance.storage";
+import { saveInvoiceCommissions, getInvoiceFilterOptions, getThuChiReportEntries, getNextLocationCode, getAvailableFinanceVouchers, bulkUpdateInvoiceVat } from "../storage/finance.storage";
 import { createInvoiceAuditLog } from "../storage/invoice-audit-log.storage";
 import { createIssueReceiptsForInvoice, cancelIssueReceiptForInvoice } from "./store-issue-receipt.routes";
 import { allocateInvoiceWalletAmountsToSchedules } from "../utils/invoice-schedule-wallet";
@@ -47,6 +47,7 @@ import {
   type InvoiceVisibilityPermission,
 } from "@shared/invoice-visibility-permissions";
 import { isInvoiceVatRate } from "@shared/invoice-vat";
+import { INVOICE_VAT_BULK_GROUPS } from "@shared/invoice-vat-bulk";
 
 async function generateNextSettleCode(locationId?: string | null): Promise<string> {
   return getNextLocationCode(locationId, "KT");
@@ -4067,6 +4068,61 @@ export function registerFinanceRoutes(app: Express): void {
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/finance/invoices/bulk-vat", async (req, res) => {
+    try {
+      if (!req.user) return res.status(401).json({ message: "Unauthorized" });
+      const invoicePerms = await getInvoicePermissions(req);
+      if (!invoicePerms.canEdit) {
+        return res.status(403).json({ message: "Bạn không có quyền sửa hoá đơn." });
+      }
+
+      const bodySchema = z.object({
+        ids: z.array(z.string().uuid()).min(1).max(500),
+        vatRate: z.coerce.number().int().refine(isInvoiceVatRate, "Tỷ lệ VAT không hợp lệ."),
+        groups: z.array(z.enum(INVOICE_VAT_BULK_GROUPS)).min(1).max(INVOICE_VAT_BULK_GROUPS.length),
+      });
+      const parsed = bodySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Dữ liệu cập nhật VAT không hợp lệ.", errors: parsed.error.errors });
+      }
+
+      const result = await bulkUpdateInvoiceVat({
+        invoiceIds: parsed.data.ids,
+        vatRate: parsed.data.vatRate,
+        groups: parsed.data.groups,
+        updatedBy: (req as any).user?.id ?? null,
+      });
+
+      for (const row of result.results) {
+        if (row.status !== "updated") continue;
+        createInvoiceAuditLog({
+          invoiceId: row.id,
+          invoiceCode: row.invoiceCode ?? null,
+          invoiceType: row.invoiceType ?? null,
+          subjectName: row.subjectName ?? null,
+          grandTotal: row.newGrandTotal ?? null,
+          action: "Cập nhật VAT hàng loạt",
+          userId: (req as any).user?.id ?? null,
+          locationId: row.locationId ?? null,
+          oldContent: {
+            vatRates: row.oldVatRates ?? [],
+            grandTotal: row.oldGrandTotal ?? null,
+          },
+          newContent: {
+            vatRate: parsed.data.vatRate,
+            groups: parsed.data.groups,
+            changedItemCount: row.changedItemCount ?? 0,
+            grandTotal: row.newGrandTotal ?? null,
+          },
+        }).catch((error) => console.error("[InvoiceAudit] bulk VAT audit failed:", error?.message ?? error));
+      }
+
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ message: err?.message ?? "Không thể cập nhật VAT hàng loạt." });
     }
   });
 

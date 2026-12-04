@@ -18,6 +18,7 @@ import type {
 import type { InvoiceVisibilityPermission } from "@shared/invoice-visibility-permissions";
 import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
+import { invoiceItemMatchesVatBulkGroups, type InvoiceVatBulkGroup } from "@shared/invoice-vat-bulk";
 
 function normalizeInvoiceVatItem(item: any) {
   const vatRate = Number(item.vatRate ?? NO_VAT_RATE);
@@ -2593,6 +2594,227 @@ export async function updateInvoice(id: string, data: any): Promise<any> {
     }
     return { ...inv, items: savedItems, paymentSchedule: savedSchedule };
   });
+}
+
+export interface BulkInvoiceVatInput {
+  invoiceIds: string[];
+  vatRate: number;
+  groups: InvoiceVatBulkGroup[];
+  updatedBy?: string | null;
+}
+
+export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
+  if (!isInvoiceVatRate(input.vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
+  if (!input.groups.length) throw new Error("Vui lòng chọn ít nhất một nhóm dòng hàng.");
+
+  const results: Array<{
+    id: string;
+    status: "updated" | "skipped" | "failed";
+    reason?: string;
+    invoiceCode?: string | null;
+    invoiceType?: string | null;
+    subjectName?: string | null;
+    locationId?: string | null;
+    oldGrandTotal?: string;
+    newGrandTotal?: string;
+    oldVatRates?: Array<{ category: string | null; vatRate: number }>;
+    changedItemCount?: number;
+  }> = [];
+
+  for (const invoiceId of [...new Set(input.invoiceIds)]) {
+    try {
+      const result = await db.transaction(async (tx) => {
+        const [invoice] = await tx
+          .select()
+          .from(invoices)
+          .where(eq(invoices.id, invoiceId))
+          .for("update")
+          .limit(1);
+        if (!invoice) return { id: invoiceId, status: "skipped" as const, reason: "Không tìm thấy hóa đơn." };
+
+        if (invoice.status === "paid" || invoice.status === "confirmed") {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Hóa đơn đã thanh toán hoặc đã xác nhận.",
+            invoiceCode: invoice.code,
+          };
+        }
+        if (invoice.status !== "unpaid" && invoice.status !== "debt") {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Chỉ cập nhật hóa đơn chưa thanh toán.",
+            invoiceCode: invoice.code,
+          };
+        }
+
+        const paidAmount = Number.parseFloat(String(invoice.paidAmount ?? "0")) || 0;
+        if (paidAmount > 0) {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Hóa đơn đã phát sinh thanh toán một phần.",
+            invoiceCode: invoice.code,
+          };
+        }
+
+        const items = await tx
+          .select()
+          .from(invoiceItems)
+          .where(eq(invoiceItems.invoiceId, invoiceId))
+          .orderBy(asc(invoiceItems.sortOrder), asc(invoiceItems.createdAt))
+          .for("update");
+        const invoiceWidePromotionActive =
+          Boolean(invoice.invoicePromotionName)
+          && (Number.parseFloat(String(invoice.invoicePromotionAmount ?? "0")) || 0) > 0;
+        const changedItems = items.filter((item) =>
+          invoiceItemMatchesVatBulkGroups(item, input.groups, { invoiceWidePromotionActive }),
+        );
+        if (changedItems.length === 0) {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Hóa đơn không có dòng hàng thuộc nhóm đã chọn.",
+            invoiceCode: invoice.code,
+          };
+        }
+
+        const schedules = await tx
+          .select()
+          .from(invoicePaymentSchedule)
+          .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
+          .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
+          .for("update");
+        if (schedules.some((schedule) => isPaidScheduleStatus(schedule.status))) {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Hóa đơn có đợt đã thanh toán.",
+            invoiceCode: invoice.code,
+          };
+        }
+
+        const changedItemIds = new Set(changedItems.map((item) => item.id));
+        const oldVatRates = changedItems.map((item) => ({
+          category: item.category,
+          vatRate: Number(item.vatRate ?? NO_VAT_RATE),
+        }));
+        const updatedItems = items.map((item) => {
+          if (!changedItemIds.has(item.id)) return item;
+          const subtotal = Number.parseFloat(String(item.subtotal ?? "0")) || 0;
+          return {
+            ...item,
+            vatRate: input.vatRate,
+            vatAmount: calculateInvoiceVatAmount(subtotal, input.vatRate).toFixed(2),
+          };
+        });
+
+        const totalVatBeforeInvoicePromotion = updatedItems.reduce(
+          (sum, item) => sum + (Number.parseFloat(String(item.vatAmount ?? "0")) || 0),
+          0,
+        );
+        const invoicePromotionAmount = Number.parseFloat(String(invoice.invoicePromotionAmount ?? "0")) || 0;
+        const invoicePromotionVat = invoice.invoicePromotionName
+          ? calculateInvoicePromotionVat(invoicePromotionAmount, updatedItems)
+          : 0;
+        if (
+          invoice.invoicePromotionName
+          && invoicePromotionAmount > 0
+          && getUniformInvoicePromotionVatRate(updatedItems) === null
+        ) {
+          return {
+            id: invoiceId,
+            status: "skipped" as const,
+            reason: "Không thể đổi VAT vì khuyến mãi toàn hóa đơn yêu cầu các dòng hàng cùng mức VAT.",
+            invoiceCode: invoice.code,
+          };
+        }
+
+        const totalAmount = Number.parseFloat(String(invoice.totalAmount ?? "0")) || 0;
+        const totalPromotion = Number.parseFloat(String(invoice.totalPromotion ?? "0")) || 0;
+        const totalSurcharge = Number.parseFloat(String(invoice.totalSurcharge ?? "0")) || 0;
+        const deduction = Number.parseFloat(String(invoice.deduction ?? "0")) || 0;
+        const newGrandTotal = Math.max(
+          0,
+          totalAmount - totalPromotion + totalSurcharge
+            + totalVatBeforeInvoicePromotion - invoicePromotionVat - deduction,
+        );
+        const oldGrandTotal = Number.parseFloat(String(invoice.grandTotal ?? "0")) || 0;
+
+        const scheduleAllocations: Array<{ id: string; amount: string }> = [];
+        if (schedules.length > 0) {
+          const targetCents = Math.round(newGrandTotal * 100);
+          const currentCents = schedules.reduce(
+            (sum, row) => sum + Math.round((Number.parseFloat(String(row.amount ?? "0")) || 0) * 100),
+            0,
+          );
+          let allocatedCents = 0;
+          schedules.forEach((row, index) => {
+            const currentRowCents = Math.round((Number.parseFloat(String(row.amount ?? "0")) || 0) * 100);
+            const nextCents = index === schedules.length - 1
+              ? targetCents - allocatedCents
+              : currentCents > 0
+                ? Math.round(targetCents * currentRowCents / currentCents)
+                : Math.floor(targetCents / schedules.length);
+            scheduleAllocations.push({ id: row.id, amount: (nextCents / 100).toFixed(2) });
+            allocatedCents += nextCents;
+          });
+        }
+
+        for (const item of updatedItems) {
+          if (!changedItemIds.has(item.id)) continue;
+          await tx.update(invoiceItems)
+            .set({ vatRate: input.vatRate, vatAmount: item.vatAmount })
+            .where(eq(invoiceItems.id, item.id));
+        }
+        for (const schedule of scheduleAllocations) {
+          await tx.update(invoicePaymentSchedule)
+            .set({ amount: schedule.amount })
+            .where(eq(invoicePaymentSchedule.id, schedule.id));
+        }
+
+        await tx.update(invoices)
+          .set({
+            grandTotal: newGrandTotal.toFixed(2),
+            remainingAmount: Math.max(0, newGrandTotal - paidAmount).toFixed(2),
+            updatedAt: new Date(),
+            updatedBy: input.updatedBy ?? null,
+          })
+          .where(eq(invoices.id, invoiceId));
+
+        return {
+          id: invoiceId,
+          status: "updated" as const,
+          invoiceCode: invoice.code,
+          invoiceType: invoice.type,
+          subjectName: invoice.subjectName,
+          locationId: invoice.locationId,
+          oldGrandTotal: oldGrandTotal.toFixed(2),
+          newGrandTotal: newGrandTotal.toFixed(2),
+          oldVatRates,
+          changedItemCount: changedItems.length,
+        };
+      });
+      results.push(result);
+    } catch (error: any) {
+      results.push({
+        id: invoiceId,
+        status: "failed",
+        reason: error?.message ?? "Không thể cập nhật VAT.",
+      });
+    }
+  }
+
+  return {
+    results,
+    summary: {
+      total: results.length,
+      updated: results.filter((result) => result.status === "updated").length,
+      skipped: results.filter((result) => result.status === "skipped").length,
+      failed: results.filter((result) => result.status === "failed").length,
+    },
+  };
 }
 
 export async function getInvoicePaymentSchedules(invoiceId: string): Promise<any[]> {
