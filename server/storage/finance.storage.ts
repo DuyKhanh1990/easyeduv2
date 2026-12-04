@@ -21,6 +21,7 @@ import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from 
 import {
   getInvoiceVatBulkSkipReason,
   invoiceItemMatchesVatBulkGroups,
+  splitEmbeddedInvoiceSurcharge,
   type InvoiceVatBulkGroup,
 } from "@shared/invoice-vat-bulk";
 
@@ -2657,10 +2658,58 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           .where(eq(invoiceItems.invoiceId, invoiceId))
           .orderBy(asc(invoiceItems.sortOrder), asc(invoiceItems.createdAt))
           .for("update");
+        const legacySurchargeItems = items.filter((item) => {
+          const category = String(item.category ?? "").trim().toLocaleLowerCase("vi");
+          const amount = Number.parseFloat(String(item.surchargeAmount ?? "0")) || 0;
+          return amount > 0 && !category.includes("phụ thu") && !category.startsWith("surcharge");
+        });
+        const surchargeKeyIds = [...new Set(
+          legacySurchargeItems.flatMap((item) => Array.isArray(item.surchargeKeys) ? item.surchargeKeys : []),
+        )].filter((key) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key));
+        const surchargeNames = surchargeKeyIds.length > 0
+          ? await tx
+              .select({ id: financePromotions.id, name: financePromotions.name })
+              .from(financePromotions)
+              .where(inArray(financePromotions.id, surchargeKeyIds))
+          : [];
+        const surchargeNameById = new Map(surchargeNames.map((row) => [row.id, row.name]));
+        const maxSortOrder = items.reduce(
+          (max, item) => Math.max(max, Number.isFinite(Number(item.sortOrder)) ? Number(item.sortOrder) : -1),
+          -1,
+        );
+        let nextSurchargeSortOrder = maxSortOrder + 1;
+        const splitPairs = new Map<string, { tuitionItem: any; surchargeItem: any }>();
+        const normalizedItems: any[] = [];
+        for (const item of items) {
+          const surchargeKeys = Array.isArray(item.surchargeKeys) ? item.surchargeKeys : [];
+          const surchargeName = surchargeKeys
+            .map((key) => surchargeNameById.get(key))
+            .filter(Boolean)
+            .join(", ") || "Phụ thu";
+          const split = splitEmbeddedInvoiceSurcharge(item, {
+            fallbackCategory: invoice.category,
+            surchargeName,
+            surchargeSortOrder: nextSurchargeSortOrder,
+          });
+          if (!split) {
+            normalizedItems.push(item);
+            continue;
+          }
+          const surchargeItem = {
+            ...split.surchargeItem,
+            id: `legacy-surcharge-${item.id}`,
+          };
+          splitPairs.set(item.id, {
+            tuitionItem: split.tuitionItem,
+            surchargeItem,
+          });
+          normalizedItems.push(split.tuitionItem, surchargeItem);
+          nextSurchargeSortOrder += 1;
+        }
         const invoiceWidePromotionActive =
           Boolean(invoice.invoicePromotionName)
           && (Number.parseFloat(String(invoice.invoicePromotionAmount ?? "0")) || 0) > 0;
-        const changedItems = items.filter((item) =>
+        const changedItems = normalizedItems.filter((item) =>
           invoiceItemMatchesVatBulkGroups(item, input.groups, {
             invoiceWidePromotionActive,
             fallbackCategory: invoice.category,
@@ -2687,7 +2736,7 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           category: item.category,
           vatRate: Number(item.vatRate ?? NO_VAT_RATE),
         }));
-        const updatedItems = items.map((item) => {
+        const updatedItems = normalizedItems.map((item) => {
           if (!changedItemIds.has(item.id)) return item;
           const subtotal = Number.parseFloat(String(item.subtotal ?? "0")) || 0;
           return {
@@ -2749,8 +2798,35 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           });
         }
 
+        const normalizedSplitItemIds = new Set<string>();
+        for (const [sourceItemId, pair] of splitPairs) {
+          normalizedSplitItemIds.add(pair.tuitionItem.id);
+          normalizedSplitItemIds.add(pair.surchargeItem.id);
+          if (
+            !changedItemIds.has(pair.tuitionItem.id)
+            && !changedItemIds.has(pair.surchargeItem.id)
+          ) continue;
+
+          const tuitionItem = updatedItems.find((item) => item.id === pair.tuitionItem.id);
+          const surchargeItem = updatedItems.find((item) => item.id === pair.surchargeItem.id);
+          if (!tuitionItem || !surchargeItem) throw new Error("Không thể tách dòng phụ thu của hóa đơn.");
+
+          await tx.update(invoiceItems)
+            .set({
+              category: tuitionItem.category ?? null,
+              surchargeKeys: [],
+              surchargeAmount: "0",
+              subtotal: String(tuitionItem.subtotal ?? "0"),
+              vatRate: Number(tuitionItem.vatRate ?? NO_VAT_RATE),
+              vatAmount: String(tuitionItem.vatAmount ?? "0"),
+            })
+            .where(eq(invoiceItems.id, sourceItemId));
+
+          const { id: _temporaryId, ...surchargeValues } = surchargeItem;
+          await tx.insert(invoiceItems).values(surchargeValues);
+        }
         for (const item of updatedItems) {
-          if (!changedItemIds.has(item.id)) continue;
+          if (!changedItemIds.has(item.id) || normalizedSplitItemIds.has(item.id)) continue;
           await tx.update(invoiceItems)
             .set({ vatRate: input.vatRate, vatAmount: item.vatAmount })
             .where(eq(invoiceItems.id, item.id));
