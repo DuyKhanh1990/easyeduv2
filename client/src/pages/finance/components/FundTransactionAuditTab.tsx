@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Eye, Search } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type AuditAction = "created" | "updated" | "deleted";
 
@@ -26,10 +27,9 @@ type AuditResponse = {
 const FIELD_LABELS: Record<string, string> = {
   voucherCode: "Số phiếu",
   invoiceCode: "Mã hóa đơn",
-  invoiceId: "Hóa đơn liên quan",
-  invoiceScheduleId: "Đợt thanh toán",
-  locationId: "Cơ sở",
-  fundId: "Quỹ",
+  invoice: "Hóa đơn liên quan",
+  location: "Cơ sở",
+  fund: "Quỹ",
   kind: "Loại phiếu",
   title: "Tiêu đề",
   amount: "Số tiền",
@@ -74,6 +74,7 @@ export function FundTransactionAuditTab() {
   const [action, setAction] = useState<"all" | AuditAction>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
 
   useEffect(() => setPage(1), [search, action, pageSize]);
 
@@ -129,12 +130,11 @@ export function FundTransactionAuditTab() {
               <th className="px-3 py-2.5">Số phiếu</th>
               <th className="px-3 py-2.5">Cơ sở</th>
               <th className="px-3 py-2.5">Người thực hiện</th>
-              <th className="min-w-[300px] px-3 py-2.5">Chi tiết thay đổi</th>
+              <th className="w-[110px] px-3 py-2.5 text-center">Chi tiết</th>
             </tr>
           </thead>
           <tbody>
             {data?.events.map(event => {
-              const fields = changedFields(event);
               const tone = event.action === "created"
                 ? "bg-emerald-50 text-emerald-700"
                 : event.action === "deleted"
@@ -155,36 +155,16 @@ export function FundTransactionAuditTab() {
                   </td>
                   <td className="border-b border-[#e9eaec] px-3 py-3">{event.locationName || "—"}</td>
                   <td className="border-b border-[#e9eaec] px-3 py-3">{event.userName || "—"}</td>
-                  <td className="border-b border-[#e9eaec] px-3 py-3">
-                    <details>
-                      <summary className="cursor-pointer font-medium text-[#435783] hover:underline">
-                        {fields.length ? `Xem ${fields.length} trường` : "Không có thay đổi"}
-                      </summary>
-                      <div className="mt-2 overflow-hidden rounded border border-[#e3e5e8]">
-                        {fields.map(key => {
-                          const oldValue = event.oldContent?.[key];
-                          const newValue = event.newContent?.[key];
-                          return (
-                            <div key={key} className="grid grid-cols-[120px_1fr_1fr] border-b border-[#eceef0] last:border-b-0">
-                              <span className="bg-[#f7f8f9] px-2 py-1.5 font-medium text-[#657080]">
-                                {FIELD_LABELS[key] ?? key}
-                              </span>
-                              <span className="break-all px-2 py-1.5 text-[#8b5155]">
-                                {event.action === "created" ? "—" : formatAuditValue(key, oldValue)}
-                              </span>
-                              <span className="break-all px-2 py-1.5 text-[#436b4a]">
-                                {event.action === "deleted" ? "—" : formatAuditValue(key, newValue)}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="mt-1 grid grid-cols-[120px_1fr_1fr] text-[10px] font-semibold text-[#7d8795]">
-                        <span />
-                        <span>{event.action === "created" ? "Trước" : "Giá trị cũ"}</span>
-                        <span>{event.action === "deleted" ? "Sau" : "Giá trị mới"}</span>
-                      </div>
-                    </details>
+                  <td className="border-b border-[#e9eaec] px-3 py-2 text-center">
+                    <button
+                      type="button"
+                      aria-label={`Xem nhật ký phiếu ${event.voucherCode || ""}`}
+                      title="Xem chi tiết nhật ký"
+                      onClick={() => setSelectedEvent(event)}
+                      className="inline-flex h-8 items-center justify-center rounded-md px-2 text-[#52649c] hover:bg-[#edf0f8] hover:text-[#354a88]"
+                    >
+                      <Eye className="h-4 w-4" />
+                    </button>
                   </td>
                 </tr>
               );
@@ -227,6 +207,60 @@ export function FundTransactionAuditTab() {
           </div>
         </div>
       </footer>
+
+      <Dialog open={Boolean(selectedEvent)} onOpenChange={open => { if (!open) setSelectedEvent(null); }}>
+        <DialogContent className="max-h-[85vh] w-[min(96vw,900px)] max-w-none overflow-y-auto">
+          {selectedEvent && (() => {
+            const fields = changedFields(selectedEvent);
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>
+                    Nhật ký {ACTION_LABELS[selectedEvent.action].toLocaleLowerCase("vi")} phiếu {selectedEvent.voucherCode || "—"}
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="grid grid-cols-1 gap-3 rounded-md bg-[#f7f8fa] p-3 text-sm sm:grid-cols-3">
+                  <div><span className="text-[#7b8491]">Thời điểm:</span> <strong>{new Date(selectedEvent.createdAt).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}</strong></div>
+                  <div><span className="text-[#7b8491]">Người thực hiện:</span> <strong>{selectedEvent.userName || "—"}</strong></div>
+                  <div><span className="text-[#7b8491]">Cơ sở:</span> <strong>{selectedEvent.locationName || "—"}</strong></div>
+                </div>
+                {fields.length > 0 ? (
+                  <div className="overflow-x-auto rounded-md border border-[#e3e5e8]">
+                    <table className="w-full min-w-[620px] border-separate border-spacing-0 text-left text-sm">
+                      <thead className="bg-[#f6f7f8] text-xs font-semibold text-[#657080]">
+                        <tr>
+                          <th className="w-[190px] px-3 py-2.5">Thông tin</th>
+                          <th className="px-3 py-2.5">Trước thay đổi</th>
+                          <th className="px-3 py-2.5">Sau thay đổi</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fields.map(key => (
+                          <tr key={key} className="align-top">
+                            <td className="border-t border-[#eceef0] bg-[#fafafa] px-3 py-2.5 font-medium text-[#596273]">
+                              {FIELD_LABELS[key] ?? key}
+                            </td>
+                            <td className="break-all border-t border-[#eceef0] px-3 py-2.5 text-[#8b5155]">
+                              {selectedEvent.action === "created" ? "—" : formatAuditValue(key, selectedEvent.oldContent?.[key])}
+                            </td>
+                            <td className="break-all border-t border-[#eceef0] px-3 py-2.5 text-[#436b4a]">
+                              {selectedEvent.action === "deleted" ? "—" : formatAuditValue(key, selectedEvent.newContent?.[key])}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-[#e3e5e8] px-3 py-8 text-center text-sm text-[#7b8491]">
+                    Không có thông tin thay đổi.
+                  </p>
+                )}
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

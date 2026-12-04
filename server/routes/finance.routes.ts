@@ -742,8 +742,86 @@ export function registerFinanceRoutes(app: Express): void {
           .where(where),
       ]);
 
+      const snapshots = rows.flatMap(row => [row.oldContent, row.newContent])
+        .filter((value): value is Record<string, unknown> =>
+          Boolean(value && typeof value === "object" && !Array.isArray(value)),
+        );
+      const idsFor = (key: string) => [...new Set(snapshots
+        .map(snapshot => snapshot[key])
+        .filter((value): value is string => typeof value === "string" && Boolean(value)))];
+      const fundIds = idsFor("fundId");
+      const locationIds = idsFor("locationId");
+      const invoiceIds = idsFor("invoiceId");
+      const scheduleIds = idsFor("invoiceScheduleId");
+
+      const fundRows = fundIds.length
+        ? await db.select({
+            id: financeFunds.id,
+            code: financeFunds.code,
+            name: financeFunds.name,
+          }).from(financeFunds).where(inArray(financeFunds.id, fundIds))
+        : [];
+      const scheduleRows = scheduleIds.length
+        ? await db.select({
+            id: invoicePaymentSchedule.id,
+            invoiceId: invoicePaymentSchedule.invoiceId,
+            label: invoicePaymentSchedule.label,
+            code: invoicePaymentSchedule.code,
+          }).from(invoicePaymentSchedule).where(inArray(invoicePaymentSchedule.id, scheduleIds))
+        : [];
+      const relatedInvoiceIds = [...new Set([...invoiceIds, ...scheduleRows.map(row => row.invoiceId)])];
+      const invoiceRows = relatedInvoiceIds.length
+        ? await db.select({
+            id: invoices.id,
+            code: invoices.code,
+            subjectName: invoices.subjectName,
+          }).from(invoices).where(inArray(invoices.id, relatedInvoiceIds))
+        : [];
+      const locationRows = locationIds.length
+        ? await db.select({
+            id: locations.id,
+            name: locations.name,
+          }).from(locations).where(inArray(locations.id, locationIds))
+        : [];
+
+      const fundById = new Map(fundRows.map(row => [row.id, [row.code, row.name].filter(Boolean).join(" · ")]));
+      const scheduleById = new Map(scheduleRows.map(row => [row.id, row]));
+      const invoiceById = new Map(invoiceRows.map(row => [row.id, row]));
+      const locationById = new Map(locationRows.map(row => [row.id, row.name]));
+      const resolveSnapshot = (value: unknown) => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+        const snapshot = { ...(value as Record<string, unknown>) };
+        const fundId = typeof snapshot.fundId === "string" ? snapshot.fundId : null;
+        const locationId = typeof snapshot.locationId === "string" ? snapshot.locationId : null;
+        const invoiceId = typeof snapshot.invoiceId === "string" ? snapshot.invoiceId : null;
+        const scheduleId = typeof snapshot.invoiceScheduleId === "string" ? snapshot.invoiceScheduleId : null;
+        const schedule = scheduleId ? scheduleById.get(scheduleId) : undefined;
+        const invoice = invoiceById.get(schedule?.invoiceId ?? invoiceId ?? "");
+        const invoiceCode = invoice?.code?.trim() || String(snapshot.invoiceCode ?? "").trim();
+        const invoiceLabel = [
+          invoiceCode,
+          invoice?.subjectName,
+          schedule?.label?.trim() || schedule?.code?.trim(),
+        ].filter(Boolean).join(" · ");
+
+        delete snapshot.fundId;
+        delete snapshot.locationId;
+        delete snapshot.invoiceId;
+        delete snapshot.invoiceScheduleId;
+        snapshot.fund = fundId ? (fundById.get(fundId) || "Quỹ không còn tồn tại") : "—";
+        snapshot.location = locationId ? (locationById.get(locationId) || "Cơ sở không còn tồn tại") : "—";
+        snapshot.invoice = invoiceId || scheduleId
+          ? (invoiceLabel || "Hóa đơn không còn tồn tại")
+          : "—";
+        return snapshot;
+      };
+
       return res.json({
-        events: rows,
+        events: rows.map(row => ({
+          ...row,
+          oldContent: resolveSnapshot(row.oldContent),
+          newContent: resolveSnapshot(row.newContent),
+        })),
         total: Number(countRows[0]?.total ?? 0),
         page: parsed.data.page,
         pageSize: parsed.data.pageSize,
