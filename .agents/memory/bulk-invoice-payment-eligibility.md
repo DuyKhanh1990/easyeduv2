@@ -3,8 +3,8 @@ name: Bulk invoice payment eligibility
 description: How bulk invoice edits distinguish genuinely paid invoices from stale summary statuses.
 ---
 
-Bulk finance operations that are restricted to unpaid invoices must check recorded paid amounts and paid/confirmed installments, not rely on the invoice's summary status alone. A stale `partial` status with zero paid amount and only unpaid installments remains eligible; actual partial payments, paid installments, and paid/confirmed invoices must be skipped.
+For bulk VAT, eligibility is based only on the status of each selected child invoice: update only when that exact invoice's status is `unpaid`. Do not use a parent invoice's status or aggregate payment state; the parent is only a link/group. Paid, confirmed, cancelled, and all other statuses are skipped.
 
-**Why:** Invoice list rows may derive their visible payment status from installment records, while bulk handlers inspect the stored invoice status. The two can diverge and incorrectly skip an unpaid invoice.
+**Why:** The user confirmed that multi-installment invoices are independent child invoices, there are no partially paid invoices, and the parent is only informational.
 
-**How to apply:** For bulk changes to unpaid invoices, lock and inspect the invoice and its schedules together, then decide eligibility from actual payment records before changing totals or schedules.
+**How to apply:** Preserve the exact selected child invoice IDs through bulk operations. Check each selected invoice's own status, and never make eligibility depend on the parent or sibling installments.

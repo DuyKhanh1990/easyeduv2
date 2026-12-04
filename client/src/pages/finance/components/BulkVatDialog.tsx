@@ -105,7 +105,6 @@ export function BulkVatDialog({
             </div>
           </fieldset>
 
-          <p className="text-xs text-muted-foreground">{t("finance.bulkVatSkipNote")}</p>
         </div>
 
         <div className="flex justify-end gap-2">

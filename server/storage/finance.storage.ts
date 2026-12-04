@@ -2636,25 +2636,12 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           .limit(1);
         if (!invoice) return { id: invoiceId, status: "skipped" as const, reason: "Không tìm thấy hóa đơn." };
 
-        const paidAmount = Number.parseFloat(String(invoice.paidAmount ?? "0")) || 0;
-        const schedules = await tx
-          .select()
-          .from(invoicePaymentSchedule)
-          .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
-          .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
-          .for("update");
-        const skipReason = getInvoiceVatBulkSkipReason({
-          status: invoice.status,
-          paidAmount,
-          scheduleStatuses: schedules.map((schedule) => schedule.status),
-        });
+        const skipReason = getInvoiceVatBulkSkipReason(invoice.status);
         if (skipReason) {
           const reasonMessages = {
             paid_or_confirmed: "Hóa đơn đã thanh toán hoặc đã xác nhận.",
             cancelled: "Hóa đơn đã hủy.",
-            partially_paid: "Hóa đơn đã phát sinh thanh toán một phần.",
-            paid_installment: "Hóa đơn có đợt đã thanh toán.",
-            unsupported_status: "Trạng thái hóa đơn không cho phép cập nhật VAT.",
+            not_unpaid: "Trạng thái hóa đơn không phải Chưa thanh toán.",
           } satisfies Record<typeof skipReason, string>;
           return {
             id: invoiceId,
@@ -2684,6 +2671,13 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
             invoiceCode: invoice.code,
           };
         }
+
+        const schedules = await tx
+          .select()
+          .from(invoicePaymentSchedule)
+          .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
+          .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
+          .for("update");
 
         const changedItemIds = new Set(changedItems.map((item) => item.id));
         const oldVatRates = changedItems.map((item) => ({
@@ -2767,7 +2761,10 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
         await tx.update(invoices)
           .set({
             grandTotal: newGrandTotal.toFixed(2),
-            remainingAmount: Math.max(0, newGrandTotal - paidAmount).toFixed(2),
+            remainingAmount: Math.max(
+              0,
+              newGrandTotal - (Number.parseFloat(String(invoice.paidAmount ?? "0")) || 0),
+            ).toFixed(2),
             updatedAt: new Date(),
             updatedBy: input.updatedBy ?? null,
           })

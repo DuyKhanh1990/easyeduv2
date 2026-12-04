@@ -2,42 +2,18 @@ import { describe, expect, it } from "vitest";
 import { getInvoiceVatBulkSkipReason, invoiceItemMatchesVatBulkGroups } from "./invoice-vat-bulk";
 
 describe("getInvoiceVatBulkSkipReason", () => {
-  it("allows stale partial status only when nothing has actually been paid", () => {
-    expect(getInvoiceVatBulkSkipReason({
-      status: "partial",
-      paidAmount: 0,
-      scheduleStatuses: ["unpaid"],
-    })).toBeNull();
+  it("allows only invoices whose own status is unpaid", () => {
+    expect(getInvoiceVatBulkSkipReason("unpaid")).toBeNull();
+    expect(getInvoiceVatBulkSkipReason("debt")).toBe("not_unpaid");
+    expect(getInvoiceVatBulkSkipReason("partial")).toBe("not_unpaid");
   });
 
-  it("skips invoices with a paid amount or paid installment", () => {
-    expect(getInvoiceVatBulkSkipReason({
-      status: "partial",
-      paidAmount: 10,
-      scheduleStatuses: ["unpaid"],
-    })).toBe("partially_paid");
-    expect(getInvoiceVatBulkSkipReason({
-      status: "unpaid",
-      paidAmount: 0,
-      scheduleStatuses: ["confirmed"],
-    })).toBe("paid_installment");
-  });
-
-  it("skips paid, confirmed, cancelled, and unsupported statuses", () => {
+  it("skips paid, confirmed, cancelled, and all other statuses", () => {
     for (const status of ["paid", "confirmed"]) {
-      expect(getInvoiceVatBulkSkipReason({ status, paidAmount: 0, scheduleStatuses: [] }))
-        .toBe("paid_or_confirmed");
+      expect(getInvoiceVatBulkSkipReason(status)).toBe("paid_or_confirmed");
     }
-    expect(getInvoiceVatBulkSkipReason({
-      status: "cancelled",
-      paidAmount: 0,
-      scheduleStatuses: [],
-    })).toBe("cancelled");
-    expect(getInvoiceVatBulkSkipReason({
-      status: "draft",
-      paidAmount: 0,
-      scheduleStatuses: [],
-    })).toBe("unsupported_status");
+    expect(getInvoiceVatBulkSkipReason("cancelled")).toBe("cancelled");
+    expect(getInvoiceVatBulkSkipReason("draft")).toBe("not_unpaid");
   });
 });
 
