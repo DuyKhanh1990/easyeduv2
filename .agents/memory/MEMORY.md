@@ -142,6 +142,7 @@
 - [Invoice-wide surcharge display](invoice-wide-surcharge-display.md) — show invoice-level surcharge as a display-only product-list row; keep the charge stored at invoice level to avoid double counting.
 - [Invoice item category groups](invoice-item-category-groups.md) — category headers group rows; require item names and default them from categories that have no selectable product.
 - [Invoice-wide promotion VAT](invoice-global-promotion-vat.md) — keep invoice-wide discounts VAT-aware: one discount tax line per rate group; never assign one arbitrary rate across mixed-rate items.
+- [Invoice surcharge separate line](invoice-surcharge-separate-line.md) — bulk VAT for “Phụ thu” targets its own invoice line/category and must not change parent product VAT.
 - [Automatic schedule invoice VAT](schedule-invoice-vat.md) — one student-row VAT rate applies to tuition after promotion plus surcharge; keep existing adjustment logic and 0% default.
 - [Teacher salary package role rates](teacher-salary-role-rates.md) — `role_rates` is authoritative; sync legacy single-role fields to its first row and fall back for older packages.
 - [Hourly staff pay stays additive](hr-hourly-pay-additive.md) — hourly compensation must remain a separate branch; existing fixed-pay configuration and calculations stay unchanged.
