@@ -1627,6 +1627,7 @@ export async function extendStudentSessions(data: {
             subtotal: beforeVat.toFixed(2),
             vatRate,
             vatAmount: vatAmount.toFixed(2),
+            category: "Học phí",
             sortOrder: 0,
           });
           createdInvoiceNotifications.push({

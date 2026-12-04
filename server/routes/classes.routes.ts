@@ -2055,6 +2055,7 @@ export function registerClassesRoutes(app: Express): void {
                     subtotal: String(beforeVat),
                     vatRate,
                     vatAmount: String(vatAmount),
+                    category: "Học phí",
                     sortOrder: 0,
                   });
                   autoCreatedInvoices.push({

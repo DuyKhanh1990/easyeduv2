@@ -2460,6 +2460,7 @@ export async function scheduleClassStudents(classId: string, configs: any[], use
               subtotal: beforeVat.toString(),
               vatRate,
               vatAmount: vatAmount.toString(),
+              category: "Học phí",
               sortOrder: 0,
             });
 
