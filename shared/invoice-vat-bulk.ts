@@ -8,6 +8,28 @@ export const INVOICE_VAT_BULK_GROUPS = [
 
 export type InvoiceVatBulkGroup = typeof INVOICE_VAT_BULK_GROUPS[number];
 
+export type InvoiceVatBulkSkipReason =
+  | "paid_or_confirmed"
+  | "cancelled"
+  | "partially_paid"
+  | "paid_installment"
+  | "unsupported_status";
+
+export function getInvoiceVatBulkSkipReason(input: {
+  status: string | null | undefined;
+  paidAmount: number;
+  scheduleStatuses: Array<string | null | undefined>;
+}): InvoiceVatBulkSkipReason | null {
+  if (input.status === "paid" || input.status === "confirmed") return "paid_or_confirmed";
+  if (input.status === "cancelled") return "cancelled";
+  if (input.paidAmount > 0) return "partially_paid";
+  if (input.scheduleStatuses.some((status) => status === "paid" || status === "confirmed")) {
+    return "paid_installment";
+  }
+  if (!["unpaid", "debt", "partial"].includes(input.status ?? "")) return "unsupported_status";
+  return null;
+}
+
 export interface InvoiceVatBulkItem {
   category?: string | null;
   promotionAmount?: string | number | null;

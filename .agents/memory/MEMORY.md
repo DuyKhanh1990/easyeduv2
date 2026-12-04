@@ -173,3 +173,4 @@
 - [E-invoice tuition names](einvoice-tuition-item-name.md) — checkbox switches tuition item name between current product and note, with description fallback when note is blank.
 - [Custom score conversion scales](score-conversion-custom-scale.md) — presets and Custom share scoring; explicit converted scale is authoritative and must not be silently widened.
 - [BIDV PAYBILL checksum scope](bidv-paybill-checksum-scope.md) — checksum covers transaction ID and amount only; do not use its presence alone to bypass the IP allowlist.
+- [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — use actual paid amounts and paid installments; stale `partial` status alone must not block edits when nothing was paid.

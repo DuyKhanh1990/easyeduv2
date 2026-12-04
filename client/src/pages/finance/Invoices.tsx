@@ -1945,13 +1945,27 @@ export default function Invoices() {
       });
       return response.json() as Promise<{
         summary: { total: number; updated: number; skipped: number; failed: number };
+        results: Array<{
+          id: string;
+          invoiceCode?: string | null;
+          status: string;
+          reason?: string;
+        }>;
       }>;
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      const skippedDetails = data.results
+        .filter((row) => row.status === "skipped" && row.reason)
+        .slice(0, 3)
+        .map((row) => `${row.invoiceCode ?? row.id.slice(0, 8)}: ${row.reason}`)
+        .join("; ");
       toast({
         title: t("finance.bulkVatSuccess"),
-        description: t("finance.bulkVatSummary", data.summary),
+        description: [
+          t("finance.bulkVatSummary", data.summary),
+          skippedDetails ? t("finance.bulkVatSkippedDetails", { details: skippedDetails }) : "",
+        ].filter(Boolean).join(" "),
         variant: data.summary.failed > 0 ? "destructive" : "default",
       });
       setSelectedIds(new Set());

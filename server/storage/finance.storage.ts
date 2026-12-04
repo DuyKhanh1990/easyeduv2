@@ -18,7 +18,11 @@ import type {
 import type { InvoiceVisibilityPermission } from "@shared/invoice-visibility-permissions";
 import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
-import { invoiceItemMatchesVatBulkGroups, type InvoiceVatBulkGroup } from "@shared/invoice-vat-bulk";
+import {
+  getInvoiceVatBulkSkipReason,
+  invoiceItemMatchesVatBulkGroups,
+  type InvoiceVatBulkGroup,
+} from "@shared/invoice-vat-bulk";
 
 function normalizeInvoiceVatItem(item: any) {
   const vatRate = Number(item.vatRate ?? NO_VAT_RATE);
@@ -2632,29 +2636,30 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           .limit(1);
         if (!invoice) return { id: invoiceId, status: "skipped" as const, reason: "Không tìm thấy hóa đơn." };
 
-        if (invoice.status === "paid" || invoice.status === "confirmed") {
-          return {
-            id: invoiceId,
-            status: "skipped" as const,
-            reason: "Hóa đơn đã thanh toán hoặc đã xác nhận.",
-            invoiceCode: invoice.code,
-          };
-        }
-        if (invoice.status !== "unpaid" && invoice.status !== "debt") {
-          return {
-            id: invoiceId,
-            status: "skipped" as const,
-            reason: "Chỉ cập nhật hóa đơn chưa thanh toán.",
-            invoiceCode: invoice.code,
-          };
-        }
-
         const paidAmount = Number.parseFloat(String(invoice.paidAmount ?? "0")) || 0;
-        if (paidAmount > 0) {
+        const schedules = await tx
+          .select()
+          .from(invoicePaymentSchedule)
+          .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
+          .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
+          .for("update");
+        const skipReason = getInvoiceVatBulkSkipReason({
+          status: invoice.status,
+          paidAmount,
+          scheduleStatuses: schedules.map((schedule) => schedule.status),
+        });
+        if (skipReason) {
+          const reasonMessages = {
+            paid_or_confirmed: "Hóa đơn đã thanh toán hoặc đã xác nhận.",
+            cancelled: "Hóa đơn đã hủy.",
+            partially_paid: "Hóa đơn đã phát sinh thanh toán một phần.",
+            paid_installment: "Hóa đơn có đợt đã thanh toán.",
+            unsupported_status: "Trạng thái hóa đơn không cho phép cập nhật VAT.",
+          } satisfies Record<typeof skipReason, string>;
           return {
             id: invoiceId,
             status: "skipped" as const,
-            reason: "Hóa đơn đã phát sinh thanh toán một phần.",
+            reason: reasonMessages[skipReason],
             invoiceCode: invoice.code,
           };
         }
@@ -2676,21 +2681,6 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
             id: invoiceId,
             status: "skipped" as const,
             reason: "Hóa đơn không có dòng hàng thuộc nhóm đã chọn.",
-            invoiceCode: invoice.code,
-          };
-        }
-
-        const schedules = await tx
-          .select()
-          .from(invoicePaymentSchedule)
-          .where(eq(invoicePaymentSchedule.invoiceId, invoiceId))
-          .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
-          .for("update");
-        if (schedules.some((schedule) => isPaidScheduleStatus(schedule.status))) {
-          return {
-            id: invoiceId,
-            status: "skipped" as const,
-            reason: "Hóa đơn có đợt đã thanh toán.",
             invoiceCode: invoice.code,
           };
         }
