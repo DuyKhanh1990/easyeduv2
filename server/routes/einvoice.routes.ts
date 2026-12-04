@@ -14,6 +14,7 @@ import {
 } from "../lib/matbao-invoice-mapping";
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { NO_VAT_RATE } from "@shared/invoice-vat";
+import { getUniformScheduleVatRate, splitGrossScheduleAmount } from "../lib/matbao-schedule-vat";
 
 const signSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1),
@@ -400,6 +401,18 @@ export function registerEInvoiceRoutes(app: Express) {
           .where(inArray(invoices.id, invIds))
       : [];
     const invById = new Map(invRows.map(r => [r.invoice.id, r]));
+    const scheduleVatRows = invIds.length > 0
+      ? await db
+          .select()
+          .from(invoiceItems)
+          .where(inArray(invoiceItems.invoiceId, invIds))
+      : [];
+    const scheduleItemsByInvoice = new Map<string, typeof scheduleVatRows>();
+    for (const item of scheduleVatRows) {
+      const rows = scheduleItemsByInvoice.get(item.invoiceId) ?? [];
+      rows.push(item);
+      scheduleItemsByInvoice.set(item.invoiceId, rows);
+    }
 
     const results: Array<{ scheduleId: string; success: boolean; fkey?: string; message: string }> = [];
 
@@ -412,6 +425,26 @@ export function registerEInvoiceRoutes(app: Express) {
       const inv = r.invoice;
       const studentName = r.studentName || (inv as any).subjectName || "Khách lẻ";
       const amount = parseFloat(sched.amount ?? "0");
+      let taxRate: number;
+      let lineAmounts: { price: number; taxAmount: number };
+      try {
+        taxRate = getUniformScheduleVatRate(scheduleItemsByInvoice.get(inv.id) ?? []) ?? 0;
+        lineAmounts = splitGrossScheduleAmount(amount, taxRate);
+      } catch (err: any) {
+        const message = err?.message ?? "Không xác định được VAT cho đợt thanh toán.";
+        await db.update(invoicePaymentSchedule)
+          .set({
+            einvoiceMessage: message,
+            einvoiceUpdatedAt: new Date(),
+          })
+          .where(eq(invoicePaymentSchedule.id, sched.id));
+        results.push({
+          scheduleId: sched.id,
+          success: false,
+          message,
+        });
+        continue;
+      }
       const baseLineName = inv.category || inv.description || "Học phí";
       const lineName = `${getMatBaoInvoiceItemName(
         baseLineName,
@@ -428,9 +461,11 @@ export function registerEInvoiceRoutes(app: Express) {
             phone: r.studentPhone,
             items: [{
               name: lineName,
-              price: amount,
+              price: lineAmounts.price,
               quantity: 1,
               unit: "Đợt",
+              taxRate,
+              taxAmount: lineAmounts.taxAmount,
             }],
           },
           isPublish,

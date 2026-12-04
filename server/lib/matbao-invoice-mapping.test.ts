@@ -6,7 +6,12 @@ import {
   getMatBaoInvoiceSourceName,
   isCoursePackageType,
 } from "./matbao-invoice-mapping";
-import { calculateMatBaoTaxAmount, mapMatBaoBuyerFields, mapMatBaoVatFields } from "./matbao-vat";
+import {
+  calculateMatBaoTaxAmount,
+  mapMatBaoBuyerFields,
+  mapMatBaoVatFields,
+  resolveMatBaoTaxAmount,
+} from "./matbao-vat";
 
 describe("Mắt Bão invoice quantity mapping", () => {
   it.each(["khoá", "khóa", "KHOA", "course", "theo khóa"])(
@@ -77,6 +82,16 @@ describe("Mắt Bão tax and buyer mapping", () => {
     expect(calculateMatBaoTaxAmount(5_000_000, 0)).toBe(0);
     expect(calculateMatBaoTaxAmount(5_000_000, 8)).toBe(400_000);
     expect(mapMatBaoVatFields(5_000_000, -1)).toEqual({ TSuat: -1, TThue: 0 });
+  });
+
+  it("allows VAT-inclusive installment totals to keep the exact tax and total", () => {
+    const gross = 500_000;
+    const rate = 10;
+    const taxAmount = Math.round((gross * rate) / (100 + rate));
+    const price = gross - taxAmount;
+
+    expect(resolveMatBaoTaxAmount(price, rate, taxAmount)).toBe(45_455);
+    expect(price + resolveMatBaoTaxAmount(price, rate, taxAmount)).toBe(gross);
   });
 
   it("sends the buyer name only in the buyer-name field", () => {

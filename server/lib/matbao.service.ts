@@ -1,5 +1,5 @@
 import axios, { AxiosError } from "axios";
-import { calculateMatBaoTaxAmount, mapMatBaoBuyerFields, mapMatBaoVatFields } from "./matbao-vat";
+import { calculateMatBaoTaxAmount, mapMatBaoBuyerFields, mapMatBaoVatFields, resolveMatBaoTaxAmount } from "./matbao-vat";
 import { db } from "../storage/base";
 import { systemSettings } from "@shared/schema";
 import { eq } from "drizzle-orm";
@@ -32,6 +32,8 @@ export interface MatBaoInvoiceItem {
   quantity?: number;
   unit?: string;
   taxRate?: number;
+  /** Override the calculated tax amount when the source amount is VAT-inclusive. */
+  taxAmount?: number;
   /** Khuyến mãi áp dụng riêng cho dòng này (sẽ chèn ngay dưới sản phẩm với tChat:2) */
   promotions?: MatBaoAdjustment[];
   /** Phụ thu áp dụng riêng cho dòng này */
@@ -245,7 +247,8 @@ class MatBaoService {
       const SLuong = it.quantity ?? 1;
       const DGia = it.price;
       const ThTien = DGia * SLuong;
-      const { TSuat, TThue } = mapMatBaoVatFields(ThTien, it.taxRate ?? 0);
+      const { TSuat } = mapMatBaoVatFields(ThTien, it.taxRate ?? 0);
+      const TThue = resolveMatBaoTaxAmount(ThTien, it.taxRate ?? 0, it.taxAmount);
       stt += 1;
       lines.push({
         TChat: 1,
