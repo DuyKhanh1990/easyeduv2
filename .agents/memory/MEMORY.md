@@ -174,3 +174,4 @@
 - [Custom score conversion scales](score-conversion-custom-scale.md) — presets and Custom share scoring; explicit converted scale is authoritative and must not be silently widened.
 - [BIDV PAYBILL checksum scope](bidv-paybill-checksum-scope.md) — checksum covers transaction ID and amount only; do not use its presence alone to bypass the IP allowlist.
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
+- [Manual fund transaction creation](fund-transaction-manual-entry.md) — income/expense vouchers can be created manually or through confirmed invoices; transfer-fund rules await user definition.
