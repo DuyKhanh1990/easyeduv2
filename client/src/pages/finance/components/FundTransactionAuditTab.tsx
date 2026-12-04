@@ -30,6 +30,7 @@ const FIELD_LABELS: Record<string, string> = {
   invoice: "Hóa đơn liên quan",
   location: "Cơ sở",
   fund: "Quỹ",
+  destinationFund: "Quỹ nhận",
   kind: "Loại phiếu",
   title: "Tiêu đề",
   amount: "Số tiền",

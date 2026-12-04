@@ -14,6 +14,7 @@ import { format } from "date-fns";
 import type { DateRange } from "react-day-picker";
 import {
   ArrowDownToLine,
+  ArrowRightLeft,
   BadgeCheck,
   ChevronDown,
   ChevronLeft,
@@ -59,6 +60,8 @@ type Transaction = {
   fundId: string;
   fund: string;
   fundCode: string;
+  destinationFundId: string | null;
+  destinationFund: string | null;
   kind: FundKind;
   title: string;
   amount: string | number;
@@ -86,6 +89,14 @@ type FundTransactionFormData = {
   status: "pending" | "confirmed";
 };
 
+type FundTransferFormData = {
+  locationId: string;
+  fundId: string;
+  destinationFundId: string;
+  title: string;
+  amount: string;
+};
+
 const money = (amount: number | string) => `${new Intl.NumberFormat("vi-VN").format(Number(amount) || 0)} đ`;
 const formatTransactionDate = (value: string) => {
   const date = new Date(value);
@@ -98,6 +109,9 @@ export default function FundTransactions() {
   const queryClient = useQueryClient();
   const { data: transactions = [], isLoading, isError } = useQuery<Transaction[]>({
     queryKey: ["/api/finance/fund-transactions"],
+  });
+  const { data: fundRecords = [] } = useQuery<FundOption[]>({
+    queryKey: ["/api/finance/funds"],
   });
   const [statusTab, setStatusTab] = useState<"Tất cả" | FundStatus>("Tất cả");
   const [pageTab, setPageTab] = useState<"transactions" | "audit">("transactions");
@@ -115,6 +129,7 @@ export default function FundTransactions() {
   const [isBulkActionMenuOpen, setIsBulkActionMenuOpen] = useState(false);
   const selectAllRef = useRef<HTMLInputElement>(null);
   const [createKind, setCreateKind] = useState<FundEntryKind | null>(null);
+  const [createTransferOpen, setCreateTransferOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const confirmMutation = useMutation({
@@ -123,6 +138,7 @@ export default function FundTransactions() {
     onSuccess: (_data, variables) => {
       setConfirmTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
       queryClient.invalidateQueries({
         predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
       });
@@ -143,6 +159,7 @@ export default function FundTransactions() {
       setBulkActionTarget(null);
       setSelectedTransactionIds([]);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       queryClient.invalidateQueries({
         predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
@@ -176,6 +193,7 @@ export default function FundTransactions() {
     onSuccess: () => {
       setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       queryClient.invalidateQueries({
         predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
@@ -194,6 +212,7 @@ export default function FundTransactions() {
     onSuccess: (_data, variables) => {
       setCreateKind(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       queryClient.invalidateQueries({
         predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
@@ -202,6 +221,24 @@ export default function FundTransactions() {
     },
     onError: (error: Error) => toast({
       title: "Không thể tạo phiếu quỹ",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+  const createTransferMutation = useMutation({
+    mutationFn: (data: FundTransferFormData) =>
+      apiRequest("POST", "/api/finance/fund-transactions/transfer", data),
+    onSuccess: () => {
+      setCreateTransferOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
+      toast({ title: "Đã tạo phiếu chuyển quỹ", description: "Phiếu đang chờ xác nhận." });
+    },
+    onError: (error: Error) => toast({
+      title: "Không thể tạo phiếu chuyển quỹ",
       description: error.message,
       variant: "destructive",
     }),
@@ -228,13 +265,13 @@ export default function FundTransactions() {
     [transactions],
   );
   const fundOptions = useMemo(
-    () => [...new Map(transactions.map(row => [row.fundId, { id: row.fundId, name: row.fund, code: row.fundCode }])).values()]
+    () => fundRecords.map(fund => ({ id: fund.id, name: fund.name, code: fund.code }))
       .sort((left, right) => left.code.localeCompare(right.code, "vi")),
-    [transactions],
+    [fundRecords],
   );
   const filtered = useMemo(() => transactions.filter((row) => {
     const needle = search.trim().toLocaleLowerCase("vi");
-    const matchesText = !needle || [row.title, row.description, row.creator, row.invoiceCode, row.voucherCode, row.branch, row.fund, row.fundCode]
+    const matchesText = !needle || [row.title, row.description, row.creator, row.invoiceCode, row.voucherCode, row.branch, row.fund, row.fundCode, row.destinationFund ?? ""]
       .some((value) => value.toLocaleLowerCase("vi").includes(needle));
     const rowDate = getInvoiceBusinessDateKey(row.date);
     const fromDate = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : "";
@@ -243,7 +280,7 @@ export default function FundTransactions() {
       && (statusTab === "Tất cả" || row.status === statusTab)
       && (!filters.locationId || row.locationId === filters.locationId)
       && (!filters.kind || row.kind === filters.kind)
-      && (!filters.fundId || row.fundId === filters.fundId)
+      && (!filters.fundId || row.fundId === filters.fundId || row.destinationFundId === filters.fundId)
       && (!fromDate || rowDate >= fromDate)
       && (!toDate || rowDate <= toDate);
   }), [transactions, search, statusTab, filters, dateRange]);
@@ -301,14 +338,23 @@ export default function FundTransactions() {
   useEffect(() => setPage(1), [search, statusTab, filters, dateRange, pageSize]);
 
   const groupedFunds = useMemo(() => {
-    const groups = new Map<string, { name: string; rows: Transaction[] }>();
+    const referencedFundIds = new Set(pageRows.flatMap(row => [row.fundId, row.destinationFundId].filter((id): id is string => Boolean(id))));
+    const groups = new Map<string, { fundId: string; name: string; rows: Transaction[] }>();
+    for (const fund of fundRecords) {
+      if (!referencedFundIds.has(fund.id)) continue;
+      groups.set(fund.id, {
+        fundId: fund.id,
+        name: `${fund.code} · ${fund.name}`,
+        rows: [],
+      });
+    }
     for (const row of pageRows) {
-      const group = groups.get(row.fundId) ?? { name: `${row.fundCode} · ${row.fund}`, rows: [] };
+      const group = groups.get(row.fundId) ?? { fundId: row.fundId, name: `${row.fundCode} · ${row.fund}`, rows: [] };
       group.rows.push(row);
       groups.set(row.fundId, group);
     }
     return [...groups.values()];
-  }, [pageRows]);
+  }, [pageRows, fundRecords]);
   const confirmedTotalsByFund = useMemo(() => {
     const totals = new Map<string, { income: number; expense: number }>();
     for (const row of transactions) {
@@ -317,6 +363,11 @@ export default function FundTransactions() {
       if (row.kind === "Nhập quỹ") total.income += Number(row.amount) || 0;
       else total.expense += Number(row.amount) || 0;
       totals.set(row.fundId, total);
+      if (row.kind === "Chuyển quỹ" && row.destinationFundId) {
+        const destinationTotal = totals.get(row.destinationFundId) ?? { income: 0, expense: 0 };
+        destinationTotal.income += Number(row.amount) || 0;
+        totals.set(row.destinationFundId, destinationTotal);
+      }
     }
     return totals;
   }, [transactions]);
@@ -387,7 +438,8 @@ export default function FundTransactions() {
                       <DropdownMenuItem onSelect={() => setCreateKind("Xuất quỹ")} className="cursor-pointer text-xs">
                         Phiếu Xuất quỹ
                       </DropdownMenuItem>
-                      <DropdownMenuItem disabled className="text-xs">
+                      <DropdownMenuItem onSelect={() => setCreateTransferOpen(true)} className="cursor-pointer text-xs">
+                        <ArrowRightLeft className="mr-2 h-3.5 w-3.5" />
                         Phiếu Chuyển quỹ
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -563,12 +615,12 @@ export default function FundTransactions() {
                 </tr>
               </thead>
               <tbody>
-                {groupedFunds.map(({ name, rows }) => {
-                  const totals = confirmedTotalsByFund.get(rows[0]?.fundId) ?? { income: 0, expense: 0 };
+                {groupedFunds.map(({ fundId, name, rows }) => {
+                  const totals = confirmedTotalsByFund.get(fundId) ?? { income: 0, expense: 0 };
                   const remaining = totals.income - totals.expense;
                   const summary = `Nhập: ${money(totals.income)} | Xuất: ${money(totals.expense)} | Còn: ${money(remaining)}`;
                   return (
-                    <FundGroup key={name} name={name} summary={summary}>
+                    <FundGroup key={fundId} name={name} summary={summary}>
                       {rows.map((row) => (
                         <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
                           <td className="border-b border-[#e9eaec] px-3 py-2.5">
@@ -728,7 +780,14 @@ export default function FundTransactions() {
               <button type="button" aria-label="Đóng" onClick={() => setDetail(null)} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
             </div>
             <div className="grid grid-cols-2 gap-x-5 gap-y-4 px-5 py-5">
-              <DetailItem label="Quỹ" value={detail.fund} />
+              {detail.kind === "Chuyển quỹ" ? (
+                <>
+                  <DetailItem label="Quỹ gốc" value={detail.fund} />
+                  <DetailItem label="Quỹ nhận" value={detail.destinationFund || "—"} />
+                </>
+              ) : (
+                <DetailItem label="Quỹ" value={detail.fund} />
+              )}
               <DetailItem label="Cơ sở" value={detail.branch} />
               <DetailItem label="Số tiền" value={money(detail.amount)} />
               <DetailItem label="Trạng thái" value={detail.status} />
@@ -761,6 +820,13 @@ export default function FundTransactions() {
           isPending={createMutation.isPending}
           onClose={() => setCreateKind(null)}
           onSave={data => createMutation.mutate({ ...data, kind: createKind })}
+        />
+      )}
+      {createTransferOpen && (
+        <FundTransferDialog
+          isPending={createTransferMutation.isPending}
+          onClose={() => setCreateTransferOpen(false)}
+          onSave={data => createTransferMutation.mutate(data)}
         />
       )}
       {deleteTarget && (
@@ -935,6 +1001,7 @@ type FundOption = {
   name: string;
   code: string;
   isActive: boolean;
+  balance: string | number;
 };
 
 type StaffOption = {
@@ -1199,6 +1266,218 @@ function FundTransactionDialog({
         <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
           <button type="button" disabled={isPending} onClick={onClose} className="h-9 rounded-md border border-[#d9dce1] bg-white px-4 text-sm font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">Hủy</button>
           <button type="submit" disabled={isPending || !fundId || !invoiceRef || !selectedInvoice} className="h-9 rounded-md bg-[#4055a2] px-4 text-sm font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
+            {isPending ? "Đang lưu..." : "Lưu"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function FundTransferDialog({
+  isPending,
+  onClose,
+  onSave,
+}: {
+  isPending: boolean;
+  onClose: () => void;
+  onSave: (data: FundTransferFormData) => void;
+}) {
+  const { data: locations = [] } = useLocations();
+  const { data: funds = [], isLoading: fundsLoading } = useQuery<FundOption[]>({
+    queryKey: ["/api/finance/funds"],
+  });
+  const [locationId, setLocationId] = useState("");
+  const [title, setTitle] = useState("");
+  const [fundId, setFundId] = useState("");
+  const [destinationFundId, setDestinationFundId] = useState("");
+  const [amount, setAmount] = useState("");
+
+  const availableFunds = funds.filter(fund => fund.locationId === locationId && fund.isActive);
+  const sourceFund = availableFunds.find(fund => fund.id === fundId);
+  const sourceBalance = Math.max(0, Number(sourceFund?.balance ?? 0));
+  const amountNumber = Number(amount);
+  const amountCents = Math.round(amountNumber * 100);
+  const sourceBalanceCents = Math.round(sourceBalance * 100);
+  const exceedsBalance = Boolean(amount) && amountCents > sourceBalanceCents;
+  const validAmount = /^\d+(?:\.\d{1,2})?$/.test(amount.trim()) && Number.isFinite(amountNumber) && amountCents > 0;
+  const canSave = Boolean(
+    locationId &&
+    title.trim() &&
+    fundId &&
+    destinationFundId &&
+    fundId !== destinationFundId &&
+    validAmount &&
+    !exceedsBalance
+  );
+  const destinationOptions = availableFunds.filter(fund => fund.id !== fundId);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canSave) return;
+    onSave({
+      locationId,
+      fundId,
+      destinationFundId,
+      title: title.trim(),
+      amount: amount.trim(),
+    });
+  };
+
+  const inputClass = "h-9 w-full rounded-md border border-[#d9dce1] bg-white px-3 text-sm text-[#354052] outline-none focus:border-[#7687b6] focus:ring-2 focus:ring-[#7687b6]/15";
+  const labelClass = "mb-1.5 block text-xs font-medium text-[#626c7a]";
+
+  return (
+    <div
+      className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/40 p-3 backdrop-blur-[2px] sm:p-5"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget && !isPending) onClose();
+      }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fund-transfer-title"
+        onSubmit={handleSubmit}
+        className="flex max-h-[94vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]"
+      >
+        <div className="flex items-center justify-between border-b border-[#e7e8e9] px-5 py-4">
+          <div>
+            <h2 id="fund-transfer-title" className="text-base font-bold text-[#2d394c]">Tạo phiếu chuyển quỹ</h2>
+            <p className="mt-1 text-xs text-[#78818d]">Tiền nhận luôn bằng tiền chuyển.</p>
+          </div>
+          <button type="button" aria-label="Đóng" disabled={isPending} onClick={onClose} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2] disabled:opacity-60">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className={labelClass} htmlFor="fund-transfer-location">Cơ sở *</label>
+              <select
+                id="fund-transfer-location"
+                required
+                value={locationId}
+                onChange={event => {
+                  setLocationId(event.target.value);
+                  setFundId("");
+                  setDestinationFundId("");
+                  setAmount("");
+                }}
+                className={inputClass}
+              >
+                <option value="">Chọn cơ sở</option>
+                {locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="fund-transfer-title-input">Tên phiếu *</label>
+              <input
+                id="fund-transfer-title-input"
+                required
+                maxLength={1000}
+                value={title}
+                onChange={event => setTitle(event.target.value)}
+                placeholder="Nhập tên phiếu chuyển"
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <section className="space-y-3 rounded-lg border border-[#dfe2e7] bg-[#f8f9fb] p-4">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#354052]">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#fce9e9] text-[#bc514b]">
+                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                </span>
+                Quỹ gốc
+              </h3>
+              <div>
+                <label className={labelClass} htmlFor="fund-transfer-source">Chọn quỹ *</label>
+                <select
+                  id="fund-transfer-source"
+                  required
+                  value={fundId}
+                  disabled={!locationId || fundsLoading}
+                  onChange={event => {
+                    const nextFundId = event.target.value;
+                    setFundId(nextFundId);
+                    if (nextFundId === destinationFundId) setDestinationFundId("");
+                  }}
+                  className={inputClass}
+                >
+                  <option value="">{fundsLoading ? "Đang tải quỹ..." : "Chọn quỹ gốc"}</option>
+                  {availableFunds.map(fund => <option key={fund.id} value={fund.id}>{fund.code} - {fund.name}</option>)}
+                </select>
+                <p className="mt-1.5 text-[11px] text-[#647084]">
+                  Có thể chuyển tối đa: <strong className="tabular-nums text-[#3c4e8a]">{money(sourceFund?.balance ?? 0)}</strong>
+                </p>
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="fund-transfer-amount">Số tiền chuyển *</label>
+                <input
+                  id="fund-transfer-amount"
+                  required
+                  type="number"
+                  min="0.01"
+                  max={sourceBalance}
+                  step="0.01"
+                  value={amount}
+                  onChange={event => setAmount(event.target.value)}
+                  placeholder="Nhập số tiền"
+                  className={inputClass}
+                />
+                {exceedsBalance && (
+                  <p className="mt-1 text-[11px] font-medium text-[#b7434b]">
+                    Số tiền vượt quá số dư có thể chuyển.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-3 rounded-lg border border-[#dfe2e7] bg-[#f8f9fb] p-4">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#354052]">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#e5f3e8] text-[#4b8056]">
+                  <ArrowDownToLine className="h-3.5 w-3.5 rotate-180" />
+                </span>
+                Quỹ nhận
+              </h3>
+              <div>
+                <label className={labelClass} htmlFor="fund-transfer-destination">Chọn quỹ *</label>
+                <select
+                  id="fund-transfer-destination"
+                  required
+                  value={destinationFundId}
+                  disabled={!locationId || !fundId || fundsLoading}
+                  onChange={event => setDestinationFundId(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">{fundsLoading ? "Đang tải quỹ..." : "Chọn quỹ nhận"}</option>
+                  {destinationOptions.map(fund => <option key={fund.id} value={fund.id}>{fund.code} - {fund.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="fund-transfer-received">Số tiền nhận</label>
+                <input
+                  id="fund-transfer-received"
+                  readOnly
+                  aria-readonly="true"
+                  value={validAmount ? money(amount) : ""}
+                  placeholder="Tự động bằng số tiền chuyển"
+                  className={`${inputClass} cursor-not-allowed bg-[#f1f2f4]`}
+                />
+              </div>
+            </section>
+          </div>
+          <p className="rounded-md bg-[#f1f3f8] px-3 py-2 text-[11px] leading-relaxed text-[#58657a]">
+            Phiếu được tạo ở trạng thái <strong>Chờ xác nhận</strong>. Số dư chỉ thay đổi khi xác nhận; hệ thống sẽ kiểm tra lại số dư quỹ gốc tại thời điểm đó.
+          </p>
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
+          <button type="button" disabled={isPending} onClick={onClose} className="h-9 rounded-md border border-[#d9dce1] bg-white px-4 text-sm font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">Hủy</button>
+          <button type="submit" disabled={isPending || !canSave} className="h-9 rounded-md bg-[#4055a2] px-4 text-sm font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
             {isPending ? "Đang lưu..." : "Lưu"}
           </button>
         </div>

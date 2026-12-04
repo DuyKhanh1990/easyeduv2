@@ -1562,6 +1562,7 @@ export type InsertFinanceFund = z.infer<typeof insertFinanceFundSchema>;
 export const financeFundTransactions = pgTable("finance_fund_transactions", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   fundId: uuid("fund_id").notNull().references(() => financeFunds.id, { onDelete: "restrict" }),
+  destinationFundId: uuid("destination_fund_id").references(() => financeFunds.id, { onDelete: "restrict" }),
   locationId: uuid("location_id").notNull().references(() => locations.id),
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
   invoiceScheduleId: uuid("invoice_schedule_id").references(() => invoicePaymentSchedule.id, { onDelete: "restrict" }),
@@ -1590,6 +1591,8 @@ export const financeFundTransactions = pgTable("finance_fund_transactions", {
     .on(table.locationId, table.voucherCode),
   fundStatusCreatedAtIdx: index("finance_fund_transactions_fund_status_created_at_idx")
     .on(table.fundId, table.status, table.createdAt),
+  destinationFundStatusCreatedAtIdx: index("finance_fund_transactions_destination_fund_status_created_at_idx")
+    .on(table.destinationFundId, table.status, table.createdAt),
   locationCreatedAtIdx: index("finance_fund_transactions_location_created_at_idx")
     .on(table.locationId, table.createdAt),
 }));

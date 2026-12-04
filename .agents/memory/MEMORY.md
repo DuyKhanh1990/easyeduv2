@@ -38,7 +38,7 @@
 - [Customer latest score display](customer-latest-score-display.md) — nhãn điểm mới nhất đã công bố đồng bộ giữa Customers và lịch staff, không thêm cổng quyền.
 - [Holiday bulk all-scope rule](holiday-bulk-all-scope.md) — “Tất cả” phải loại trừ mọi buổi trong kỳ nghỉ, không lọc ngày quá khứ hay trạng thái lớp/buổi.
 - [Student renewal shift fallback](student-renewal-shift-fallback.md) — gia hạn phải lấy ca theo lịch hiện có khi lớp cũ/import thiếu shift_template_ids.
-- [Drizzle schema push prompt](drizzle-schema-push-prompt.md) — schema push có thể bị chặn bởi prompt data-loss không liên quan; không truncate dữ liệu để áp dụng thay đổi cộng thêm.
+- [Drizzle schema push prompt](drizzle-schema-push-prompt.md) — tránh prompt mất dữ liệu; table-limited push cũng phải kiểm tra FK tương đương để không tạo constraint trùng.
 - [Multi-installment parent and child invoices](invoice-installment-allocation.md) — cha chỉ nhóm; dòng con thao tác riêng, tiền xóa dồn về đợt chưa trả phía trước; chỉ đợt tổng cuối mới xóa cha.
 - [Invoice print amount variables](invoice-print-amount-variables.md) — `total` là tổng sau khấu trừ; `thanh_tien` là sau KM/PT, trước khấu trừ (riêng đợt lấy số đợt).
 - [Invoice print-preview parity](invoice-print-preview-parity.md) — xem trước và bản in thật dùng chung lề, giãn dòng, reset mặc định của đoạn và khoảng cách bảng.
@@ -174,4 +174,4 @@
 - [Custom score conversion scales](score-conversion-custom-scale.md) — presets and Custom share scoring; explicit converted scale is authoritative and must not be silently widened.
 - [BIDV PAYBILL checksum scope](bidv-paybill-checksum-scope.md) — checksum covers transaction ID and amount only; do not use its presence alone to bypass the IP allowlist.
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
-- [Manual fund transaction creation](fund-transaction-manual-entry.md) — income/expense vouchers can be created manually or through confirmed invoices; transfer-fund rules await user definition.
+- [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công và chuyển quỹ dùng một giao dịch hai phía, số tiền bằng nhau, kiểm tra số dư khi xác nhận.
