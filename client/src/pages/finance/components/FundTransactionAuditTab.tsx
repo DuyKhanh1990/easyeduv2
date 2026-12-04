@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Eye, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-type AuditAction = "created" | "updated" | "deleted";
+type AuditAction = "created" | "updated" | "deleted" | "status_changed";
 
 type AuditEvent = {
   id: string;
@@ -43,6 +43,7 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   created: "Thêm",
   updated: "Sửa",
   deleted: "Xóa",
+  status_changed: "Chuyển trạng thái",
 };
 
 function formatAuditValue(key: string, value: unknown): string {
@@ -117,6 +118,7 @@ export function FundTransactionAuditTab() {
             <option value="created">Thêm</option>
             <option value="updated">Sửa</option>
             <option value="deleted">Xóa</option>
+            <option value="status_changed">Chuyển trạng thái</option>
           </select>
         </div>
       </div>
@@ -139,6 +141,8 @@ export function FundTransactionAuditTab() {
                 ? "bg-emerald-50 text-emerald-700"
                 : event.action === "deleted"
                   ? "bg-rose-50 text-rose-700"
+                  : event.action === "status_changed"
+                    ? "bg-blue-50 text-blue-700"
                   : "bg-amber-50 text-amber-700";
               return (
                 <tr key={event.id} className="align-top hover:bg-[#f8f9fb]">

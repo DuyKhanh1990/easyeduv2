@@ -56,6 +56,7 @@ type Transaction = {
   recipientName: string | null;
   canEdit: boolean;
   canDelete: boolean;
+  canChangeStatus: boolean;
 };
 
 type FundTransactionFormData = {
@@ -98,15 +99,18 @@ export default function FundTransactions() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const confirmMutation = useMutation({
-    mutationFn: (transactionId: string) =>
-      apiRequest("PATCH", `/api/finance/fund-transactions/${transactionId}/status`, { status: "confirmed" }),
-    onSuccess: () => {
+    mutationFn: ({ transactionId, status }: { transactionId: string; status: "pending" | "confirmed" }) =>
+      apiRequest("PATCH", `/api/finance/fund-transactions/${transactionId}/status`, { status }),
+    onSuccess: (_data, variables) => {
       setConfirmTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
-      toast({ title: "Đã xác nhận giao dịch quỹ" });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
+      toast({ title: variables.status === "confirmed" ? "Đã xác nhận giao dịch quỹ" : "Đã chuyển về chờ xác nhận" });
     },
     onError: (error: Error) => toast({
-      title: "Không thể xác nhận giao dịch quỹ",
+      title: "Không thể chuyển trạng thái giao dịch quỹ",
       description: error.message,
       variant: "destructive",
     }),
@@ -118,6 +122,9 @@ export default function FundTransactions() {
       setEditTarget(null);
       queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
       toast({ title: "Đã cập nhật phiếu quỹ" });
     },
     onError: (error: Error) => toast({
@@ -204,6 +211,9 @@ export default function FundTransactions() {
     setDateRange(undefined);
     setStatusTab("Tất cả");
   };
+
+  const nextFundStatus = confirmTarget?.status === "Đã xác nhận" ? "pending" : "confirmed";
+  const nextFundStatusLabel = nextFundStatus === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận";
 
   return (
     <DashboardLayout fullscreen>
@@ -367,20 +377,30 @@ export default function FundTransactions() {
                           </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 font-semibold tabular-nums text-[#394250]">{money(row.amount)}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5">
-                            {row.status === "Chờ xác nhận" ? (
+                            {row.canChangeStatus ? (
                               <button
                                 type="button"
                                 onClick={() => setConfirmTarget(row)}
                                 disabled={confirmMutation.isPending}
-                                className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-[#d43b70] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#bd2d5f] disabled:opacity-60"
+                                className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-60 ${
+                                  row.status === "Chờ xác nhận"
+                                    ? "bg-[#d43b70] hover:bg-[#bd2d5f]"
+                                    : "bg-[#4d61a5] hover:bg-[#3e518f]"
+                                }`}
                               >
-                                <Clock3 className="h-3 w-3" />
+                                {row.status === "Chờ xác nhận"
+                                  ? <Clock3 className="h-3 w-3" />
+                                  : <BadgeCheck className="h-3 w-3" />}
                                 {row.status}
                                 <ChevronDown className="h-2.5 w-2.5 opacity-80" />
                               </button>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded bg-[#4d61a5] px-2 py-1 text-[10px] font-semibold text-white">
-                                <BadgeCheck className="h-3 w-3" />
+                              <span className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white ${
+                                row.status === "Chờ xác nhận" ? "bg-[#d43b70]" : "bg-[#4d61a5]"
+                              }`}>
+                                {row.status === "Chờ xác nhận"
+                                  ? <Clock3 className="h-3 w-3" />
+                                  : <BadgeCheck className="h-3 w-3" />}
                                 {row.status}
                               </span>
                             )}
@@ -553,9 +573,12 @@ export default function FundTransactions() {
         <div className="fund-transactions-page fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]">
           <section role="alertdialog" aria-modal="true" aria-labelledby="fund-confirm-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="px-5 py-5">
-              <h2 id="fund-confirm-title" className="text-base font-bold text-[#2d394c]">Xác nhận giao dịch quỹ?</h2>
+              <h2 id="fund-confirm-title" className="text-base font-bold text-[#2d394c]">Chuyển trạng thái phiếu quỹ?</h2>
               <p className="mt-2 text-sm leading-5 text-[#667080]">
-                Phiếu “{confirmTarget.title}” sẽ chuyển sang Đã xác nhận.
+                Phiếu “{confirmTarget.title}” sẽ chuyển từ {confirmTarget.status} sang {nextFundStatusLabel}.
+              </p>
+              <p className="mt-2 text-xs leading-5 text-[#78818d]">
+                Hệ thống kiểm tra số dư quỹ sau khi chuyển; nếu số dư âm, thao tác sẽ bị từ chối.
               </p>
               <p className="mt-3 text-xs text-[#78818d]">
                 {confirmTarget.fundCode} · {confirmTarget.fund} · {money(confirmTarget.amount)}
@@ -565,8 +588,8 @@ export default function FundTransactions() {
               <button type="button" disabled={confirmMutation.isPending} onClick={() => setConfirmTarget(null)} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">
                 Hủy
               </button>
-              <button type="button" disabled={confirmMutation.isPending} onClick={() => confirmMutation.mutate(confirmTarget.id)} className="h-8 rounded bg-[#3e54a0] px-3.5 text-xs font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
-                {confirmMutation.isPending ? "Đang xử lý..." : "Xác nhận"}
+              <button type="button" disabled={confirmMutation.isPending} onClick={() => confirmMutation.mutate({ transactionId: confirmTarget.id, status: nextFundStatus })} className="h-8 rounded bg-[#3e54a0] px-3.5 text-xs font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
+                {confirmMutation.isPending ? "Đang xử lý..." : "Chuyển trạng thái"}
               </button>
             </div>
           </section>

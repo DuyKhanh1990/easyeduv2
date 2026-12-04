@@ -13,6 +13,7 @@ import { allocateInvoiceWalletAmountsToSchedules } from "../utils/invoice-schedu
 import { computeTuitionWalletAmount, sumTuitionInvoiceItemSubtotals } from "../utils/tuition-wallet";
 import { getFundTransactionPrefix } from "../utils/fund-transaction-code";
 import { buildFundTransactionCopy, deriveFundTransactionAmount } from "../utils/fund-transaction-source";
+import { getProjectedFundBalanceCents } from "@shared/fund-transaction-balance";
 
 import { z } from "zod";
 import {
@@ -36,7 +37,7 @@ import {
   locations,
   users,
 } from "@shared/schema";
-import { eq, asc, desc, sql, and, isNotNull, isNull, gte, lte, inArray, ilike, or, notExists } from "drizzle-orm";
+import { eq, ne, asc, desc, sql, and, isNotNull, isNull, gte, lte, inArray, ilike, or, notExists } from "drizzle-orm";
 import { getEffectivePermissions } from "../storage/permissions.storage";
 import { ensureVirtualAccount } from "../services/bidv/bidv-virtual-account.service";
 import { resolveInvoiceRecipientUserIds, sendInvoiceCreatedNotification, sendInvoicePaidNotification } from "../lib/invoice-notification";
@@ -96,6 +97,48 @@ function getFundTransactionAuditSnapshot(transaction: typeof financeFundTransact
     description: transaction.description,
     createdAt: transaction.createdAt,
   };
+}
+
+async function ensureFundBalanceAfterStatusChange(
+  tx: any,
+  input: {
+    transactionId: string;
+    fundId: string;
+    kind: string;
+    amount: string | number;
+    targetStatus: "pending" | "confirmed";
+  },
+) {
+  const [fund] = await tx.select({ id: financeFunds.id }).from(financeFunds)
+    .where(eq(financeFunds.id, input.fundId))
+    .for("update")
+    .limit(1);
+  if (!fund) {
+    const error = new Error("Không tìm thấy quỹ để kiểm tra số dư.") as Error & { status?: number };
+    error.status = 409;
+    throw error;
+  }
+
+  const [balanceRow] = await tx.select({
+    balance: sql<string>`COALESCE(SUM(CASE WHEN ${financeFundTransactions.kind} = 'Nhập quỹ' THEN ${financeFundTransactions.amount} ELSE -${financeFundTransactions.amount} END), 0)::text`,
+  }).from(financeFundTransactions).where(and(
+    eq(financeFundTransactions.fundId, input.fundId),
+    eq(financeFundTransactions.status, "confirmed"),
+    ne(financeFundTransactions.id, input.transactionId),
+  ));
+  const balanceWithoutTransactionCents = Math.round(Number(balanceRow?.balance ?? 0) * 100);
+  const amountCents = Math.round(Number(input.amount) * 100);
+  const projectedBalanceCents = getProjectedFundBalanceCents(
+    balanceWithoutTransactionCents,
+    input.kind,
+    amountCents,
+    input.targetStatus,
+  );
+  if (projectedBalanceCents < 0) {
+    const error = new Error("Không thể chuyển trạng thái vì số dư quỹ sau thao tác sẽ âm.") as Error & { status?: number };
+    error.status = 409;
+    throw error;
+  }
 }
 
 const TUITION_REFUND_CATEGORY = "Hoàn học phí";
@@ -666,6 +709,7 @@ export function registerFinanceRoutes(app: Express): void {
         branch: row.locationName ?? "—",
         canEdit: req.isSuperAdmin || permissions.canEdit ? row.status === "pending" : false,
         canDelete: req.isSuperAdmin || permissions.canDelete ? row.status === "pending" : false,
+        canChangeStatus: req.isSuperAdmin || permissions.canEdit || canConfirmInvoices,
       })));
     } catch (err: any) {
       res.status(500).json({ message: err.message ?? "Không tải được giao dịch quỹ." });
@@ -684,7 +728,7 @@ export function registerFinanceRoutes(app: Express): void {
         page: z.coerce.number().int().min(1).default(1),
         pageSize: z.coerce.number().int().min(1).max(100).default(20),
         search: z.string().trim().max(200).optional(),
-        action: z.enum(["created", "updated", "deleted"]).optional(),
+        action: z.enum(["created", "updated", "deleted", "status_changed"]).optional(),
       }).safeParse(req.query);
       if (!parsed.success) {
         return res.status(400).json({ message: "Bộ lọc nhật ký không hợp lệ." });
@@ -700,7 +744,28 @@ export function registerFinanceRoutes(app: Express): void {
         conditions.push(inArray(financeFundTransactionAuditLogs.locationId, allowedLocationIds));
       }
       if (parsed.data.action) {
-        conditions.push(eq(financeFundTransactionAuditLogs.action, parsed.data.action));
+        const legacyStatusChanged = sql`(
+          ${financeFundTransactionAuditLogs.oldContent}->>'status' IS NOT NULL
+          AND ${financeFundTransactionAuditLogs.newContent}->>'status' IS NOT NULL
+          AND ${financeFundTransactionAuditLogs.oldContent}->>'status'
+            <> ${financeFundTransactionAuditLogs.newContent}->>'status'
+        )`;
+        if (parsed.data.action === "status_changed") {
+          conditions.push(or(
+            eq(financeFundTransactionAuditLogs.action, "status_changed"),
+            and(
+              eq(financeFundTransactionAuditLogs.action, "updated"),
+              legacyStatusChanged,
+            ),
+          ));
+        } else if (parsed.data.action === "updated") {
+          conditions.push(and(
+            eq(financeFundTransactionAuditLogs.action, "updated"),
+            sql`NOT ${legacyStatusChanged}`,
+          ));
+        } else {
+          conditions.push(eq(financeFundTransactionAuditLogs.action, parsed.data.action));
+        }
       }
       if (parsed.data.search) {
         const pattern = `%${parsed.data.search}%`;
@@ -817,11 +882,20 @@ export function registerFinanceRoutes(app: Express): void {
       };
 
       return res.json({
-        events: rows.map(row => ({
-          ...row,
-          oldContent: resolveSnapshot(row.oldContent),
-          newContent: resolveSnapshot(row.newContent),
-        })),
+        events: rows.map(row => {
+          const oldStatus = (row.oldContent as Record<string, unknown> | null)?.status;
+          const newStatus = (row.newContent as Record<string, unknown> | null)?.status;
+          const legacyStatusChange = row.action === "updated"
+            && oldStatus !== undefined
+            && newStatus !== undefined
+            && oldStatus !== newStatus;
+          return {
+            ...row,
+            action: legacyStatusChange ? "status_changed" : row.action,
+            oldContent: resolveSnapshot(row.oldContent),
+            newContent: resolveSnapshot(row.newContent),
+          };
+        }),
         total: Number(countRows[0]?.total ?? 0),
         page: parsed.data.page,
         pageSize: parsed.data.pageSize,
@@ -1205,6 +1279,15 @@ export function registerFinanceRoutes(app: Express): void {
         ) {
           fail(409, "Quỹ của hóa đơn cũ đã thay đổi; tải lại phiếu trước khi sửa.");
         }
+        if (data.status !== existing.status) {
+          await ensureFundBalanceAfterStatusChange(tx, {
+            transactionId: existing.id,
+            fundId: data.fundId,
+            kind: existing.kind,
+            amount: derivedAmount,
+            targetStatus: data.status,
+          });
+        }
         if (oldInvoice && !existing.invoiceScheduleId && oldInvoice.fundId === existing.fundId) {
           await tx.update(invoices).set({
             fundId: null,
@@ -1256,7 +1339,7 @@ export function registerFinanceRoutes(app: Express): void {
         await tx.insert(financeFundTransactionAuditLogs).values({
           transactionId: saved.id,
           voucherCode: saved.voucherCode,
-          action: "updated",
+          action: saved.status !== existing.status ? "status_changed" : "updated",
           userId,
           locationId: saved.locationId,
           oldContent: getFundTransactionAuditSnapshot(existing),
@@ -1343,51 +1426,67 @@ export function registerFinanceRoutes(app: Express): void {
 
   app.patch("/api/finance/fund-transactions/:id/status", async (req, res) => {
     try {
-      if (req.body?.status !== "confirmed") {
+      const parsed = z.object({ status: z.enum(["pending", "confirmed"]) }).safeParse(req.body);
+      if (!parsed.success) {
         return res.status(400).json({ message: "Trạng thái giao dịch quỹ không hợp lệ." });
       }
       const permissions = await getFundPermissions(req);
       const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
       if (!req.isSuperAdmin && !permissions.canEdit && !canConfirmInvoices) {
-        return res.status(403).json({ message: "Bạn không có quyền xác nhận giao dịch quỹ." });
+        return res.status(403).json({ message: "Bạn không có quyền chuyển trạng thái giao dịch quỹ." });
       }
-      const [transaction] = await db.select().from(financeFundTransactions)
-        .where(eq(financeFundTransactions.id, req.params.id))
-        .limit(1);
-      if (!transaction) return res.status(404).json({ message: "Không tìm thấy giao dịch quỹ." });
-      if (!req.isSuperAdmin && !(req.allowedLocationIds ?? []).includes(transaction.locationId)) {
-        return res.status(403).json({ message: "Bạn không có quyền xác nhận giao dịch tại cơ sở này." });
-      }
-      if (transaction.status === "confirmed") return res.json(transaction);
       const userId = (req as any).user?.id ?? null;
-      const [updated] = await db.update(financeFundTransactions).set({
-        status: "confirmed",
-        confirmedBy: userId,
-        confirmedAt: new Date(),
-        updatedBy: userId,
-        updatedAt: new Date(),
-      }).where(and(
-        eq(financeFundTransactions.id, transaction.id),
-        eq(financeFundTransactions.status, "pending"),
-      )).returning();
-      if (updated) {
-        try {
-          await db.insert(financeFundTransactionAuditLogs).values({
-            transactionId: updated.id,
-            voucherCode: updated.voucherCode,
-            action: "updated",
-            userId,
-            locationId: updated.locationId,
-            oldContent: getFundTransactionAuditSnapshot(transaction),
-            newContent: getFundTransactionAuditSnapshot(updated),
-          });
-        } catch (auditError: any) {
-          console.error("[FundTransactionAudit] confirm log failed:", auditError?.message ?? auditError);
+      const fail = (status: number, message: string): never => {
+        const error = new Error(message) as Error & { status?: number };
+        error.status = status;
+        throw error;
+      };
+      const updated = await db.transaction(async tx => {
+        const [transaction] = await tx.select().from(financeFundTransactions)
+          .where(eq(financeFundTransactions.id, req.params.id))
+          .for("update")
+          .limit(1);
+        if (!transaction) fail(404, "Không tìm thấy giao dịch quỹ.");
+        if (!canAccessFundLocation(req, transaction.locationId)) {
+          fail(403, "Bạn không có quyền chuyển trạng thái giao dịch tại cơ sở này.");
         }
-      }
-      res.json(updated ?? transaction);
+        const nextStatus = parsed.data.status;
+        if (transaction.status === nextStatus) return transaction;
+
+        await ensureFundBalanceAfterStatusChange(tx, {
+          transactionId: transaction.id,
+          fundId: transaction.fundId,
+          kind: transaction.kind,
+          amount: transaction.amount,
+          targetStatus: nextStatus,
+        });
+
+        const now = new Date();
+        const [saved] = await tx.update(financeFundTransactions).set({
+          status: nextStatus,
+          confirmedBy: nextStatus === "confirmed" ? userId : null,
+          confirmedAt: nextStatus === "confirmed" ? now : null,
+          updatedBy: userId,
+          updatedAt: now,
+        }).where(and(
+          eq(financeFundTransactions.id, transaction.id),
+          eq(financeFundTransactions.status, transaction.status),
+        )).returning();
+        if (!saved) fail(409, "Phiếu quỹ đã thay đổi; vui lòng tải lại trang.");
+        await tx.insert(financeFundTransactionAuditLogs).values({
+          transactionId: saved.id,
+          voucherCode: saved.voucherCode,
+          action: "status_changed",
+          userId,
+          locationId: saved.locationId,
+          oldContent: getFundTransactionAuditSnapshot(transaction),
+          newContent: getFundTransactionAuditSnapshot(saved),
+        });
+        return saved;
+      });
+      res.json(updated);
     } catch (err: any) {
-      res.status(500).json({ message: err.message ?? "Không thể xác nhận giao dịch quỹ." });
+      res.status(err.status ?? 500).json({ message: err.message ?? "Không thể chuyển trạng thái giao dịch quỹ." });
     }
   });
 
