@@ -80,7 +80,7 @@ function formatVoucherDate(value: string | Date): string {
 
 function VoucherField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[125px_minmax(0,1fr)] gap-4 border-b border-[#e4e6e8] py-3 last:border-b-0 sm:grid-cols-[150px_minmax(0,1fr)]">
+    <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-4 py-1.5 sm:grid-cols-[150px_minmax(0,1fr)]">
       <span className="text-sm text-[#5c6470]">{label}</span>
       <span className="break-words text-sm font-semibold text-[#242a32]">{children || "—"}</span>
     </div>
@@ -103,28 +103,37 @@ export function FundTransactionViewDialog({
     logoUrl?: string | null;
     isMain?: boolean | null;
   }>;
-  const mainLocation = locationList.find(location => location.isMain) ?? locationList[0];
+  const voucherLocation = locationList.find(location => location.id === transaction.locationId)
+    ?? locationList.find(location => location.isMain)
+    ?? locationList[0];
   const amount = Number(transaction.amount) || 0;
+  const isIncome = transaction.kind === "Nhập quỹ";
   const isTransfer = transaction.kind === "Chuyển quỹ";
   const title = transaction.kind === "Nhập quỹ"
     ? "PHIẾU NHẬP QUỸ"
     : transaction.kind === "Xuất quỹ"
       ? "PHIẾU XUẤT QUỸ"
       : "PHIẾU CHUYỂN QUỸ";
-  const sourceFund = transaction.kind === "Nhập quỹ" ? "—" : transaction.fund;
-  const receivingFund = transaction.kind === "Xuất quỹ"
-    ? "—"
-    : isTransfer
-      ? transaction.destinationFund || "—"
-      : transaction.fund;
-  const subject = isTransfer
-    ? transaction.title
-    : transaction.description?.trim() || transaction.title;
-  const finalSignerTitle = transaction.kind === "Nhập quỹ"
-    ? "NGƯỜI NỘP TIỀN"
-    : transaction.kind === "Xuất quỹ"
-      ? "NGƯỜI NHẬN TIỀN"
-      : "NGƯỜI NHẬN QUỸ";
+  const voucherFields = isTransfer
+    ? [
+        { label: "Từ quỹ", value: transaction.fund },
+        { label: "Sang quỹ", value: transaction.destinationFund },
+        { label: "Tên phiếu", value: transaction.title },
+      ]
+    : [
+        { label: "Quỹ", value: transaction.fund },
+        { label: "Tiêu đề", value: transaction.title },
+        ...(transaction.invoiceLabel ? [{ label: "Hóa đơn liên quan", value: transaction.invoiceLabel }] : []),
+        ...(transaction.recipientName
+          ? [{ label: isIncome ? "Người nộp" : "Người nhận", value: transaction.recipientName }]
+          : []),
+        ...(transaction.description?.trim() && transaction.description.trim() !== transaction.title.trim()
+          ? [{ label: "Mô tả", value: transaction.description.trim() }]
+          : []),
+      ];
+  const signerTitles = isTransfer
+    ? ["NGƯỜI LẬP PHIẾU", "THỦ QUỸ", "GIÁM ĐỐC"]
+    : ["NGƯỜI LẬP PHIẾU", "THỦ QUỸ", "GIÁM ĐỐC", isIncome ? "NGƯỜI NỘP TIỀN" : "NGƯỜI NHẬN TIỀN"];
 
   return (
     <div
@@ -164,20 +173,20 @@ export function FundTransactionViewDialog({
             id="fund-voucher-print-sheet"
             className="fund-voucher-paper mx-auto flex min-h-[680px] w-full max-w-[794px] flex-col bg-white px-6 py-7 text-[#17191d] shadow-[0_3px_16px_rgba(26,33,44,0.12)] sm:px-10 sm:py-9"
           >
-            <div className="grid grid-cols-[82px_minmax(0,1fr)_110px] items-center gap-3 border-b border-[#444] pb-5">
+            <div className="grid grid-cols-[82px_minmax(0,1fr)_110px] items-center gap-3 pb-3">
               <div className="flex h-[66px] w-[82px] items-center justify-center">
-                {mainLocation?.logoUrl ? (
+                {voucherLocation?.logoUrl ? (
                   <img
-                    src={mainLocation.logoUrl}
+                    src={voucherLocation.logoUrl}
                     alt="Logo trung tâm"
                     className="max-h-[62px] max-w-[80px] object-contain grayscale"
                   />
                 ) : null}
               </div>
               <div className="text-center">
-                <p className="text-sm font-bold sm:text-base">{mainLocation?.name || transaction.branch}</p>
-                {mainLocation?.address && <p className="mt-1 text-xs text-[#43464b]">{mainLocation.address}</p>}
-                {mainLocation?.phone && <p className="mt-0.5 text-xs text-[#43464b]">Điện thoại: {mainLocation.phone}</p>}
+                <p className="text-sm font-bold sm:text-base">{voucherLocation?.name || transaction.branch}</p>
+                {voucherLocation?.address && <p className="mt-1 text-xs text-[#43464b]">{voucherLocation.address}</p>}
+                {voucherLocation?.phone && <p className="mt-0.5 text-xs text-[#43464b]">Điện thoại: {voucherLocation.phone}</p>}
               </div>
               <div className="text-right text-[11px] text-[#454950]">
                 <span className="block">Số phiếu:</span>
@@ -190,50 +199,41 @@ export function FundTransactionViewDialog({
               <p className="mt-2 text-sm text-[#42464d]">{formatVoucherDate(transaction.date)}</p>
             </div>
 
-            <div className="flex-1">
-              {isTransfer ? (
-                <>
-                  <VoucherField label="Từ quỹ">{sourceFund}</VoucherField>
-                  <VoucherField label="Sang quỹ">{receivingFund}</VoucherField>
-                </>
-              ) : transaction.kind === "Nhập quỹ" ? (
-                <>
-                  <VoucherField label="Từ quỹ">—</VoucherField>
-                  <VoucherField label="Sang quỹ">{receivingFund}</VoucherField>
-                </>
-              ) : (
-                <>
-                  <VoucherField label="Từ quỹ">{sourceFund}</VoucherField>
-                  <VoucherField label="Sang quỹ">—</VoucherField>
-                </>
-              )}
-              <VoucherField label="Về khoản">{subject}</VoucherField>
-              {transaction.invoiceLabel && <VoucherField label="Hóa đơn liên quan">{transaction.invoiceLabel}</VoucherField>}
-              {transaction.kind !== "Chuyển quỹ" && transaction.recipientName && (
-                <VoucherField label="Người nộp/nhận">{transaction.recipientName}</VoucherField>
-              )}
-              <div className="mt-2 border-y border-[#444] py-3">
-                <VoucherField label="Số tiền">{new Intl.NumberFormat("vi-VN").format(amount)} đồng</VoucherField>
-                <VoucherField label="Bằng chữ">
-                  <span className="font-semibold italic">{amountInVietnameseWords(amount)}</span>
-                </VoucherField>
+            <div className="flex-1 pt-5">
+              <div className="space-y-2">
+                {voucherFields.map(field => (
+                  <VoucherField key={field.label} label={field.label}>{field.value}</VoucherField>
+                ))}
+              </div>
+              <div className="mt-8 space-y-3">
+                <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
+                  <span className="text-sm text-[#5c6470]">Số tiền</span>
+                  <span className="text-base font-bold tabular-nums text-[#17191d]">
+                    {new Intl.NumberFormat("vi-VN").format(amount)} đồng
+                  </span>
+                </div>
+                <div className="grid grid-cols-[112px_minmax(0,1fr)] gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
+                  <span className="text-sm text-[#5c6470]">Bằng chữ</span>
+                  <span className="break-words text-sm font-medium italic text-[#242a32]">
+                    {amountInVietnameseWords(amount)}
+                  </span>
+                </div>
               </div>
             </div>
 
             <p className="mt-8 text-right text-xs text-[#42464d]">
               {formatVoucherDate(new Date()).toLocaleLowerCase("vi")}
             </p>
-            <div className="mt-4 grid grid-cols-2 gap-5 text-center sm:grid-cols-4 sm:gap-3">
-              {[
-                { title: "NGƯỜI LẬP PHIẾU", name: transaction.creator },
-                { title: "THỦ QUỸ", name: "" },
-                { title: "GIÁM ĐỐC", name: "" },
-                { title: finalSignerTitle, name: transaction.recipientName || "" },
-              ].map(signer => (
-                <div key={signer.title} className="min-h-[112px] text-[11px]">
-                  <p className="font-bold">{signer.title}</p>
+            <div className={`mt-4 grid grid-cols-2 gap-5 text-center ${isTransfer ? "sm:grid-cols-3" : "sm:grid-cols-4"} sm:gap-3`}>
+              {signerTitles.map(signerTitle => (
+                <div key={signerTitle} className="min-h-[112px] text-[11px]">
+                  <p className="font-bold">{signerTitle}</p>
                   <p className="mt-1 italic text-[#484b50]">(Ký và ghi rõ họ tên)</p>
-                  <p className="mt-[58px] font-semibold">{signer.name}</p>
+                  <p className="mt-[58px] font-semibold">
+                    {signerTitle === "NGƯỜI LẬP PHIẾU" ? transaction.creator :
+                      signerTitle === "NGƯỜI NỘP TIỀN" || signerTitle === "NGƯỜI NHẬN TIỀN"
+                        ? transaction.recipientName || "" : ""}
+                  </p>
                 </div>
               ))}
             </div>
