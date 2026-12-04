@@ -110,6 +110,7 @@ export default function FundTransactions() {
   const [confirmTarget, setConfirmTarget] = useState<Transaction | null>(null);
   const [bulkActionTarget, setBulkActionTarget] = useState<BulkFundAction | null>(null);
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([]);
+  const [isBulkActionMenuOpen, setIsBulkActionMenuOpen] = useState(false);
   const selectAllRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [page, setPage] = useState(1);
@@ -273,6 +274,10 @@ export default function FundTransactions() {
     setSelectedTransactionIds(current => current.filter(id => !pageIds.has(id)));
   };
 
+  useEffect(() => {
+    setIsBulkActionMenuOpen(selectedTransactionIds.length > 0);
+  }, [selectedTransactionIds]);
+
   useEffect(() => setPage(1), [search, statusTab, filters, dateRange, pageSize]);
 
   const groupedFunds = useMemo(() => {
@@ -435,7 +440,7 @@ export default function FundTransactions() {
                   Bỏ chọn {selectedTransactionIds.length}
                 </button>
               )}
-              <DropdownMenu>
+              <DropdownMenu open={isBulkActionMenuOpen} onOpenChange={setIsBulkActionMenuOpen} modal={false}>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -448,7 +453,22 @@ export default function FundTransactions() {
                     <ChevronDown className="h-3 w-3 opacity-70" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuContent
+                  align="end"
+                  className="w-52"
+                  onPointerDownOutside={event => {
+                    const target = event.target as HTMLElement;
+                    if (target.closest('[role="checkbox"], input[type="checkbox"], [data-radix-collection-item]')) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onInteractOutside={event => {
+                    const target = event.target as HTMLElement;
+                    if (target.closest('[role="checkbox"], input[type="checkbox"], [data-radix-collection-item]')) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
                   <DropdownMenuItem
                     disabled={!canRunBulkStatusAction}
                     onSelect={() => setBulkActionTarget("pending")}
@@ -711,7 +731,12 @@ export default function FundTransactions() {
         />
       )}
       {deleteTarget && (
-        <div className="fund-transactions-page fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]">
+        <div
+          className="fund-transactions-page fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !deleteMutation.isPending) setDeleteTarget(null);
+          }}
+        >
           <section role="alertdialog" aria-modal="true" aria-labelledby="fund-delete-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="px-5 py-5">
               <h2 id="fund-delete-title" className="text-base font-bold text-[#2d394c]">Xóa phiếu quỹ?</h2>
@@ -728,7 +753,12 @@ export default function FundTransactions() {
         </div>
       )}
       {confirmTarget && (
-        <div className="fund-transactions-page fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]">
+        <div
+          className="fund-transactions-page fixed inset-0 z-[110] flex items-center justify-center bg-[#1e2838]/40 p-4 backdrop-blur-[2px]"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !confirmMutation.isPending) setConfirmTarget(null);
+          }}
+        >
           <section role="alertdialog" aria-modal="true" aria-labelledby="fund-confirm-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="px-5 py-5">
               <h2 id="fund-confirm-title" className="text-base font-bold text-[#2d394c]">Chuyển trạng thái phiếu quỹ?</h2>
@@ -754,7 +784,12 @@ export default function FundTransactions() {
         </div>
       )}
       {bulkActionTarget && (
-        <div className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/45 p-4 backdrop-blur-[2px]">
+        <div
+          className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/45 p-4 backdrop-blur-[2px]"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget && !bulkActionMutation.isPending) setBulkActionTarget(null);
+          }}
+        >
           <section role="alertdialog" aria-modal="true" aria-labelledby="bulk-fund-action-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="px-5 py-5">
               <h2 id="bulk-fund-action-title" className="text-base font-bold text-[#2d394c]">
@@ -970,8 +1005,19 @@ function EditFundTransactionDialog({
   const labelClass = "mb-1.5 block text-xs font-medium text-[#626c7a]";
 
   return (
-    <div className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/40 p-3 backdrop-blur-[2px] sm:p-5">
-      <form onSubmit={handleSubmit} className="flex max-h-[94vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
+    <div
+      className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/40 p-3 backdrop-blur-[2px] sm:p-5"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget && !isPending) onClose();
+      }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Cập nhật phiếu ${transaction.voucherCode}`}
+        onSubmit={handleSubmit}
+        className="flex max-h-[94vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]"
+      >
         <div className="flex items-center justify-between border-b border-[#e7e8e9] px-5 py-4">
           <h2 className="text-base font-bold text-[#2d394c]">
             Cập nhật phiếu {transaction.kind === "Nhập quỹ" ? "nhập" : "xuất"} quỹ
