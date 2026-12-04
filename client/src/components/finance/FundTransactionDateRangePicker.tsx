@@ -169,6 +169,7 @@ export function FundTransactionDateRangePicker({
                 setActivePreset(null);
               }}
               numberOfMonths={2}
+              showOutsideDays={false}
               defaultMonth={draftRange?.from ?? getTodayVietnamDate()}
               locale={vi}
               className="mx-auto"
