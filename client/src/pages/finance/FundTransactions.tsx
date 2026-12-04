@@ -300,13 +300,16 @@ export default function FundTransactions() {
     const rowDate = getInvoiceBusinessDateKey(row.date);
     const fromDate = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : "";
     const toDate = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : "";
+    const matchesDate = !fromDate
+      || (toDate
+        ? rowDate >= fromDate && rowDate <= toDate
+        : rowDate === fromDate);
     return matchesText
       && (statusTab === "Tất cả" || row.status === statusTab)
       && (!filters.locationId || row.locationId === filters.locationId)
       && (!filters.kind || row.kind === filters.kind)
       && (!filters.fundId || row.entryFundId === filters.fundId)
-      && (!fromDate || rowDate >= fromDate)
-      && (!toDate || rowDate <= toDate);
+      && matchesDate;
   }), [transactions, search, statusTab, filters, dateRange]);
 
   const filteredGroups = useMemo(() => {
