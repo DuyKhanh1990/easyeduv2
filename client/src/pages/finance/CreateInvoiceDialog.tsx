@@ -591,6 +591,9 @@ export function CreateInvoiceDialog({ open, onClose, invoiceId, defaultStudent }
           unitPrice: parseFloat(item.unitPrice) || 0,
           quantity: item.quantity ?? 1,
           vatRate: Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 0,
+          vatAmountOverride: isExistingSurchargeLine && Number.isFinite(Number(item.vatAmount))
+            ? Number(item.vatAmount)
+            : undefined,
           promotionKeys: item.promotionKeys ?? [],
           surchargeKeys: [],
           manualPromotionRows: Array.isArray(item.manualPromotionRows) && item.manualPromotionRows.length > 0

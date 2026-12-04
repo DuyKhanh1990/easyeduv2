@@ -1613,23 +1613,46 @@ export async function extendStudentSessions(data: {
         if (newInvoice) {
           const itemUnitPrice = inv?.unitPrice ?? 0;
           const itemQuantity = inv?.quantity ?? 1;
-          await tx.insert(invoiceItems).values({
-            invoiceId: newInvoice.id,
-            packageId: pkgId ?? undefined,
-            packageName: pkgName || "Học phí gia hạn",
-            packageType: pkgInfo?.type ?? null,
-            unitPrice: itemUnitPrice.toFixed(2),
-            quantity: itemQuantity,
-            promotionKeys: inv?.promotionKeys ?? [],
-            surchargeKeys: inv?.surchargeKeys ?? [],
-            promotionAmount: promoAmt.toFixed(2),
-            surchargeAmount: surchAmt.toFixed(2),
-            subtotal: beforeVat.toFixed(2),
-            vatRate,
-            vatAmount: vatAmount.toFixed(2),
-            category: "Học phí",
-            sortOrder: 0,
-          });
+          const tuitionSubtotal = Math.max(0, beforeVat - surchAmt);
+          const tuitionVatAmount = calculateInvoiceVatAmount(tuitionSubtotal, vatRate);
+          const surchargeVatAmount = Math.max(0, vatAmount - tuitionVatAmount);
+          await tx.insert(invoiceItems).values([
+            {
+              invoiceId: newInvoice.id,
+              packageId: pkgId ?? undefined,
+              packageName: pkgName || "Học phí gia hạn",
+              packageType: pkgInfo?.type ?? null,
+              unitPrice: itemUnitPrice.toFixed(2),
+              quantity: itemQuantity,
+              promotionKeys: inv?.promotionKeys ?? [],
+              surchargeKeys: [],
+              promotionAmount: promoAmt.toFixed(2),
+              surchargeAmount: "0",
+              subtotal: tuitionSubtotal.toFixed(2),
+              vatRate,
+              vatAmount: tuitionVatAmount.toFixed(2),
+              category: "Học phí",
+              sortOrder: 0,
+            },
+            ...(surchAmt > 0
+              ? [{
+                  invoiceId: newInvoice.id,
+                  packageName: surchargeNames || "Phụ thu",
+                  packageType: null,
+                  unitPrice: surchAmt.toFixed(2),
+                  quantity: 1,
+                  promotionKeys: [],
+                  surchargeKeys: inv?.surchargeKeys ?? [],
+                  promotionAmount: "0",
+                  surchargeAmount: "0",
+                  subtotal: surchAmt.toFixed(2),
+                  vatRate,
+                  vatAmount: surchargeVatAmount.toFixed(2),
+                  category: "Phụ thu",
+                  sortOrder: 1,
+                }]
+              : []),
+          ]);
           createdInvoiceNotifications.push({
             invoiceCode: newInvoice.code ?? null,
             grandTotal: newInvoice.grandTotal ?? grandTotal.toFixed(2),

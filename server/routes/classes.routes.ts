@@ -2041,23 +2041,46 @@ export function registerClassesRoutes(app: Express): void {
                   createdBy: userId || null,
                 }).returning();
                 if (invoice) {
-                  await tx.insert(invoiceItems).values({
-                    invoiceId: invoice.id,
-                    packageId: pkg.id,
-                    packageName: pkg.name,
-                    packageType: pkg.type,
-                    unitPrice: String(pkg.type === "buổi" ? fee : packageTotal),
-                    quantity: pkg.type === "buổi" ? totalSessions : 1,
-                    promotionKeys,
-                    surchargeKeys,
-                    promotionAmount: String(totalPromotion),
-                    surchargeAmount: String(totalSurcharge),
-                    subtotal: String(beforeVat),
-                    vatRate,
-                    vatAmount: String(vatAmount),
-                    category: "Học phí",
-                    sortOrder: 0,
-                  });
+                  const tuitionSubtotal = Math.max(0, beforeVat - totalSurcharge);
+                  const tuitionVatAmount = calculateInvoiceVatAmount(tuitionSubtotal, vatRate);
+                  const surchargeVatAmount = Math.max(0, vatAmount - tuitionVatAmount);
+                  await tx.insert(invoiceItems).values([
+                    {
+                      invoiceId: invoice.id,
+                      packageId: pkg.id,
+                      packageName: pkg.name,
+                      packageType: pkg.type,
+                      unitPrice: String(pkg.type === "buổi" ? fee : packageTotal),
+                      quantity: pkg.type === "buổi" ? totalSessions : 1,
+                      promotionKeys,
+                      surchargeKeys: [],
+                      promotionAmount: String(totalPromotion),
+                      surchargeAmount: "0",
+                      subtotal: String(tuitionSubtotal),
+                      vatRate,
+                      vatAmount: String(tuitionVatAmount),
+                      category: "Học phí",
+                      sortOrder: 0,
+                    },
+                    ...(totalSurcharge > 0
+                      ? [{
+                          invoiceId: invoice.id,
+                          packageName: surchargeRows.map((row: any) => row.name).filter(Boolean).join(", ") || "Phụ thu",
+                          packageType: null,
+                          unitPrice: String(totalSurcharge),
+                          quantity: 1,
+                          promotionKeys: [],
+                          surchargeKeys,
+                          promotionAmount: "0",
+                          surchargeAmount: "0",
+                          subtotal: String(totalSurcharge),
+                          vatRate,
+                          vatAmount: String(surchargeVatAmount),
+                          category: "Phụ thu",
+                          sortOrder: 1,
+                        }]
+                      : []),
+                  ]);
                   autoCreatedInvoices.push({
                     id: invoice.id,
                     code: invoice.code,
