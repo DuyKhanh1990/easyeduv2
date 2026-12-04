@@ -2446,46 +2446,22 @@ export async function scheduleClassStudents(classId: string, configs: any[], use
             let notificationStatus = "unpaid";
             const qty = sessions.length > 0 ? sessions.length : 1;
             const unitPrice = pkg.type === "buổi" ? feePerSession : totalAmountFixed;
-            const tuitionSubtotal = Math.max(0, beforeVat - totalSurcharge);
-            const tuitionVatAmount = calculateInvoiceVatAmount(tuitionSubtotal, vatRate);
-            const surchargeVatAmount = Math.max(0, vatAmount - tuitionVatAmount);
-            await tx.insert(invoiceItems).values([
-              {
-                invoiceId: newInvoice.id,
-                packageId: pkg.id,
-                packageName: pkg.name,
-                packageType: pkg.type,
-                unitPrice: unitPrice.toString(),
-                quantity: qty,
-                promotionKeys: config.promotionKeys ?? [],
-                surchargeKeys: [],
-                promotionAmount: totalPromotion.toString(),
-                surchargeAmount: "0",
-                subtotal: tuitionSubtotal.toString(),
-                vatRate,
-                vatAmount: tuitionVatAmount.toString(),
-                category: "Học phí",
-                sortOrder: 0,
-              },
-              ...(totalSurcharge > 0
-                ? [{
-                    invoiceId: newInvoice.id,
-                    packageName: surchargeNames || "Phụ thu",
-                    packageType: null,
-                    unitPrice: totalSurcharge.toString(),
-                    quantity: 1,
-                    promotionKeys: [],
-                    surchargeKeys: config.surchargeKeys ?? [],
-                    promotionAmount: "0",
-                    surchargeAmount: "0",
-                    subtotal: totalSurcharge.toString(),
-                    vatRate,
-                    vatAmount: surchargeVatAmount.toString(),
-                    category: "Phụ thu",
-                    sortOrder: 1,
-                  }]
-                : []),
-            ]);
+            await tx.insert(invoiceItems).values({
+              invoiceId: newInvoice.id,
+              packageId: pkg.id,
+              packageName: pkg.name,
+              packageType: pkg.type,
+              unitPrice: unitPrice.toString(),
+              quantity: qty,
+              promotionKeys: config.promotionKeys ?? [],
+              surchargeKeys: config.surchargeKeys ?? [],
+              promotionAmount: totalPromotion.toString(),
+              surchargeAmount: totalSurcharge.toString(),
+              subtotal: beforeVat.toString(),
+              vatRate,
+              vatAmount: vatAmount.toString(),
+              sortOrder: 0,
+            });
 
             // Handle deposit deduction if requested
             if (config.useDeposit && grandTotal > 0) {

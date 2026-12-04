@@ -1,5 +1,3 @@
-import { calculateInvoiceVatAmount, NO_VAT_RATE } from "./invoice-vat";
-
 export const INVOICE_VAT_BULK_GROUPS = [
   "tuition",
   "promotion",
@@ -29,66 +27,9 @@ export interface InvoiceVatBulkItem {
   promotionAmount?: string | number | null;
   promotionKeys?: unknown;
   manualPromotionRows?: unknown;
-  surchargeAmount?: string | number | null;
   subtotal?: string | number | null;
   packageType?: string | null;
   storeProductId?: string | null;
-}
-
-export function splitEmbeddedInvoiceSurcharge(
-  item: Record<string, any>,
-  options: {
-    fallbackCategory?: string | null;
-    surchargeName: string;
-    surchargeSortOrder: number;
-  },
-): { tuitionItem: Record<string, any>; surchargeItem: Record<string, any> } | null {
-  const surchargeAmount = Number.parseFloat(String(item.surchargeAmount ?? "0")) || 0;
-  const category = (
-    String(item.category ?? "").trim() || String(options.fallbackCategory ?? "").trim()
-  ).toLocaleLowerCase("vi");
-  if (surchargeAmount <= 0 || category.includes("phụ thu") || category.startsWith("surcharge")) {
-    return null;
-  }
-
-  const subtotal = Number.parseFloat(String(item.subtotal ?? "0")) || 0;
-  if (surchargeAmount > subtotal + 0.01) {
-    throw new Error("Không thể tách phụ thu vì số tiền phụ thu vượt quá thành tiền dòng hàng.");
-  }
-  const vatRate = Number(item.vatRate ?? NO_VAT_RATE);
-  const vatAmount = Number.parseFloat(String(item.vatAmount ?? "0")) || 0;
-  const tuitionSubtotal = Math.max(0, subtotal - surchargeAmount);
-  const tuitionVatAmount = calculateInvoiceVatAmount(tuitionSubtotal, vatRate);
-  const surchargeVatAmount = Math.max(0, vatAmount - tuitionVatAmount);
-
-  return {
-    tuitionItem: {
-      ...item,
-      category: String(item.category ?? "").trim() || options.fallbackCategory || null,
-      surchargeKeys: [],
-      manualSurchargeRows: [],
-      surchargeAmount: "0",
-      subtotal: tuitionSubtotal.toFixed(2),
-      vatAmount: tuitionVatAmount.toFixed(2),
-    },
-    surchargeItem: {
-      invoiceId: item.invoiceId,
-      packageName: options.surchargeName,
-      packageType: null,
-      unitPrice: surchargeAmount.toFixed(2),
-      quantity: 1,
-      promotionKeys: [],
-      manualPromotionRows: [],
-      surchargeKeys: Array.isArray(item.surchargeKeys) ? item.surchargeKeys : [],
-      promotionAmount: "0",
-      surchargeAmount: "0",
-      subtotal: surchargeAmount.toFixed(2),
-      vatRate,
-      vatAmount: surchargeVatAmount.toFixed(2),
-      sortOrder: options.surchargeSortOrder,
-      category: "Phụ thu",
-    },
-  };
 }
 
 function toArray(value: unknown): unknown[] {

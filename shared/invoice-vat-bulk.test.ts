@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  getInvoiceVatBulkSkipReason,
-  invoiceItemMatchesVatBulkGroups,
-  splitEmbeddedInvoiceSurcharge,
-} from "./invoice-vat-bulk";
+import { getInvoiceVatBulkSkipReason, invoiceItemMatchesVatBulkGroups } from "./invoice-vat-bulk";
 
 describe("getInvoiceVatBulkSkipReason", () => {
   it("allows only invoices whose own status is unpaid", () => {
@@ -74,71 +70,5 @@ describe("invoiceItemMatchesVatBulkGroups", () => {
     const row = { category: "Học phí", promotionAmount: "10" };
     expect(invoiceItemMatchesVatBulkGroups(row, ["tuition", "promotion"])).toBe(true);
     expect(invoiceItemMatchesVatBulkGroups(row, [])).toBe(false);
-  });
-});
-
-describe("splitEmbeddedInvoiceSurcharge", () => {
-  it("turns a legacy embedded surcharge into a separate row without changing subtotal or VAT", () => {
-    const split = splitEmbeddedInvoiceSurcharge({
-      id: "legacy-row",
-      invoiceId: "invoice-1",
-      category: null,
-      packageId: "package-1",
-      packageName: "Toán 3",
-      packageType: "khoá",
-      unitPrice: "100000",
-      quantity: 4,
-      promotionKeys: ["promo-1"],
-      manualPromotionRows: [],
-      surchargeKeys: ["surcharge-1"],
-      promotionAmount: "80000",
-      surchargeAmount: "50000",
-      subtotal: "370000",
-      vatRate: 10,
-      vatAmount: "37000",
-      sortOrder: 0,
-    }, {
-      fallbackCategory: "Học phí",
-      surchargeName: "Giấy thi",
-      surchargeSortOrder: 1,
-    });
-
-    expect(split).not.toBeNull();
-    expect(split?.tuitionItem).toMatchObject({
-      category: "Học phí",
-      subtotal: "320000.00",
-      surchargeAmount: "0",
-      surchargeKeys: [],
-      vatAmount: "32000.00",
-    });
-    expect(split?.surchargeItem).toMatchObject({
-      category: "Phụ thu",
-      packageName: "Giấy thi",
-      unitPrice: "50000.00",
-      subtotal: "50000.00",
-      surchargeKeys: ["surcharge-1"],
-      vatAmount: "5000.00",
-      sortOrder: 1,
-    });
-    expect(invoiceItemMatchesVatBulkGroups(split!.tuitionItem, ["tuition"])).toBe(true);
-    expect(invoiceItemMatchesVatBulkGroups(split!.tuitionItem, ["promotion"])).toBe(true);
-    expect(invoiceItemMatchesVatBulkGroups(split!.surchargeItem, ["surcharge"])).toBe(true);
-    expect(32000 + 5000).toBe(37000);
-    expect(320000 + 50000).toBe(370000);
-  });
-
-  it("leaves rows without an embedded surcharge unchanged", () => {
-    expect(splitEmbeddedInvoiceSurcharge({
-      id: "row",
-      category: "Học phí",
-      surchargeAmount: "0",
-      subtotal: "100",
-      vatRate: 10,
-      vatAmount: "10",
-    }, {
-      fallbackCategory: "Học phí",
-      surchargeName: "Phụ thu",
-      surchargeSortOrder: 1,
-    })).toBeNull();
   });
 });
