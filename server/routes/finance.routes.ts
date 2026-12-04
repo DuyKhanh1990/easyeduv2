@@ -783,6 +783,7 @@ export function registerFinanceRoutes(app: Express): void {
         const destinationFundName = destinationRecord?.name ?? "Quỹ không còn tồn tại";
         const base = {
           ...row,
+          branch: row.locationName,
           voucherCode: row.voucherCode?.trim() || "—",
           invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
           invoiceLabel: row.scheduleLabel ? `${row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—"} · ${row.scheduleLabel}` : row.invoiceCode?.trim() || null,

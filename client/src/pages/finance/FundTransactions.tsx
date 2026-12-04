@@ -137,6 +137,7 @@ export default function FundTransactions() {
   const [createTransferOpen, setCreateTransferOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [isExporting, setIsExporting] = useState(false);
   const confirmMutation = useMutation({
     mutationFn: ({ transactionId, status }: { transactionId: string; status: "pending" | "confirmed" }) =>
       apiRequest("PATCH", `/api/finance/fund-transactions/${transactionId}/status`, { status }),
@@ -405,6 +406,87 @@ export default function FundTransactions() {
     return totals;
   }, [transactions]);
 
+  const handleExport = async () => {
+    if (!filtered.length || isExporting) return;
+    setIsExporting(true);
+    try {
+      const ExcelJS = (await import("exceljs")).default;
+      const workbook = new ExcelJS.Workbook();
+      const worksheet = workbook.addWorksheet("Giao dịch quỹ");
+      const columns = [
+        { header: "Quỹ", key: "fund", width: 30 },
+        { header: "Số phiếu", key: "voucherCode", width: 16 },
+        { header: "Cơ sở", key: "branch", width: 24 },
+        { header: "Loại", key: "kind", width: 22 },
+        { header: "Tiêu đề", key: "title", width: 42 },
+        { header: "Số tiền", key: "amount", width: 18 },
+        { header: "Trạng thái", key: "status", width: 20 },
+        { header: "Mô tả", key: "description", width: 42 },
+        { header: "Ngày tạo", key: "date", width: 16 },
+        { header: "Được tạo bởi", key: "creator", width: 28 },
+      ] as const;
+
+      worksheet.mergeCells(1, 1, 1, columns.length);
+      worksheet.getCell(1, 1).value = "DANH SÁCH GIAO DỊCH QUỸ";
+      worksheet.getCell(1, 1).font = { bold: true, size: 14 };
+      worksheet.getRow(1).height = 24;
+      worksheet.mergeCells(2, 1, 2, columns.length);
+      worksheet.getCell(2, 1).value = `Theo dữ liệu đang lọc · ${filtered.length} dòng`;
+      worksheet.getCell(2, 1).font = { italic: true, color: { argb: "FF64748B" } };
+
+      worksheet.columns = columns.map(({ key, width }) => ({ key, width }));
+      const headerRow = worksheet.addRow(columns.map(column => column.header));
+      headerRow.font = { bold: true, color: { argb: "FF1E293B" } };
+      headerRow.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+      headerRow.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+      headerRow.height = 30;
+
+      for (const row of filtered) {
+        worksheet.addRow({
+          fund: [row.entryFundCode, row.entryFund].filter(Boolean).join(" · "),
+          voucherCode: row.voucherCode,
+          branch: row.branch,
+          kind: row.kind === "Chuyển quỹ"
+            ? `Chuyển quỹ (${row.entrySide === "destination" ? "nhận" : "xuất"})`
+            : row.kind,
+          title: row.title,
+          amount: Number(row.amount) || 0,
+          status: row.status,
+          description: row.description,
+          date: formatTransactionDate(row.date),
+          creator: row.creator,
+        }).alignment = { vertical: "middle", wrapText: true };
+      }
+      worksheet.getColumn(6).numFmt = "#,##0.##";
+      worksheet.getColumn(6).alignment = { horizontal: "right", vertical: "middle" };
+      worksheet.views = [{ state: "frozen", ySplit: 3 }];
+      worksheet.autoFilter = {
+        from: { row: 3, column: 1 },
+        to: { row: 3, column: columns.length },
+      };
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `giao_dich_quy_${format(new Date(), "yyyyMMdd_HHmm")}.xlsx`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({ title: `Đã tải ${filtered.length} dòng giao dịch quỹ` });
+    } catch (error) {
+      toast({
+        title: "Không thể tải danh sách giao dịch quỹ",
+        description: error instanceof Error ? error.message : "Vui lòng thử lại.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const clearFilters = () => {
     setSearch("");
     const emptyFilters = { locationId: "", kind: "", fundId: "" };
@@ -548,9 +630,15 @@ export default function FundTransactions() {
               )}
             </label>
             <div className="flex items-center gap-2">
-              <button type="button" disabled title="Chức năng tải xuống sẽ được bổ sung sau" className="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded border border-[#e3e4e6] bg-[#f2f2f1] px-3 text-xs font-semibold text-[#a3a7ac]">
+              <button
+                type="button"
+                onClick={() => void handleExport()}
+                disabled={isExporting || filtered.length === 0}
+                title={filtered.length === 0 ? "Không có giao dịch phù hợp để tải xuống" : undefined}
+                className="inline-flex h-8 items-center gap-1.5 rounded border border-[#d7d9dd] bg-white px-3 text-xs font-semibold text-[#414958] transition-colors hover:bg-[#f5f5f4] disabled:cursor-not-allowed disabled:opacity-50"
+              >
                 <ArrowDownToLine className="h-3.5 w-3.5" />
-                Tải xuống
+                {isExporting ? "Đang tạo file..." : "Tải xuống"}
               </button>
               {selectedTransactionIds.length > 0 && (
                 <button
