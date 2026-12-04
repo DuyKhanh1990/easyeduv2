@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useLanguage } from "@/hooks/use-language";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { format } from "date-fns";
 import type { DateRange } from "react-day-picker";
 import {
@@ -33,6 +39,13 @@ import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
 type FundKind = "Nhập quỹ" | "Xuất quỹ" | "Chuyển quỹ";
+type BulkFundAction = "pending" | "confirmed" | "delete";
+
+type BulkFundActionResult = {
+  processedCount: number;
+  skippedCount: number;
+  skipped: Array<{ voucherCode: string; reason: string }>;
+};
 
 type Transaction = {
   id: string;
@@ -95,6 +108,9 @@ export default function FundTransactions() {
   const [editTarget, setEditTarget] = useState<Transaction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Transaction | null>(null);
+  const [bulkActionTarget, setBulkActionTarget] = useState<BulkFundAction | null>(null);
+  const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([]);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -111,6 +127,42 @@ export default function FundTransactions() {
     },
     onError: (error: Error) => toast({
       title: "Không thể chuyển trạng thái giao dịch quỹ",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+  const bulkActionMutation = useMutation({
+    mutationFn: async ({ action, transactionIds }: { action: BulkFundAction; transactionIds: string[] }) => {
+      const response = await apiRequest("POST", "/api/finance/fund-transactions/bulk-action", { action, transactionIds });
+      return response.json() as Promise<BulkFundActionResult>;
+    },
+    onSuccess: (result, variables) => {
+      setBulkActionTarget(null);
+      setSelectedTransactionIds([]);
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
+      const operation = variables.action === "delete"
+        ? "Xóa"
+        : variables.action === "confirmed"
+          ? "Xác nhận"
+          : "Chuyển về chờ xác nhận";
+      const skippedDetail = result.skipped.slice(0, 2)
+        .map(row => `${row.voucherCode}: ${row.reason}`)
+        .join(" · ");
+      toast({
+        title: result.processedCount > 0
+          ? `${operation} ${result.processedCount} phiếu`
+          : "Không có phiếu nào được xử lý",
+        description: result.skippedCount > 0
+          ? `Bỏ qua ${result.skippedCount} phiếu.${skippedDetail ? ` ${skippedDetail}` : ""}`
+          : undefined,
+      });
+    },
+    onError: (error: Error) => toast({
+      title: "Không thể xử lý hàng loạt phiếu quỹ",
       description: error.message,
       variant: "destructive",
     }),
@@ -180,6 +232,47 @@ export default function FundTransactions() {
     () => filtered.slice((page - 1) * pageSize, page * pageSize),
     [filtered, page, pageSize],
   );
+  const selectedIdSet = useMemo(() => new Set(selectedTransactionIds), [selectedTransactionIds]);
+  const selectedRows = useMemo(
+    () => transactions.filter(row => selectedIdSet.has(row.id)),
+    [transactions, selectedIdSet],
+  );
+  const selectablePageRows = pageRows.filter(row => row.canChangeStatus || row.canDelete);
+  const selectedPageCount = selectablePageRows.filter(row => selectedIdSet.has(row.id)).length;
+  const allSelectablePageRowsSelected = selectablePageRows.length > 0 && selectedPageCount === selectablePageRows.length;
+  const someSelectablePageRowsSelected = selectedPageCount > 0 && !allSelectablePageRowsSelected;
+  const canRunBulkStatusAction = selectedRows.some(row => row.canChangeStatus);
+  const canRunBulkDeleteAction = selectedRows.some(row => row.canDelete);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelectablePageRowsSelected;
+    }
+  }, [someSelectablePageRowsSelected]);
+
+  const toggleSelectedTransaction = (transactionId: string, checked: boolean) => {
+    if (checked && !selectedIdSet.has(transactionId) && selectedTransactionIds.length >= 200) {
+      toast({ title: "Chọn tối đa 200 phiếu cho mỗi lần thao tác.", variant: "destructive" });
+      return;
+    }
+    setSelectedTransactionIds(current => checked
+      ? current.includes(transactionId) ? current : [...current, transactionId]
+      : current.filter(id => id !== transactionId));
+  };
+
+  const toggleCurrentPageSelection = (checked: boolean) => {
+    const pageIds = new Set(selectablePageRows.map(row => row.id));
+    if (checked) {
+      const nextIds = new Set([...selectedTransactionIds, ...pageIds]);
+      if (nextIds.size > 200) {
+        toast({ title: "Chọn tối đa 200 phiếu cho mỗi lần thao tác.", variant: "destructive" });
+        return;
+      }
+      setSelectedTransactionIds([...nextIds]);
+      return;
+    }
+    setSelectedTransactionIds(current => current.filter(id => !pageIds.has(id)));
+  };
+
   useEffect(() => setPage(1), [search, statusTab, filters, dateRange, pageSize]);
 
   const groupedFunds = useMemo(() => {
@@ -333,10 +426,55 @@ export default function FundTransactions() {
                 <ArrowDownToLine className="h-3.5 w-3.5" />
                 Tải xuống
               </button>
-              <button type="button" disabled className="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded border border-[#e3e4e6] bg-[#f2f2f1] px-3 text-xs font-semibold text-[#a3a7ac]" title="Chưa có giao dịch thật để thao tác">
-                <Settings2 className="h-3.5 w-3.5" />
-                Hành động
-              </button>
+              {selectedTransactionIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTransactionIds([])}
+                  className="h-8 rounded border border-[#e3e4e6] bg-white px-2.5 text-xs font-medium text-[#687385] hover:bg-[#f7f7f7]"
+                >
+                  Bỏ chọn {selectedTransactionIds.length}
+                </button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={selectedTransactionIds.length === 0}
+                    className="inline-flex h-8 items-center gap-1.5 rounded border border-[#d7d9dd] bg-white px-3 text-xs font-semibold text-[#414958] hover:bg-[#f5f5f4] disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-label="Hành động hàng loạt trên phiếu đã chọn"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    Hành động{selectedTransactionIds.length > 0 ? ` (${selectedTransactionIds.length})` : ""}
+                    <ChevronDown className="h-3 w-3 opacity-70" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem
+                    disabled={!canRunBulkStatusAction}
+                    onSelect={() => setBulkActionTarget("pending")}
+                    className="gap-2 text-xs"
+                  >
+                    <Clock3 className="h-3.5 w-3.5 text-[#ad7926]" />
+                    Chờ xác nhận
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!canRunBulkStatusAction}
+                    onSelect={() => setBulkActionTarget("confirmed")}
+                    className="gap-2 text-xs"
+                  >
+                    <BadgeCheck className="h-3.5 w-3.5 text-[#4d61a5]" />
+                    Đã xác nhận
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!canRunBulkDeleteAction}
+                    onSelect={() => setBulkActionTarget("delete")}
+                    className="gap-2 text-xs text-rose-700 focus:text-rose-700"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Xóa
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
 
@@ -344,7 +482,18 @@ export default function FundTransactions() {
             <table className="w-full min-w-[1160px] border-separate border-spacing-0 text-left text-[11px] text-[#333b48]">
               <thead className="sticky top-0 z-20 bg-[#f6f6f4] text-[10px] font-bold uppercase tracking-[0.035em] text-[#596273] shadow-[0_1px_0_#dfe1e3]">
                 <tr>
-                  <th className="w-10 px-3 py-2.5"><input aria-label="Chọn tất cả giao dịch" type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></th>
+                  <th className="w-10 px-3 py-2.5">
+                    <input
+                      ref={selectAllRef}
+                      aria-label="Chọn tất cả phiếu trên trang hiện tại"
+                      aria-checked={someSelectablePageRowsSelected ? "mixed" : allSelectablePageRowsSelected}
+                      type="checkbox"
+                      checked={allSelectablePageRowsSelected}
+                      disabled={selectablePageRows.length === 0}
+                      onChange={event => toggleCurrentPageSelection(event.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#3e54a0]"
+                    />
+                  </th>
                   <th className="w-[82px] px-2 py-2.5">Số phiếu</th>
                   <th className="w-[130px] px-2 py-2.5">Cơ sở</th>
                   <th className="w-[96px] px-2 py-2.5">Loại</th>
@@ -366,7 +515,16 @@ export default function FundTransactions() {
                     <FundGroup key={name} name={name} summary={summary}>
                       {rows.map((row) => (
                         <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
-                          <td className="border-b border-[#e9eaec] px-3 py-2.5"><input aria-label={`Chọn phiếu ${row.id}`} type="checkbox" disabled className="h-3.5 w-3.5 accent-[#3e54a0]" /></td>
+                          <td className="border-b border-[#e9eaec] px-3 py-2.5">
+                            <input
+                              aria-label={`Chọn phiếu ${row.voucherCode}`}
+                              type="checkbox"
+                              checked={selectedIdSet.has(row.id)}
+                              disabled={(!row.canChangeStatus && !row.canDelete) || (!selectedIdSet.has(row.id) && selectedTransactionIds.length >= 200)}
+                              onChange={event => toggleSelectedTransaction(row.id, event.target.checked)}
+                              className="h-3.5 w-3.5 accent-[#3e54a0]"
+                            />
+                          </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.voucherCode}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.branch}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.kind}</td>
@@ -590,6 +748,58 @@ export default function FundTransactions() {
               </button>
               <button type="button" disabled={confirmMutation.isPending} onClick={() => confirmMutation.mutate({ transactionId: confirmTarget.id, status: nextFundStatus })} className="h-8 rounded bg-[#3e54a0] px-3.5 text-xs font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
                 {confirmMutation.isPending ? "Đang xử lý..." : "Chuyển trạng thái"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {bulkActionTarget && (
+        <div className="fund-transactions-page fixed inset-0 z-[120] flex items-center justify-center bg-[#1e2838]/45 p-4 backdrop-blur-[2px]">
+          <section role="alertdialog" aria-modal="true" aria-labelledby="bulk-fund-action-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
+            <div className="px-5 py-5">
+              <h2 id="bulk-fund-action-title" className="text-base font-bold text-[#2d394c]">
+                {bulkActionTarget === "delete" ? "Xóa các phiếu đã chọn?" : "Chuyển trạng thái các phiếu đã chọn?"}
+              </h2>
+              <p className="mt-2 text-sm leading-5 text-[#667080]">
+                Có {selectedTransactionIds.length} phiếu được chọn. {
+                  bulkActionTarget === "delete"
+                    ? "Chỉ phiếu Chờ xác nhận được xóa; phiếu Đã xác nhận sẽ được bỏ qua."
+                    : bulkActionTarget === "confirmed"
+                      ? "Chỉ phiếu Chờ xác nhận được chuyển sang Đã xác nhận; phiếu đã ở trạng thái này sẽ được bỏ qua."
+                      : "Chỉ phiếu Đã xác nhận được chuyển về Chờ xác nhận; phiếu đã ở trạng thái này sẽ được bỏ qua."
+                }
+              </p>
+              {bulkActionTarget !== "delete" && (
+                <p className="mt-2 text-xs leading-5 text-[#78818d]">
+                  Phiếu khiến số dư quỹ sau thao tác âm sẽ được bỏ qua; các phiếu hợp lệ khác vẫn xử lý.
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
+              <button
+                type="button"
+                disabled={bulkActionMutation.isPending}
+                onClick={() => setBulkActionTarget(null)}
+                className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={bulkActionMutation.isPending}
+                onClick={() => bulkActionMutation.mutate({
+                  action: bulkActionTarget,
+                  transactionIds: selectedTransactionIds,
+                })}
+                className={`h-8 rounded px-3.5 text-xs font-semibold text-white disabled:opacity-60 ${
+                  bulkActionTarget === "delete" ? "bg-[#c43b47] hover:bg-[#a9323c]" : "bg-[#3e54a0] hover:bg-[#304487]"
+                }`}
+              >
+                {bulkActionMutation.isPending
+                  ? "Đang xử lý..."
+                  : bulkActionTarget === "delete"
+                    ? "Xóa phiếu"
+                    : "Chuyển trạng thái"}
               </button>
             </div>
           </section>

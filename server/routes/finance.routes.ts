@@ -905,6 +905,169 @@ export function registerFinanceRoutes(app: Express): void {
     }
   });
 
+  app.post("/api/finance/fund-transactions/bulk-action", async (req, res) => {
+    try {
+      const parsed = z.object({
+        action: z.enum(["pending", "confirmed", "delete"]),
+        transactionIds: z.array(z.string().uuid()).min(1).max(200),
+      }).safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Danh sách phiếu hoặc thao tác không hợp lệ." });
+      }
+
+      const permissions = await getFundPermissions(req);
+      const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
+      if (parsed.data.action === "delete") {
+        if (!req.isSuperAdmin && !permissions.canDelete) {
+          return res.status(403).json({ message: "Bạn không có quyền xóa phiếu quỹ." });
+        }
+      } else if (!req.isSuperAdmin && !permissions.canEdit && !canConfirmInvoices) {
+        return res.status(403).json({ message: "Bạn không có quyền chuyển trạng thái giao dịch quỹ." });
+      }
+
+      const transactionIds = [...new Set(parsed.data.transactionIds)];
+      const userId = (req as any).user?.id ?? null;
+      const fail = (status: number, message: string): never => {
+        const error = new Error(message) as Error & { status?: number };
+        error.status = status;
+        throw error;
+      };
+
+      const result = await db.transaction(async tx => {
+        const rows = await tx.select().from(financeFundTransactions)
+          .where(inArray(financeFundTransactions.id, transactionIds))
+          .orderBy(asc(financeFundTransactions.id))
+          .for("update");
+        const foundIds = new Set(rows.map(row => row.id));
+        const skipped: Array<{ voucherCode: string; reason: string }> = transactionIds
+          .filter(id => !foundIds.has(id))
+          .map(() => ({ voucherCode: "—", reason: "Phiếu không còn tồn tại." }));
+        for (const row of rows) {
+          if (!canAccessFundLocation(req, row.locationId)) {
+            fail(403, "Bạn không có quyền thao tác một hoặc nhiều phiếu tại cơ sở đã chọn.");
+          }
+        }
+
+        let processedCount = 0;
+        const skipRow = (row: typeof rows[number], reason: string) => {
+          skipped.push({ voucherCode: row.voucherCode || "—", reason });
+        };
+
+        if (parsed.data.action === "delete") {
+          for (const row of rows) {
+            if (row.status !== "pending") {
+              skipRow(row, "Chỉ xóa phiếu đang chờ xác nhận.");
+              continue;
+            }
+
+            if (row.invoiceId && !row.invoiceScheduleId) {
+              const [invoice] = await tx.select({
+                id: invoices.id,
+                fundId: invoices.fundId,
+              }).from(invoices)
+                .where(eq(invoices.id, row.invoiceId))
+                .for("update")
+                .limit(1);
+              if (invoice?.fundId && invoice.fundId !== row.fundId) {
+                skipRow(row, "Quỹ trên hóa đơn đã thay đổi; cần kiểm tra lại trước khi xóa.");
+                continue;
+              }
+              if (invoice?.fundId === row.fundId) {
+                await tx.update(invoices).set({
+                  fundId: null,
+                  updatedAt: new Date(),
+                  updatedBy: userId,
+                }).where(and(
+                  eq(invoices.id, invoice.id),
+                  eq(invoices.fundId, row.fundId),
+                ));
+              }
+            }
+
+            const [deleted] = await tx.delete(financeFundTransactions).where(and(
+              eq(financeFundTransactions.id, row.id),
+              eq(financeFundTransactions.status, "pending"),
+            )).returning({ id: financeFundTransactions.id });
+            if (!deleted) fail(409, `Phiếu ${row.voucherCode} đã thay đổi; tải lại danh sách.`);
+            await tx.insert(financeFundTransactionAuditLogs).values({
+              transactionId: row.id,
+              voucherCode: row.voucherCode,
+              action: "deleted",
+              userId,
+              locationId: row.locationId,
+              oldContent: getFundTransactionAuditSnapshot(row),
+              newContent: null,
+            });
+            processedCount += 1;
+          }
+        } else {
+          const targetStatus = parsed.data.action;
+          const candidates = rows.filter(row => {
+            if (row.status === targetStatus) {
+              skipRow(row, `Phiếu đã ở trạng thái ${targetStatus === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận"}.`);
+              return false;
+            }
+            return true;
+          }).sort((left, right) => {
+            if (left.fundId !== right.fundId) return left.fundId.localeCompare(right.fundId);
+            const delta = (row: typeof left) => {
+              const amountCents = Math.round(Number(row.amount) * 100);
+              const signedAmountCents = row.kind === "Nhập quỹ" ? amountCents : -amountCents;
+              return targetStatus === "confirmed" ? signedAmountCents : -signedAmountCents;
+            };
+            return delta(right) - delta(left) || left.id.localeCompare(right.id);
+          });
+
+          for (const row of candidates) {
+            try {
+              await ensureFundBalanceAfterStatusChange(tx, {
+                transactionId: row.id,
+                fundId: row.fundId,
+                kind: row.kind,
+                amount: row.amount,
+                targetStatus,
+              });
+            } catch (error: any) {
+              if (error?.status === 409 && error.message?.includes("số dư quỹ sau thao tác sẽ âm")) {
+                skipRow(row, error.message);
+                continue;
+              }
+              throw error;
+            }
+
+            const now = new Date();
+            const [saved] = await tx.update(financeFundTransactions).set({
+              status: targetStatus,
+              confirmedBy: targetStatus === "confirmed" ? userId : null,
+              confirmedAt: targetStatus === "confirmed" ? now : null,
+              updatedBy: userId,
+              updatedAt: now,
+            }).where(and(
+              eq(financeFundTransactions.id, row.id),
+              eq(financeFundTransactions.status, row.status),
+            )).returning();
+            if (!saved) fail(409, `Phiếu ${row.voucherCode} đã thay đổi; tải lại danh sách.`);
+            await tx.insert(financeFundTransactionAuditLogs).values({
+              transactionId: saved.id,
+              voucherCode: saved.voucherCode,
+              action: "status_changed",
+              userId,
+              locationId: saved.locationId,
+              oldContent: getFundTransactionAuditSnapshot(row),
+              newContent: getFundTransactionAuditSnapshot(saved),
+            });
+            processedCount += 1;
+          }
+        }
+
+        return { processedCount, skippedCount: skipped.length, skipped };
+      });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(err.status ?? 500).json({ message: err.message ?? "Không thể xử lý hàng loạt phiếu quỹ." });
+    }
+  });
+
   app.get("/api/finance/fund-transactions/eligible-invoices", async (req, res) => {
     try {
       const permissions = await getFundPermissions(req);
