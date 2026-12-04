@@ -21,6 +21,16 @@ describe("invoiceItemMatchesVatBulkGroups", () => {
   it("matches tuition rows and does not change other categories by default", () => {
     expect(invoiceItemMatchesVatBulkGroups({ category: "Học phí" }, ["tuition"])).toBe(true);
     expect(invoiceItemMatchesVatBulkGroups({ category: "Sách" }, ["tuition"])).toBe(false);
+    expect(invoiceItemMatchesVatBulkGroups(
+      { category: null },
+      ["tuition"],
+      { fallbackCategory: "Học phí" },
+    )).toBe(true);
+    expect(invoiceItemMatchesVatBulkGroups(
+      { category: "Phụ thu" },
+      ["tuition"],
+      { fallbackCategory: "Học phí" },
+    )).toBe(false);
   });
 
   it("matches promotion rows by saved amount, selected keys, or manual rows", () => {

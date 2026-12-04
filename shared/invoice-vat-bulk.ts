@@ -53,11 +53,15 @@ function hasPromotion(item: InvoiceVatBulkItem): boolean {
 export function invoiceItemMatchesVatBulkGroups(
   item: InvoiceVatBulkItem,
   groups: readonly InvoiceVatBulkGroup[],
-  options: { invoiceWidePromotionActive?: boolean } = {},
+  options: {
+    invoiceWidePromotionActive?: boolean;
+    fallbackCategory?: string | null;
+  } = {},
 ): boolean {
   if (groups.length === 0) return false;
 
-  const category = String(item.category ?? "").trim().toLocaleLowerCase("vi");
+  const itemCategory = String(item.category ?? "").trim();
+  const category = (itemCategory || String(options.fallbackCategory ?? "").trim()).toLocaleLowerCase("vi");
   const isTuition = category.includes("học phí") || category.includes("tuition");
   const isPromotionCategory =
     category.includes("khuyến mãi") || category.includes("promotion") || category.includes("discount");

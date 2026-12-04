@@ -2661,7 +2661,10 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           Boolean(invoice.invoicePromotionName)
           && (Number.parseFloat(String(invoice.invoicePromotionAmount ?? "0")) || 0) > 0;
         const changedItems = items.filter((item) =>
-          invoiceItemMatchesVatBulkGroups(item, input.groups, { invoiceWidePromotionActive }),
+          invoiceItemMatchesVatBulkGroups(item, input.groups, {
+            invoiceWidePromotionActive,
+            fallbackCategory: invoice.category,
+          }),
         );
         if (changedItems.length === 0) {
           return {
