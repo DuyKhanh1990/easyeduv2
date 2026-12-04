@@ -47,7 +47,6 @@ import {
   type InvoiceVisibilityPermission,
 } from "@shared/invoice-visibility-permissions";
 import { isInvoiceVatRate } from "@shared/invoice-vat";
-import { INVOICE_VAT_BULK_GROUPS } from "@shared/invoice-vat-bulk";
 
 async function generateNextSettleCode(locationId?: string | null): Promise<string> {
   return getNextLocationCode(locationId, "KT");
@@ -4082,7 +4081,6 @@ export function registerFinanceRoutes(app: Express): void {
       const bodySchema = z.object({
         ids: z.array(z.string().uuid()).min(1).max(500),
         vatRate: z.coerce.number().int().refine(isInvoiceVatRate, "Tỷ lệ VAT không hợp lệ."),
-        groups: z.array(z.enum(INVOICE_VAT_BULK_GROUPS)).min(1).max(INVOICE_VAT_BULK_GROUPS.length),
       });
       const parsed = bodySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
@@ -4092,7 +4090,6 @@ export function registerFinanceRoutes(app: Express): void {
       const result = await bulkUpdateInvoiceVat({
         invoiceIds: parsed.data.ids,
         vatRate: parsed.data.vatRate,
-        groups: parsed.data.groups,
         updatedBy: (req as any).user?.id ?? null,
       });
 
@@ -4113,7 +4110,7 @@ export function registerFinanceRoutes(app: Express): void {
           },
           newContent: {
             vatRate: parsed.data.vatRate,
-            groups: parsed.data.groups,
+            scope: "all_invoice_items",
             changedItemCount: row.changedItemCount ?? 0,
             grandTotal: row.newGrandTotal ?? null,
           },

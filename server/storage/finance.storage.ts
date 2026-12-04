@@ -19,9 +19,8 @@ import type { InvoiceVisibilityPermission } from "@shared/invoice-visibility-per
 import { calculateInvoiceVatAmount, isInvoiceVatRate, NO_VAT_RATE } from "@shared/invoice-vat";
 import { calculateInvoicePromotionVat, getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import {
+  applyBulkInvoiceVatToAllItems,
   getInvoiceVatBulkSkipReason,
-  invoiceItemMatchesVatBulkGroups,
-  type InvoiceVatBulkGroup,
 } from "@shared/invoice-vat-bulk";
 
 function normalizeInvoiceVatItem(item: any) {
@@ -2603,13 +2602,11 @@ export async function updateInvoice(id: string, data: any): Promise<any> {
 export interface BulkInvoiceVatInput {
   invoiceIds: string[];
   vatRate: number;
-  groups: InvoiceVatBulkGroup[];
   updatedBy?: string | null;
 }
 
 export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
   if (!isInvoiceVatRate(input.vatRate)) throw new Error("Tỷ lệ VAT không hợp lệ.");
-  if (!input.groups.length) throw new Error("Vui lòng chọn ít nhất một nhóm dòng hàng.");
 
   const results: Array<{
     id: string;
@@ -2657,23 +2654,15 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           .where(eq(invoiceItems.invoiceId, invoiceId))
           .orderBy(asc(invoiceItems.sortOrder), asc(invoiceItems.createdAt))
           .for("update");
-        const invoiceWidePromotionActive =
-          Boolean(invoice.invoicePromotionName)
-          && (Number.parseFloat(String(invoice.invoicePromotionAmount ?? "0")) || 0) > 0;
-        const changedItems = items.filter((item) =>
-          invoiceItemMatchesVatBulkGroups(item, input.groups, {
-            invoiceWidePromotionActive,
-            fallbackCategory: invoice.category,
-          }),
-        );
-        if (changedItems.length === 0) {
+        if (items.length === 0) {
           return {
             id: invoiceId,
             status: "skipped" as const,
-            reason: "Hóa đơn không có dòng hàng thuộc nhóm đã chọn.",
+            reason: "Hóa đơn không có dòng hàng để cập nhật VAT.",
             invoiceCode: invoice.code,
           };
         }
+        const changedItems = items;
 
         const schedules = await tx
           .select()
@@ -2682,20 +2671,11 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
           .orderBy(asc(invoicePaymentSchedule.sortOrder), asc(invoicePaymentSchedule.createdAt))
           .for("update");
 
-        const changedItemIds = new Set(changedItems.map((item) => item.id));
         const oldVatRates = changedItems.map((item) => ({
           category: item.category,
           vatRate: Number(item.vatRate ?? NO_VAT_RATE),
         }));
-        const updatedItems = items.map((item) => {
-          if (!changedItemIds.has(item.id)) return item;
-          const subtotal = Number.parseFloat(String(item.subtotal ?? "0")) || 0;
-          return {
-            ...item,
-            vatRate: input.vatRate,
-            vatAmount: calculateInvoiceVatAmount(subtotal, input.vatRate).toFixed(2),
-          };
-        });
+        const updatedItems = applyBulkInvoiceVatToAllItems(items, input.vatRate);
 
         const totalVatBeforeInvoicePromotion = updatedItems.reduce(
           (sum, item) => sum + (Number.parseFloat(String(item.vatAmount ?? "0")) || 0),
@@ -2750,7 +2730,6 @@ export async function bulkUpdateInvoiceVat(input: BulkInvoiceVatInput) {
         }
 
         for (const item of updatedItems) {
-          if (!changedItemIds.has(item.id)) continue;
           await tx.update(invoiceItems)
             .set({ vatRate: input.vatRate, vatAmount: item.vatAmount })
             .where(eq(invoiceItems.id, item.id));

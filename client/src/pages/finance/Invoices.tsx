@@ -1932,16 +1932,13 @@ export default function Invoices() {
     mutationFn: async ({
       ids,
       vatRate,
-      groups,
     }: {
       ids: string[];
       vatRate: number;
-      groups: string[];
     }) => {
       const response = await apiRequest("POST", "/api/finance/invoices/bulk-vat", {
         ids,
         vatRate,
-        groups,
       });
       return response.json() as Promise<{
         summary: { total: number; updated: number; skipped: number; failed: number };
@@ -3957,11 +3954,10 @@ export default function Invoices() {
         onOpenChange={setBulkVatOpen}
         selectedCount={selectedIds.size}
         isPending={bulkUpdateVatMutation.isPending}
-        onConfirm={({ vatRate, groups }) => {
+        onConfirm={({ vatRate }) => {
           bulkUpdateVatMutation.mutate({
             ids: Array.from(selectedIds),
             vatRate,
-            groups,
           });
         }}
       />
