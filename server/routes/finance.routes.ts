@@ -655,6 +655,7 @@ export function registerFinanceRoutes(app: Express): void {
     title: z.string().trim().min(1).max(1000),
     amount: z.string().trim().regex(/^\d+(?:\.\d{1,2})?$/),
   }).strict();
+  const fundTransferUpdateSchema = fundTransferCreateSchema;
 
   const canAccessFundLocation = (req: any, locationId: string) =>
     Boolean(req.isSuperAdmin || (req.allowedLocationIds ?? []).includes(locationId));
@@ -775,23 +776,47 @@ export function registerFinanceRoutes(app: Express): void {
         : [];
       const destinationFundById = new Map(destinationFunds.map(fund => [fund.id, fund]));
 
-      res.json(rows.map(row => ({
-        ...row,
-        voucherCode: row.voucherCode?.trim() || "—",
-        invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
-        invoiceLabel: row.scheduleLabel ? `${row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—"} · ${row.scheduleLabel}` : row.invoiceCode?.trim() || null,
-        fund: row.fundName,
-        destinationFund: row.destinationFundId
-          ? [destinationFundById.get(row.destinationFundId)?.code, destinationFundById.get(row.destinationFundId)?.name].filter(Boolean).join(" · ") || "Quỹ không còn tồn tại"
-          : null,
-        status: row.status === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận",
-        date: row.createdAt,
-        creator: row.creatorName ?? "—",
-        branch: row.locationName ?? "—",
-        canEdit: req.isSuperAdmin || permissions.canEdit ? row.status === "pending" && row.kind !== "Chuyển quỹ" : false,
-        canDelete: req.isSuperAdmin || permissions.canDelete ? row.status === "pending" : false,
-        canChangeStatus: req.isSuperAdmin || permissions.canEdit || canConfirmInvoices,
-      })));
+      res.json(rows.flatMap(row => {
+        const destinationRecord = row.destinationFundId
+          ? destinationFundById.get(row.destinationFundId)
+          : undefined;
+        const destinationFundName = destinationRecord?.name ?? "Quỹ không còn tồn tại";
+        const base = {
+          ...row,
+          voucherCode: row.voucherCode?.trim() || "—",
+          invoiceCode: row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—",
+          invoiceLabel: row.scheduleLabel ? `${row.invoiceCode?.trim() || row.invoiceId?.slice(0, 8).toUpperCase() || "—"} · ${row.scheduleLabel}` : row.invoiceCode?.trim() || null,
+          fund: row.fundName,
+          destinationFund: row.destinationFundId
+            ? [destinationRecord?.code, destinationRecord?.name].filter(Boolean).join(" · ") || "Quỹ không còn tồn tại"
+            : null,
+          status: row.status === "confirmed" ? "Đã xác nhận" : "Chờ xác nhận",
+          date: row.createdAt,
+          creator: row.creatorName ?? "—",
+          canEdit: Boolean((req.isSuperAdmin || permissions.canEdit) && row.status === "pending"),
+          canDelete: Boolean((req.isSuperAdmin || permissions.canDelete) && row.status === "pending"),
+          canChangeStatus: Boolean(req.isSuperAdmin || permissions.canEdit || canConfirmInvoices),
+        };
+        const sourceEntry = {
+          ...base,
+          entrySide: row.kind === "Chuyển quỹ" ? "source" : null,
+          entryFundId: row.fundId,
+          entryFund: row.fundName,
+          entryFundCode: row.fundCode,
+        };
+        if (row.kind !== "Chuyển quỹ" || !row.destinationFundId) return [sourceEntry];
+        return [
+          sourceEntry,
+          {
+            ...base,
+            entrySide: "destination",
+            entryFundId: row.destinationFundId,
+            entryFund: destinationFundName,
+            entryFundCode: destinationRecord?.code ?? "—",
+            canChangeStatus: false,
+          },
+        ];
+      }));
     } catch (err: any) {
       res.status(500).json({ message: err.message ?? "Không tải được giao dịch quỹ." });
     }
@@ -1462,6 +1487,130 @@ export function registerFinanceRoutes(app: Express): void {
           ? "Không thể tạo phiếu chuyển quỹ trùng số."
           : err.message ?? "Không thể tạo phiếu chuyển quỹ.",
       });
+    }
+  });
+
+  app.put("/api/finance/fund-transactions/:id/transfer", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canEdit) {
+        return res.status(403).json({ message: "Bạn không có quyền sửa phiếu chuyển quỹ." });
+      }
+      const parsed = fundTransferUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Thông tin phiếu chuyển quỹ không hợp lệ.", errors: parsed.error.errors });
+      }
+      const data = parsed.data;
+      if (!canAccessFundLocation(req, data.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý phiếu tại cơ sở này." });
+      }
+      if (data.fundId === data.destinationFundId) {
+        return res.status(400).json({ message: "Quỹ gốc và quỹ nhận phải khác nhau." });
+      }
+      const amountCents = Math.round(Number(data.amount) * 100);
+      if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || amountCents > 999_999_999_999_999) {
+        return res.status(400).json({ message: "Số tiền chuyển phải lớn hơn 0 và không vượt giới hạn." });
+      }
+      const amount = `${Math.floor(amountCents / 100)}.${String(amountCents % 100).padStart(2, "0")}`;
+      const userId = (req as any).user?.id ?? null;
+      const now = new Date();
+      const fail = (status: number, message: string): never => {
+        const error = new Error(message) as Error & { status?: number };
+        error.status = status;
+        throw error;
+      };
+
+      const updated = await db.transaction(async tx => {
+        const [existing] = await tx.select().from(financeFundTransactions)
+          .where(eq(financeFundTransactions.id, req.params.id))
+          .for("update")
+          .limit(1);
+        if (!existing) fail(404, "Không tìm thấy phiếu chuyển quỹ.");
+        if (existing.kind !== "Chuyển quỹ" || !existing.destinationFundId) {
+          fail(400, "Giao dịch này không phải phiếu chuyển quỹ.");
+        }
+        if (existing.status !== "pending") {
+          fail(409, "Phiếu đã xác nhận không được sửa.");
+        }
+        if (!canAccessFundLocation(req, existing.locationId)) {
+          fail(403, "Bạn không có quyền quản lý phiếu tại cơ sở này.");
+        }
+
+        const fundIds = [...new Set([
+          existing.fundId,
+          existing.destinationFundId,
+          data.fundId,
+          data.destinationFundId,
+        ].filter((id): id is string => Boolean(id)))].sort();
+        const lockedFunds = await tx.select({
+          id: financeFunds.id,
+          locationId: financeFunds.locationId,
+          code: financeFunds.code,
+          name: financeFunds.name,
+          isActive: financeFunds.isActive,
+        }).from(financeFunds)
+          .where(inArray(financeFunds.id, fundIds))
+          .orderBy(asc(financeFunds.id))
+          .for("update");
+        const sourceFund = lockedFunds.find(fund => fund.id === data.fundId)
+          ?? fail(404, "Không tìm thấy quỹ gốc.");
+        const destinationFund = lockedFunds.find(fund => fund.id === data.destinationFundId)
+          ?? fail(404, "Không tìm thấy quỹ nhận.");
+        if (
+          !sourceFund.isActive ||
+          !destinationFund.isActive ||
+          sourceFund.locationId !== data.locationId ||
+          destinationFund.locationId !== data.locationId
+        ) {
+          fail(400, "Hai quỹ phải đang hoạt động và thuộc cùng cơ sở đã chọn.");
+        }
+        const [location] = await tx.select({ id: locations.id })
+          .from(locations).where(eq(locations.id, data.locationId)).limit(1);
+        if (!location) fail(400, "Cơ sở không tồn tại.");
+
+        // A pending transfer does not affect balances yet. Validate that its
+        // new source can cover the transfer when it is eventually confirmed.
+        await ensureFundBalanceAfterStatusChange(tx, {
+          transactionId: existing.id,
+          fundId: sourceFund.id,
+          destinationFundId: destinationFund.id,
+          kind: "Chuyển quỹ",
+          amount,
+          targetStatus: "confirmed",
+        });
+
+        const voucherCode = data.locationId === existing.locationId
+          ? existing.voucherCode
+          : await getNextLocationCode(data.locationId, getFundTransactionPrefix("Chuyển quỹ"), tx, 2);
+        const [saved] = await tx.update(financeFundTransactions).set({
+          locationId: data.locationId,
+          voucherCode,
+          fundId: sourceFund.id,
+          destinationFundId: destinationFund.id,
+          title: data.title,
+          description: `${sourceFund.code} · ${sourceFund.name} → ${destinationFund.code} · ${destinationFund.name}`,
+          amount,
+          updatedBy: userId,
+          updatedAt: now,
+        }).where(and(
+          eq(financeFundTransactions.id, existing.id),
+          eq(financeFundTransactions.status, "pending"),
+        )).returning();
+        if (!saved) fail(409, "Phiếu chuyển quỹ đã thay đổi; vui lòng tải lại trang.");
+        await tx.insert(financeFundTransactionAuditLogs).values({
+          transactionId: saved.id,
+          voucherCode: saved.voucherCode,
+          action: "updated",
+          userId,
+          locationId: saved.locationId,
+          oldContent: getFundTransactionAuditSnapshot(existing),
+          newContent: getFundTransactionAuditSnapshot(saved),
+        });
+        return saved;
+      });
+      return res.json(updated);
+    } catch (err: any) {
+      return res.status(err.status ?? 400).json({ message: err.message ?? "Không thể cập nhật phiếu chuyển quỹ." });
     }
   });
 

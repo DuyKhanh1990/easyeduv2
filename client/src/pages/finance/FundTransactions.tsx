@@ -62,6 +62,10 @@ type Transaction = {
   fundCode: string;
   destinationFundId: string | null;
   destinationFund: string | null;
+  entrySide: "source" | "destination" | null;
+  entryFundId: string;
+  entryFund: string;
+  entryFundCode: string;
   kind: FundKind;
   title: string;
   amount: string | number;
@@ -243,6 +247,24 @@ export default function FundTransactions() {
       variant: "destructive",
     }),
   });
+  const updateTransferMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: FundTransferFormData }) =>
+      apiRequest("PUT", `/api/finance/fund-transactions/${id}/transfer`, data),
+    onSuccess: () => {
+      setEditTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
+      toast({ title: "Đã cập nhật phiếu chuyển quỹ ở cả hai quỹ" });
+    },
+    onError: (error: Error) => toast({
+      title: "Không thể cập nhật phiếu chuyển quỹ",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
   const deleteMutation = useMutation({
     mutationFn: (transactionId: string) =>
       apiRequest("DELETE", `/api/finance/fund-transactions/${transactionId}`),
@@ -280,22 +302,34 @@ export default function FundTransactions() {
       && (statusTab === "Tất cả" || row.status === statusTab)
       && (!filters.locationId || row.locationId === filters.locationId)
       && (!filters.kind || row.kind === filters.kind)
-      && (!filters.fundId || row.fundId === filters.fundId || row.destinationFundId === filters.fundId)
+      && (!filters.fundId || row.entryFundId === filters.fundId)
       && (!fromDate || rowDate >= fromDate)
       && (!toDate || rowDate <= toDate);
   }), [transactions, search, statusTab, filters, dateRange]);
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const filteredGroups = useMemo(() => {
+    const groupsById = new Map<string, Transaction[]>();
+    const orderedIds: string[] = [];
+    for (const row of filtered) {
+      if (!groupsById.has(row.id)) {
+        groupsById.set(row.id, []);
+        orderedIds.push(row.id);
+      }
+      groupsById.get(row.id)!.push(row);
+    }
+    return orderedIds.map(id => groupsById.get(id)!);
+  }, [filtered]);
+  const pageCount = Math.max(1, Math.ceil(filteredGroups.length / pageSize));
   const pageRows = useMemo(
-    () => filtered.slice((page - 1) * pageSize, page * pageSize),
-    [filtered, page, pageSize],
+    () => filteredGroups.slice((page - 1) * pageSize, page * pageSize).flat(),
+    [filteredGroups, page, pageSize],
   );
   const selectedIdSet = useMemo(() => new Set(selectedTransactionIds), [selectedTransactionIds]);
   const selectedRows = useMemo(
-    () => transactions.filter(row => selectedIdSet.has(row.id)),
+    () => transactions.filter(row => selectedIdSet.has(row.id) && row.entrySide !== "destination"),
     [transactions, selectedIdSet],
   );
-  const selectablePageRows = pageRows.filter(row => row.canChangeStatus || row.canDelete);
+  const selectablePageRows = pageRows.filter(row => row.entrySide !== "destination" && (row.canChangeStatus || row.canDelete));
   const selectedPageCount = selectablePageRows.filter(row => selectedIdSet.has(row.id)).length;
   const allSelectablePageRowsSelected = selectablePageRows.length > 0 && selectedPageCount === selectablePageRows.length;
   const someSelectablePageRowsSelected = selectedPageCount > 0 && !allSelectablePageRowsSelected;
@@ -338,7 +372,7 @@ export default function FundTransactions() {
   useEffect(() => setPage(1), [search, statusTab, filters, dateRange, pageSize]);
 
   const groupedFunds = useMemo(() => {
-    const referencedFundIds = new Set(pageRows.flatMap(row => [row.fundId, row.destinationFundId].filter((id): id is string => Boolean(id))));
+    const referencedFundIds = new Set(pageRows.map(row => row.entryFundId));
     const groups = new Map<string, { fundId: string; name: string; rows: Transaction[] }>();
     for (const fund of fundRecords) {
       if (!referencedFundIds.has(fund.id)) continue;
@@ -349,9 +383,9 @@ export default function FundTransactions() {
       });
     }
     for (const row of pageRows) {
-      const group = groups.get(row.fundId) ?? { fundId: row.fundId, name: `${row.fundCode} · ${row.fund}`, rows: [] };
+      const group = groups.get(row.entryFundId) ?? { fundId: row.entryFundId, name: `${row.entryFundCode} · ${row.entryFund}`, rows: [] };
       group.rows.push(row);
-      groups.set(row.fundId, group);
+      groups.set(row.entryFundId, group);
     }
     return [...groups.values()];
   }, [pageRows, fundRecords]);
@@ -359,15 +393,13 @@ export default function FundTransactions() {
     const totals = new Map<string, { income: number; expense: number }>();
     for (const row of transactions) {
       if (row.status !== "Đã xác nhận") continue;
-      const total = totals.get(row.fundId) ?? { income: 0, expense: 0 };
-      if (row.kind === "Nhập quỹ") total.income += Number(row.amount) || 0;
-      else total.expense += Number(row.amount) || 0;
-      totals.set(row.fundId, total);
-      if (row.kind === "Chuyển quỹ" && row.destinationFundId) {
-        const destinationTotal = totals.get(row.destinationFundId) ?? { income: 0, expense: 0 };
-        destinationTotal.income += Number(row.amount) || 0;
-        totals.set(row.destinationFundId, destinationTotal);
+      const total = totals.get(row.entryFundId) ?? { income: 0, expense: 0 };
+      if (row.kind === "Nhập quỹ" || (row.kind === "Chuyển quỹ" && row.entrySide === "destination")) {
+        total.income += Number(row.amount) || 0;
+      } else {
+        total.expense += Number(row.amount) || 0;
       }
+      totals.set(row.entryFundId, total);
     }
     return totals;
   }, [transactions]);
@@ -468,7 +500,7 @@ export default function FundTransactions() {
                       {tab}
                       {tab !== "Tất cả" && (
                         <span className="ml-1.5 opacity-70">
-                          {transactions.filter((row) => row.status === tab).length}
+                          {new Set(transactions.filter(row => row.status === tab).map(row => row.id)).size}
                         </span>
                       )}
                     </button>
@@ -622,20 +654,24 @@ export default function FundTransactions() {
                   return (
                     <FundGroup key={fundId} name={name} summary={summary}>
                       {rows.map((row) => (
-                        <tr key={row.id} className="group/row bg-white hover:bg-[#f8f9fb]">
+                        <tr key={`${row.id}:${row.entrySide ?? "regular"}`} className="group/row bg-white hover:bg-[#f8f9fb]">
                           <td className="border-b border-[#e9eaec] px-3 py-2.5">
                             <input
                               aria-label={`Chọn phiếu ${row.voucherCode}`}
                               type="checkbox"
                               checked={selectedIdSet.has(row.id)}
-                              disabled={(!row.canChangeStatus && !row.canDelete) || (!selectedIdSet.has(row.id) && selectedTransactionIds.length >= 200)}
+                              disabled={row.entrySide === "destination" || (!row.canChangeStatus && !row.canDelete) || (!selectedIdSet.has(row.id) && selectedTransactionIds.length >= 200)}
                               onChange={event => toggleSelectedTransaction(row.id, event.target.checked)}
                               className="h-3.5 w-3.5 accent-[#3e54a0]"
                             />
                           </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 font-medium tabular-nums text-[#404956]">{row.voucherCode}</td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.branch}</td>
-                          <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">{row.kind}</td>
+                          <td className="border-b border-[#e9eaec] px-2 py-2.5 text-[#596273]">
+                            {row.kind === "Chuyển quỹ"
+                              ? `Chuyển quỹ (${row.entrySide === "destination" ? "nhận" : "xuất"})`
+                              : row.kind}
+                          </td>
                           <td className="border-b border-[#e9eaec] px-2 py-2.5">
                             <button type="button" onClick={() => setDetail(row)} className="text-left font-medium text-[#39769e] hover:text-[#245d82] hover:underline">
                               {row.title}
@@ -711,7 +747,7 @@ export default function FundTransactions() {
                       <div className="mx-auto flex max-w-xs flex-col items-center">
                         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#f0f1f3] text-[#8b929d]"><Search className="h-4 w-4" /></div>
                         <p className="text-sm font-semibold text-[#475164]">
-                          {isLoading ? "Đang tải giao dịch quỹ..." : isError ? "Không tải được giao dịch quỹ" : transactions.length ? "Không tìm thấy giao dịch phù hợp" : "Chưa có giao dịch quỹ"}
+                         {isLoading ? "Đang tải giao dịch quỹ..." : isError ? "Không tải được giao dịch quỹ" : transactions.length ? "Không tìm thấy giao dịch phù hợp" : "Chưa có giao dịch quỹ"}
                         </p>
                         {!isLoading && !isError && <p className="mt-1 text-xs text-[#818a98]">{transactions.length ? "Thử đổi từ khóa hoặc xóa các bộ lọc đang chọn." : "Hóa đơn đã xác nhận và gắn quỹ sẽ hiển thị tại đây."}</p>}
                         <button type="button" onClick={clearFilters} className="mt-3 text-xs font-semibold text-[#3e54a0] hover:underline">Xóa bộ lọc</button>
@@ -725,7 +761,7 @@ export default function FundTransactions() {
 
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[#e2e4e7] bg-[#fffefa] px-4 py-2.5 text-[11px] text-[#6e7682] sm:px-5">
             <div className="flex items-center gap-2">
-              <span>Tổng cộng: <strong className="font-semibold text-[#424b59]">{filtered.length}</strong> giao dịch</span>
+              <span>Tổng cộng: <strong className="font-semibold text-[#424b59]">{filteredGroups.length}</strong> phiếu</span>
             </div>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-1.5">
@@ -741,7 +777,7 @@ export default function FundTransactions() {
                   <option value="50">50</option>
                 </select>
               </label>
-              <span>{filtered.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filtered.length)} / ${filtered.length}` : "0 giao dịch"}</span>
+              <span>{filteredGroups.length ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filteredGroups.length)} / ${filteredGroups.length}` : "0 phiếu"}</span>
               <div className="flex items-center gap-1">
                 <button type="button" disabled={page <= 1} aria-label="Trang trước" onClick={() => setPage(value => Math.max(1, value - 1))} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronLeft className="h-3.5 w-3.5" /></button>
                 <button type="button" disabled={page >= pageCount} aria-label="Trang sau" onClick={() => setPage(value => Math.min(pageCount, value + 1))} className="rounded p-1 text-[#aeb3ba] disabled:cursor-not-allowed"><ChevronRight className="h-3.5 w-3.5" /></button>
@@ -774,7 +810,9 @@ export default function FundTransactions() {
           <section role="dialog" aria-modal="true" aria-label="Chi tiết giao dịch" className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
               <div>
-                <h2 className="text-base font-bold text-[#2d394c]">{`Phiếu ${detail.voucherCode} · ${detail.kind}`}</h2>
+                <h2 className="text-base font-bold text-[#2d394c]">
+                  {`Phiếu ${detail.voucherCode} · ${detail.kind === "Chuyển quỹ" ? `Chuyển quỹ (${detail.entrySide === "destination" ? "nhận" : "xuất"})` : detail.kind}`}
+                </h2>
                 <p className="mt-1 text-xs text-[#78818d]">Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn.</p>
               </div>
               <button type="button" aria-label="Đóng" onClick={() => setDetail(null)} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
@@ -805,13 +843,22 @@ export default function FundTransactions() {
         </div>
       )}
       {editTarget && (
-        <FundTransactionDialog
-          transaction={editTarget}
-          kind={editTarget.kind === "Xuất quỹ" ? "Xuất quỹ" : "Nhập quỹ"}
-          isPending={updateMutation.isPending}
-          onClose={() => setEditTarget(null)}
-          onSave={data => updateMutation.mutate({ id: editTarget.id, data })}
-        />
+        editTarget.kind === "Chuyển quỹ" ? (
+          <FundTransferDialog
+            transaction={editTarget}
+            isPending={updateTransferMutation.isPending}
+            onClose={() => setEditTarget(null)}
+            onSave={data => updateTransferMutation.mutate({ id: editTarget.id, data })}
+          />
+        ) : (
+          <FundTransactionDialog
+            transaction={editTarget}
+            kind={editTarget.kind === "Xuất quỹ" ? "Xuất quỹ" : "Nhập quỹ"}
+            isPending={updateMutation.isPending}
+            onClose={() => setEditTarget(null)}
+            onSave={data => updateMutation.mutate({ id: editTarget.id, data })}
+          />
+        )
       )}
       {createKind && (
         <FundTransactionDialog
@@ -824,6 +871,7 @@ export default function FundTransactions() {
       )}
       {createTransferOpen && (
         <FundTransferDialog
+          transaction={null}
           isPending={createTransferMutation.isPending}
           onClose={() => setCreateTransferOpen(false)}
           onSave={data => createTransferMutation.mutate(data)}
@@ -839,8 +887,12 @@ export default function FundTransactions() {
           <section role="alertdialog" aria-modal="true" aria-labelledby="fund-delete-title" className="w-full max-w-md rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="px-5 py-5">
               <h2 id="fund-delete-title" className="text-base font-bold text-[#2d394c]">Xóa phiếu quỹ?</h2>
-              <p className="mt-2 text-sm leading-5 text-[#667080]">Phiếu “{deleteTarget.title}” sẽ bị xóa khỏi danh sách.</p>
-              <p className="mt-3 text-xs text-[#78818d]">{deleteTarget.fundCode} · {deleteTarget.fund} · {money(deleteTarget.amount)}</p>
+              <p className="mt-2 text-sm leading-5 text-[#667080]">
+                {deleteTarget.kind === "Chuyển quỹ"
+                  ? `Phiếu “${deleteTarget.title}” đang chờ xác nhận sẽ bị xóa ở cả quỹ xuất và quỹ nhận.`
+                  : `Phiếu “${deleteTarget.title}” sẽ bị xóa khỏi danh sách.`}
+              </p>
+              <p className="mt-3 text-xs text-[#78818d]">{deleteTarget.entryFundCode} · {deleteTarget.entryFund} · {money(deleteTarget.amount)}</p>
             </div>
             <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
               <button type="button" disabled={deleteMutation.isPending} onClick={() => setDeleteTarget(null)} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">Hủy</button>
@@ -868,7 +920,7 @@ export default function FundTransactions() {
                 Hệ thống kiểm tra số dư quỹ sau khi chuyển; nếu số dư âm, thao tác sẽ bị từ chối.
               </p>
               <p className="mt-3 text-xs text-[#78818d]">
-                {confirmTarget.fundCode} · {confirmTarget.fund} · {money(confirmTarget.amount)}
+                 {confirmTarget.entryFundCode} · {confirmTarget.entryFund} · {money(confirmTarget.amount)}
               </p>
             </div>
             <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
@@ -1275,10 +1327,12 @@ function FundTransactionDialog({
 }
 
 function FundTransferDialog({
+  transaction,
   isPending,
   onClose,
   onSave,
 }: {
+  transaction: Transaction | null;
   isPending: boolean;
   onClose: () => void;
   onSave: (data: FundTransferFormData) => void;
@@ -1287,11 +1341,11 @@ function FundTransferDialog({
   const { data: funds = [], isLoading: fundsLoading } = useQuery<FundOption[]>({
     queryKey: ["/api/finance/funds"],
   });
-  const [locationId, setLocationId] = useState("");
-  const [title, setTitle] = useState("");
-  const [fundId, setFundId] = useState("");
-  const [destinationFundId, setDestinationFundId] = useState("");
-  const [amount, setAmount] = useState("");
+  const [locationId, setLocationId] = useState(transaction?.locationId ?? "");
+  const [title, setTitle] = useState(transaction?.title ?? "");
+  const [fundId, setFundId] = useState(transaction?.fundId ?? "");
+  const [destinationFundId, setDestinationFundId] = useState(transaction?.destinationFundId ?? "");
+  const [amount, setAmount] = useState(String(transaction?.amount ?? ""));
 
   const availableFunds = funds.filter(fund => fund.locationId === locationId && fund.isActive);
   const sourceFund = availableFunds.find(fund => fund.id === fundId);
@@ -1343,8 +1397,12 @@ function FundTransferDialog({
       >
         <div className="flex items-center justify-between border-b border-[#e7e8e9] px-5 py-4">
           <div>
-            <h2 id="fund-transfer-title" className="text-base font-bold text-[#2d394c]">Tạo phiếu chuyển quỹ</h2>
-            <p className="mt-1 text-xs text-[#78818d]">Tiền nhận luôn bằng tiền chuyển.</p>
+            <h2 id="fund-transfer-title" className="text-base font-bold text-[#2d394c]">
+              {transaction ? `Sửa phiếu chuyển quỹ ${transaction.voucherCode}` : "Tạo phiếu chuyển quỹ"}
+            </h2>
+            <p className="mt-1 text-xs text-[#78818d]">
+              Tiền nhận luôn bằng tiền chuyển; hai quỹ cùng cập nhật từ một phiếu.
+            </p>
           </div>
           <button type="button" aria-label="Đóng" disabled={isPending} onClick={onClose} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2] disabled:opacity-60">
             <X className="h-4 w-4" />
@@ -1471,14 +1529,14 @@ function FundTransferDialog({
             </section>
           </div>
           <p className="rounded-md bg-[#f1f3f8] px-3 py-2 text-[11px] leading-relaxed text-[#58657a]">
-            Phiếu được tạo ở trạng thái <strong>Chờ xác nhận</strong>. Số dư chỉ thay đổi khi xác nhận; hệ thống sẽ kiểm tra lại số dư quỹ gốc tại thời điểm đó.
+            Phiếu chỉ sửa được khi đang <strong>Chờ xác nhận</strong>. Số dư chỉ thay đổi khi xác nhận; hệ thống sẽ kiểm tra lại số dư quỹ gốc tại thời điểm đó.
           </p>
         </div>
 
         <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
           <button type="button" disabled={isPending} onClick={onClose} className="h-9 rounded-md border border-[#d9dce1] bg-white px-4 text-sm font-semibold text-[#556071] hover:bg-[#f5f5f5] disabled:opacity-60">Hủy</button>
           <button type="submit" disabled={isPending || !canSave} className="h-9 rounded-md bg-[#4055a2] px-4 text-sm font-semibold text-white hover:bg-[#304487] disabled:opacity-60">
-            {isPending ? "Đang lưu..." : "Lưu"}
+            {isPending ? "Đang lưu..." : transaction ? "Cập nhật" : "Lưu"}
           </button>
         </div>
       </form>
