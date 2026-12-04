@@ -174,4 +174,4 @@
 - [Custom score conversion scales](score-conversion-custom-scale.md) — presets and Custom share scoring; explicit converted scale is authoritative and must not be silently widened.
 - [BIDV PAYBILL checksum scope](bidv-paybill-checksum-scope.md) — checksum covers transaction ID and amount only; do not use its presence alone to bypass the IP allowlist.
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
-- [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công và chuyển quỹ dùng một giao dịch hai phía, số tiền bằng nhau, kiểm tra số dư khi xác nhận.
+- [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công, chuyển quỹ hai phía đồng bộ và bản in chứng từ đơn sắc.

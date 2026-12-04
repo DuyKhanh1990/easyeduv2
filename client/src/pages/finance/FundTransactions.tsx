@@ -37,6 +37,7 @@ import {
   type FundTransactionFilters,
 } from "@/components/finance/FundTransactionFilterDrawer";
 import { FundTransactionAuditTab } from "./components/FundTransactionAuditTab";
+import { FundTransactionViewDialog } from "./components/FundTransactionViewDialog";
 import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
@@ -805,43 +806,7 @@ export default function FundTransactions() {
         onClose={() => setShowFilters(false)}
       />
 
-      {detail && (
-        <div className="fund-transactions-page fixed inset-0 z-[100] flex items-center justify-center bg-[#1e2838]/35 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
-          <section role="dialog" aria-modal="true" aria-label="Chi tiết giao dịch" className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
-            <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
-              <div>
-                <h2 className="text-base font-bold text-[#2d394c]">
-                  {`Phiếu ${detail.voucherCode} · ${detail.kind === "Chuyển quỹ" ? `Chuyển quỹ (${detail.entrySide === "destination" ? "nhận" : "xuất"})` : detail.kind}`}
-                </h2>
-                <p className="mt-1 text-xs text-[#78818d]">Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn.</p>
-              </div>
-              <button type="button" aria-label="Đóng" onClick={() => setDetail(null)} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-x-5 gap-y-4 px-5 py-5">
-              {detail.kind === "Chuyển quỹ" ? (
-                <>
-                  <DetailItem label="Quỹ gốc" value={detail.fund} />
-                  <DetailItem label="Quỹ nhận" value={detail.destinationFund || "—"} />
-                </>
-              ) : (
-                <DetailItem label="Quỹ" value={detail.fund} />
-              )}
-              <DetailItem label="Cơ sở" value={detail.branch} />
-              <DetailItem label="Số tiền" value={money(detail.amount)} />
-              <DetailItem label="Trạng thái" value={detail.status} />
-              <DetailItem label="Ngày tạo" value={formatTransactionDate(detail.date)} />
-              <DetailItem label="Người tạo" value={detail.creator} />
-              <DetailItem label="Hóa đơn liên quan" value={detail.invoiceLabel || "—"} />
-              <DetailItem label="Tên người nhận nộp" value={detail.recipientName || "—"} />
-              <div className="col-span-2"><DetailItem label="Tiêu đề" value={detail.title} /></div>
-              <div className="col-span-2"><DetailItem label="Mô tả" value={detail.description || "—"} /></div>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
-              <button type="button" onClick={() => setDetail(null)} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5]">Đóng</button>
-            </div>
-          </section>
-        </div>
-      )}
+      {detail && <FundTransactionViewDialog transaction={detail} onClose={() => setDetail(null)} />}
       {editTarget && (
         editTarget.kind === "Chuyển quỹ" ? (
           <FundTransferDialog
