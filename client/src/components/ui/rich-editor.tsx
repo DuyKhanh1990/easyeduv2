@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import { Extension, Node, mergeAttributes, type Editor } from "@tiptap/core";
+import { Extension, Node, getMarkRange, mergeAttributes, type Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -28,6 +28,9 @@ import { CellSelection } from "@tiptap/pm/tables";
 import {
   Popover, PopoverContent, PopoverTrigger,
 } from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 
 const VideoExtension = Node.create({
   name: "video",
@@ -313,7 +316,13 @@ export interface RichEditorProps {
 
 export function RichEditor({ value, onChange, editorRef, placeholder, minHeight = "72px", maxHeight, enableTable = true }: RichEditorProps) {
   const { toast } = useToast();
+  const linkFieldId = useId();
   const [isUploading, setIsUploading] = useState(false);
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkText, setLinkText] = useState("");
+  const [linkSelectionMode, setLinkSelectionMode] = useState<"selected" | "insert">("insert");
+  const pendingLinkSelection = useRef<{ from: number; to: number } | null>(null);
   const [colorOpen, setColorOpen] = useState(false);
   const [highlightOpen, setHighlightOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
@@ -471,16 +480,61 @@ export function RichEditor({ value, onChange, editorRef, placeholder, minHeight 
 
   const handleLink = useCallback(() => {
     if (!editor) return;
-    const previousUrl = editor.getAttributes("link").href ?? "";
-    const url = window.prompt("Dán link cần gắn:", previousUrl);
-    if (url === null) return;
-    if (!url.trim()) {
-      editor.chain().focus().unsetLink().run();
+    const { selection } = editor.state;
+    const activeLinkRange = selection.empty && editor.isActive("link")
+      ? getMarkRange(selection.$from, editor.schema.marks.link)
+      : undefined;
+    const from = activeLinkRange?.from ?? selection.from;
+    const to = activeLinkRange?.to ?? selection.to;
+    const selectedText = from < to ? editor.state.doc.textBetween(from, to, " ") : "";
+
+    pendingLinkSelection.current = { from, to };
+    setLinkSelectionMode(selectedText ? "selected" : "insert");
+    setLinkText(selectedText);
+    setLinkUrl(editor.getAttributes("link").href ?? "");
+    setLinkDialogOpen(true);
+  }, [editor]);
+
+  const handleSaveLink = useCallback((event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editor || !pendingLinkSelection.current) return;
+
+    const { from, to } = pendingLinkSelection.current;
+    const trimmedUrl = linkUrl.trim();
+    if (!trimmedUrl) {
+      if (from < to) {
+        editor.chain().focus().setTextSelection({ from, to }).unsetLink().run();
+        setLinkDialogOpen(false);
+        return;
+      }
+      toast({ title: "Vui lòng nhập đường dẫn liên kết", variant: "destructive" });
       return;
     }
-    const normalized = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
-    editor.chain().focus().setLink({ href: normalized, target: "_blank", rel: "noopener noreferrer" }).run();
-  }, [editor]);
+
+    const label = linkText.trim();
+    if (linkSelectionMode === "insert" && !label) {
+      toast({ title: "Vui lòng nhập tên hiển thị cho liên kết", variant: "destructive" });
+      return;
+    }
+
+    const href = /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
+    const attributes = { href, target: "_blank", rel: "noopener noreferrer" };
+    if (linkSelectionMode === "selected") {
+      editor.chain().focus().setTextSelection({ from, to }).setLink(attributes).run();
+    } else {
+      editor
+        .chain()
+        .focus()
+        .setTextSelection(from)
+        .insertContent({
+          type: "text",
+          text: label,
+          marks: [{ type: "link", attrs: attributes }],
+        })
+        .run();
+    }
+    setLinkDialogOpen(false);
+  }, [editor, linkSelectionMode, linkText, linkUrl, toast]);
 
   if (!editor) return null;
 
@@ -777,6 +831,60 @@ export function RichEditor({ value, onChange, editorRef, placeholder, minHeight 
         )}
         <EditorContent editor={editor} />
       </div>
+      <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {linkSelectionMode === "selected" ? "Gắn link cho đoạn chữ đã chọn" : "Chèn liên kết"}
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.stopPropagation();
+              handleSaveLink(event);
+            }}
+            className="space-y-4"
+          >
+            {linkSelectionMode === "selected" ? (
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Đoạn chữ</p>
+                <p className="max-h-20 overflow-y-auto rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground break-words">
+                  {linkText}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor={`${linkFieldId}-text`} className="text-sm font-medium">Tên hiển thị</label>
+                <Input
+                  id={`${linkFieldId}-text`}
+                  value={linkText}
+                  onChange={(event) => setLinkText(event.target.value)}
+                  placeholder="Ví dụ: Xem tài liệu"
+                  autoFocus
+                />
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <label htmlFor={`${linkFieldId}-url`} className="text-sm font-medium">Đường dẫn</label>
+              <Input
+                id={`${linkFieldId}-url`}
+                value={linkUrl}
+                onChange={(event) => setLinkUrl(event.target.value)}
+                placeholder="https://..."
+                autoFocus={linkSelectionMode === "selected"}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setLinkDialogOpen(false)}>
+                Hủy
+              </Button>
+              <Button type="submit">
+                {linkSelectionMode === "selected" && linkUrl ? "Cập nhật link" : "Chèn link"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
