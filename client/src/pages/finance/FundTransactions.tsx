@@ -28,6 +28,7 @@ import {
   FundTransactionFilterDrawer,
   type FundTransactionFilters,
 } from "@/components/finance/FundTransactionFilterDrawer";
+import { FundTransactionAuditTab } from "./components/FundTransactionAuditTab";
 import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
@@ -83,6 +84,7 @@ export default function FundTransactions() {
     queryKey: ["/api/finance/fund-transactions"],
   });
   const [statusTab, setStatusTab] = useState<"Tất cả" | FundStatus>("Tất cả");
+  const [pageTab, setPageTab] = useState<"transactions" | "audit">("transactions");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<FundTransactionFilters>({ locationId: "", kind: "", fundId: "" });
   const [draftFilters, setDraftFilters] = useState<FundTransactionFilters>({ locationId: "", kind: "", fundId: "" });
@@ -217,8 +219,28 @@ export default function FundTransactions() {
                   Theo dõi phiếu thu, chi theo quỹ và cơ sở.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center rounded-md border border-[#d9dce1] bg-white p-0.5" role="tablist" aria-label="Giao dịch quỹ">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pageTab === "transactions"}
+                    onClick={() => setPageTab("transactions")}
+                    className={`h-7 rounded px-3 text-xs font-semibold ${pageTab === "transactions" ? "bg-[#3e54a0] text-white" : "text-[#5b6574] hover:bg-[#f1f2f4]"}`}
+                  >
+                    Giao dịch
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pageTab === "audit"}
+                    onClick={() => setPageTab("audit")}
+                    className={`h-7 rounded px-3 text-xs font-semibold ${pageTab === "audit" ? "bg-[#3e54a0] text-white" : "text-[#5b6574] hover:bg-[#f1f2f4]"}`}
+                  >
+                    Nhật ký
+                  </button>
+                </div>
+                {pageTab === "transactions" && <button
                   type="button"
                   onClick={() => setShowCreate(true)}
                   className="inline-flex h-8 items-center gap-1.5 rounded bg-[#3e54a0] px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#304487] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7283c1]"
@@ -226,10 +248,10 @@ export default function FundTransactions() {
                   <Plus className="h-3.5 w-3.5" />
                   Thêm mới
                   <ChevronDown className="h-3 w-3 opacity-80" />
-                </button>
+                </button>}
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {pageTab === "transactions" && <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5" role="tablist" aria-label="Lọc theo trạng thái">
                 {(["Tất cả", "Chờ xác nhận", "Đã xác nhận"] as const).map((tab) => {
                   const active = statusTab === tab;
@@ -275,9 +297,11 @@ export default function FundTransactions() {
                   )}
                 </button>
               </div>
-            </div>
+            </div>}
           </header>
 
+          {pageTab === "transactions" ? (
+            <>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e6e7e9] px-4 py-2.5 sm:px-5">
             <label className="flex h-8 w-full max-w-[280px] items-center gap-2 rounded-full border border-[#d9dce1] bg-white px-3 text-[#828b98] focus-within:border-[#8c9ac7]">
               <Search className="h-3.5 w-3.5 shrink-0" />
@@ -438,6 +462,10 @@ export default function FundTransactions() {
               </div>
             </div>
           </footer>
+            </>
+          ) : (
+            <FundTransactionAuditTab />
+          )}
         </section>
       </div>
 

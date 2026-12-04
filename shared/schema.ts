@@ -1603,6 +1603,30 @@ export const insertFinanceFundTransactionSchema = createInsertSchema(financeFund
 export type FinanceFundTransaction = typeof financeFundTransactions.$inferSelect;
 export type InsertFinanceFundTransaction = z.infer<typeof insertFinanceFundTransactionSchema>;
 
+export const financeFundTransactionAuditLogs = pgTable("finance_fund_transaction_audit_logs", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  transactionId: uuid("transaction_id").notNull(),
+  voucherCode: varchar("voucher_code", { length: 50 }),
+  action: varchar("action", { length: 30 }).notNull(), // created | updated | deleted
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  locationId: uuid("location_id").references(() => locations.id, { onDelete: "set null" }),
+  oldContent: jsonb("old_content"),
+  newContent: jsonb("new_content"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  transactionIdx: index("finance_fund_transaction_audit_transaction_idx").on(table.transactionId),
+  createdAtIdx: index("finance_fund_transaction_audit_created_at_idx").on(table.createdAt),
+  locationCreatedAtIdx: index("finance_fund_transaction_audit_location_created_at_idx")
+    .on(table.locationId, table.createdAt),
+}));
+
+export const insertFinanceFundTransactionAuditLogSchema = createInsertSchema(financeFundTransactionAuditLogs).omit({
+  id: true,
+  createdAt: true,
+});
+export type FinanceFundTransactionAuditLog = typeof financeFundTransactionAuditLogs.$inferSelect;
+export type InsertFinanceFundTransactionAuditLog = z.infer<typeof insertFinanceFundTransactionAuditLogSchema>;
+
 // ==========================================
 // FINANCE - VOUCHERS
 // ==========================================

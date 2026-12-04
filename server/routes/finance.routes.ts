@@ -32,6 +32,7 @@ import {
   courseFeePackages,
   financeFunds,
   financeFundTransactions,
+  financeFundTransactionAuditLogs,
   locations,
   users,
 } from "@shared/schema";
@@ -78,6 +79,24 @@ const STATUS_LABEL: Record<string, string> = {
 
 const isPaidInvoiceStatus = (status: string | null | undefined): boolean =>
   status === "paid" || status === "confirmed";
+
+function getFundTransactionAuditSnapshot(transaction: typeof financeFundTransactions.$inferSelect) {
+  return {
+    voucherCode: transaction.voucherCode,
+    invoiceCode: transaction.invoiceCode,
+    invoiceId: transaction.invoiceId,
+    invoiceScheduleId: transaction.invoiceScheduleId,
+    locationId: transaction.locationId,
+    fundId: transaction.fundId,
+    kind: transaction.kind,
+    title: transaction.title,
+    amount: transaction.amount,
+    status: transaction.status,
+    recipientName: transaction.recipientName,
+    description: transaction.description,
+    createdAt: transaction.createdAt,
+  };
+}
 
 const TUITION_REFUND_CATEGORY = "Hoàn học phí";
 
@@ -653,6 +672,87 @@ export function registerFinanceRoutes(app: Express): void {
     }
   });
 
+  app.get("/api/finance/fund-transactions/audit-logs", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      const canConfirmInvoices = await canSetInvoiceStatus(req, "confirmed");
+      if (!req.isSuperAdmin && !permissions.canView && !permissions.canViewAll && !canConfirmInvoices) {
+        return res.status(403).json({ message: "Bạn không có quyền xem nhật ký giao dịch quỹ." });
+      }
+
+      const parsed = z.object({
+        page: z.coerce.number().int().min(1).default(1),
+        pageSize: z.coerce.number().int().min(1).max(100).default(20),
+        search: z.string().trim().max(200).optional(),
+        action: z.enum(["created", "updated", "deleted"]).optional(),
+      }).safeParse(req.query);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Bộ lọc nhật ký không hợp lệ." });
+      }
+
+      const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
+      if (!req.isSuperAdmin && allowedLocationIds.length === 0) {
+        return res.json({ events: [], total: 0, page: parsed.data.page, pageSize: parsed.data.pageSize });
+      }
+
+      const conditions: any[] = [];
+      if (!req.isSuperAdmin) {
+        conditions.push(inArray(financeFundTransactionAuditLogs.locationId, allowedLocationIds));
+      }
+      if (parsed.data.action) {
+        conditions.push(eq(financeFundTransactionAuditLogs.action, parsed.data.action));
+      }
+      if (parsed.data.search) {
+        const pattern = `%${parsed.data.search}%`;
+        conditions.push(or(
+          ilike(financeFundTransactionAuditLogs.voucherCode, pattern),
+          ilike(financeFundTransactionAuditLogs.action, pattern),
+          ilike(staff.fullName, pattern),
+          ilike(users.username, pattern),
+          sql`${financeFundTransactionAuditLogs.oldContent}::text ILIKE ${pattern}`,
+          sql`${financeFundTransactionAuditLogs.newContent}::text ILIKE ${pattern}`,
+        ));
+      }
+      const where = conditions.length ? and(...conditions) : undefined;
+      const offset = (parsed.data.page - 1) * parsed.data.pageSize;
+      const [rows, countRows] = await Promise.all([
+        db.select({
+          id: financeFundTransactionAuditLogs.id,
+          transactionId: financeFundTransactionAuditLogs.transactionId,
+          voucherCode: financeFundTransactionAuditLogs.voucherCode,
+          action: financeFundTransactionAuditLogs.action,
+          userName: sql<string | null>`COALESCE(${staff.fullName}, ${users.username})`,
+          locationName: locations.name,
+          oldContent: financeFundTransactionAuditLogs.oldContent,
+          newContent: financeFundTransactionAuditLogs.newContent,
+          createdAt: financeFundTransactionAuditLogs.createdAt,
+        }).from(financeFundTransactionAuditLogs)
+          .leftJoin(staff, eq(staff.userId, financeFundTransactionAuditLogs.userId))
+          .leftJoin(users, eq(users.id, financeFundTransactionAuditLogs.userId))
+          .leftJoin(locations, eq(locations.id, financeFundTransactionAuditLogs.locationId))
+          .where(where)
+          .orderBy(desc(financeFundTransactionAuditLogs.createdAt))
+          .limit(parsed.data.pageSize)
+          .offset(offset),
+        db.select({
+          total: sql<number>`count(*)::int`,
+        }).from(financeFundTransactionAuditLogs)
+          .leftJoin(staff, eq(staff.userId, financeFundTransactionAuditLogs.userId))
+          .leftJoin(users, eq(users.id, financeFundTransactionAuditLogs.userId))
+          .where(where),
+      ]);
+
+      return res.json({
+        events: rows,
+        total: Number(countRows[0]?.total ?? 0),
+        page: parsed.data.page,
+        pageSize: parsed.data.pageSize,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ message: err.message ?? "Không tải được nhật ký giao dịch quỹ." });
+    }
+  });
+
   app.get("/api/finance/fund-transactions/eligible-invoices", async (req, res) => {
     try {
       const permissions = await getFundPermissions(req);
@@ -906,16 +1006,7 @@ export function registerFinanceRoutes(app: Express): void {
       };
 
       const updated = await db.transaction(async (tx) => {
-        const [existing] = await tx.select({
-          id: financeFundTransactions.id,
-          locationId: financeFundTransactions.locationId,
-          voucherCode: financeFundTransactions.voucherCode,
-          fundId: financeFundTransactions.fundId,
-          invoiceId: financeFundTransactions.invoiceId,
-          invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
-          kind: financeFundTransactions.kind,
-          status: financeFundTransactions.status,
-        }).from(financeFundTransactions)
+        const [existing] = await tx.select().from(financeFundTransactions)
           .where(eq(financeFundTransactions.id, req.params.id))
           .for("update")
           .limit(1);
@@ -1084,6 +1175,15 @@ export function registerFinanceRoutes(app: Express): void {
           eq(financeFundTransactions.status, "pending"),
         )).returning();
         if (!saved) fail(409, "Phiếu quỹ đã thay đổi; vui lòng tải lại trang.");
+        await tx.insert(financeFundTransactionAuditLogs).values({
+          transactionId: saved.id,
+          voucherCode: saved.voucherCode,
+          action: "updated",
+          userId,
+          locationId: saved.locationId,
+          oldContent: getFundTransactionAuditSnapshot(existing),
+          newContent: getFundTransactionAuditSnapshot(saved),
+        });
         return saved;
       });
       res.json(updated);
@@ -1107,14 +1207,7 @@ export function registerFinanceRoutes(app: Express): void {
         throw error;
       };
       await db.transaction(async (tx) => {
-        const [existing] = await tx.select({
-          id: financeFundTransactions.id,
-          locationId: financeFundTransactions.locationId,
-          fundId: financeFundTransactions.fundId,
-          invoiceId: financeFundTransactions.invoiceId,
-          invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
-          status: financeFundTransactions.status,
-        }).from(financeFundTransactions)
+        const [existing] = await tx.select().from(financeFundTransactions)
           .where(eq(financeFundTransactions.id, req.params.id))
           .for("update")
           .limit(1);
@@ -1154,6 +1247,15 @@ export function registerFinanceRoutes(app: Express): void {
           eq(financeFundTransactions.status, "pending"),
         )).returning({ id: financeFundTransactions.id });
         if (!deleted) fail(409, "Phiếu quỹ đã thay đổi; vui lòng tải lại trang.");
+        await tx.insert(financeFundTransactionAuditLogs).values({
+          transactionId: existing.id,
+          voucherCode: existing.voucherCode,
+          action: "deleted",
+          userId: (req as any).user?.id ?? null,
+          locationId: existing.locationId,
+          oldContent: getFundTransactionAuditSnapshot(existing),
+          newContent: null,
+        });
       });
       res.status(204).send();
     } catch (err: any) {
@@ -1171,11 +1273,7 @@ export function registerFinanceRoutes(app: Express): void {
       if (!req.isSuperAdmin && !permissions.canEdit && !canConfirmInvoices) {
         return res.status(403).json({ message: "Bạn không có quyền xác nhận giao dịch quỹ." });
       }
-      const [transaction] = await db.select({
-        id: financeFundTransactions.id,
-        locationId: financeFundTransactions.locationId,
-        status: financeFundTransactions.status,
-      }).from(financeFundTransactions)
+      const [transaction] = await db.select().from(financeFundTransactions)
         .where(eq(financeFundTransactions.id, req.params.id))
         .limit(1);
       if (!transaction) return res.status(404).json({ message: "Không tìm thấy giao dịch quỹ." });
@@ -1194,6 +1292,21 @@ export function registerFinanceRoutes(app: Express): void {
         eq(financeFundTransactions.id, transaction.id),
         eq(financeFundTransactions.status, "pending"),
       )).returning();
+      if (updated) {
+        try {
+          await db.insert(financeFundTransactionAuditLogs).values({
+            transactionId: updated.id,
+            voucherCode: updated.voucherCode,
+            action: "updated",
+            userId,
+            locationId: updated.locationId,
+            oldContent: getFundTransactionAuditSnapshot(transaction),
+            newContent: getFundTransactionAuditSnapshot(updated),
+          });
+        } catch (auditError: any) {
+          console.error("[FundTransactionAudit] confirm log failed:", auditError?.message ?? auditError);
+        }
+      }
       res.json(updated ?? transaction);
     } catch (err: any) {
       res.status(500).json({ message: err.message ?? "Không thể xác nhận giao dịch quỹ." });
@@ -2909,18 +3022,13 @@ export function registerFinanceRoutes(app: Express): void {
         const kind = invoice.type === "Thu" ? "Nhập quỹ" : "Xuất quỹ";
         const installmentLabel = scheduleBefore.label?.trim() || scheduleBefore.code?.trim() || "đợt thanh toán";
         const title = `${kind} từ hóa đơn phiếu ${invoice.type === "Thu" ? "thu" : "chi"}: ${invoiceCode} - ${installmentLabel}`;
-        const [existingFundTransaction] = await db.select({
-          id: financeFundTransactions.id,
-          status: financeFundTransactions.status,
-          fundId: financeFundTransactions.fundId,
-          voucherCode: financeFundTransactions.voucherCode,
-        }).from(financeFundTransactions)
+        const [existingFundTransaction] = await db.select().from(financeFundTransactions)
           .where(eq(financeFundTransactions.invoiceScheduleId, scheduleBefore.id))
           .limit(1);
         if (existingFundTransaction?.status !== "confirmed") {
           const voucherCode = existingFundTransaction?.voucherCode?.trim()
             || await getNextLocationCode(invoice.locationId, getFundTransactionPrefix(kind), undefined, 2);
-          await db.insert(financeFundTransactions).values({
+          const [savedFundTransaction] = await db.insert(financeFundTransactions).values({
             fundId: selectedFundId,
             locationId: invoice.locationId,
             invoiceId: invoice.id,
@@ -2947,7 +3055,24 @@ export function registerFinanceRoutes(app: Express): void {
               updatedBy: userId ?? null,
               updatedAt: new Date(),
             },
-          });
+          }).returning();
+          if (savedFundTransaction) {
+            try {
+              await db.insert(financeFundTransactionAuditLogs).values({
+                transactionId: savedFundTransaction.id,
+                voucherCode: savedFundTransaction.voucherCode,
+                action: existingFundTransaction ? "updated" : "created",
+                userId: userId ?? null,
+                locationId: savedFundTransaction.locationId,
+                oldContent: existingFundTransaction
+                  ? getFundTransactionAuditSnapshot(existingFundTransaction)
+                  : null,
+                newContent: getFundTransactionAuditSnapshot(savedFundTransaction),
+              });
+            } catch (auditError: any) {
+              console.error("[FundTransactionAudit] invoice schedule log failed:", auditError?.message ?? auditError);
+            }
+          }
         }
       }
 
@@ -3360,9 +3485,7 @@ export function registerFinanceRoutes(app: Express): void {
         const invoiceCode = updated.code?.trim() || updated.id.slice(0, 8).toUpperCase();
         const kind = updated.type === "Thu" ? "Nhập quỹ" : "Xuất quỹ";
         const title = `${kind} từ hóa đơn phiếu ${updated.type === "Thu" ? "thu" : "chi"}: ${invoiceCode}`;
-        const [existingFundTransaction] = await db.select({
-          voucherCode: financeFundTransactions.voucherCode,
-        }).from(financeFundTransactions)
+        const [existingFundTransaction] = await db.select().from(financeFundTransactions)
           .where(and(
             eq(financeFundTransactions.invoiceId, updated.id),
             isNull(financeFundTransactions.invoiceScheduleId),
@@ -3370,7 +3493,7 @@ export function registerFinanceRoutes(app: Express): void {
           .limit(1);
         const voucherCode = existingFundTransaction?.voucherCode?.trim()
           || await getNextLocationCode(updated.locationId, getFundTransactionPrefix(kind), undefined, 2);
-        await db.insert(financeFundTransactions).values({
+        const [savedFundTransaction] = await db.insert(financeFundTransactions).values({
           fundId: selectedFundId,
           locationId: updated.locationId,
           invoiceId: updated.id,
@@ -3396,7 +3519,24 @@ export function registerFinanceRoutes(app: Express): void {
             updatedBy: userId ?? null,
             updatedAt: new Date(),
           },
-        });
+        }).returning();
+        if (savedFundTransaction) {
+          try {
+            await db.insert(financeFundTransactionAuditLogs).values({
+              transactionId: savedFundTransaction.id,
+              voucherCode: savedFundTransaction.voucherCode,
+              action: existingFundTransaction ? "updated" : "created",
+              userId: userId ?? null,
+              locationId: savedFundTransaction.locationId,
+              oldContent: existingFundTransaction
+                ? getFundTransactionAuditSnapshot(existingFundTransaction)
+                : null,
+              newContent: getFundTransactionAuditSnapshot(savedFundTransaction),
+            });
+          } catch (auditError: any) {
+            console.error("[FundTransactionAudit] invoice log failed:", auditError?.message ?? auditError);
+          }
+        }
       }
 
       if (before && before.status !== status) {
