@@ -29,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { useLocations } from "@/hooks/use-locations";
+import { useAuth } from "@/hooks/use-auth";
 import { FundTransactionDateRangePicker } from "@/components/finance/FundTransactionDateRangePicker";
 import {
   FundTransactionFilterDrawer,
@@ -39,6 +40,7 @@ import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
 type FundKind = "Nhập quỹ" | "Xuất quỹ" | "Chuyển quỹ";
+type FundEntryKind = Exclude<FundKind, "Chuyển quỹ">;
 type BulkFundAction = "pending" | "confirmed" | "delete";
 
 type BulkFundActionResult = {
@@ -112,7 +114,7 @@ export default function FundTransactions() {
   const [selectedTransactionIds, setSelectedTransactionIds] = useState<string[]>([]);
   const [isBulkActionMenuOpen, setIsBulkActionMenuOpen] = useState(false);
   const selectAllRef = useRef<HTMLInputElement>(null);
-  const [showCreate, setShowCreate] = useState(false);
+  const [createKind, setCreateKind] = useState<FundEntryKind | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const confirmMutation = useMutation({
@@ -182,6 +184,24 @@ export default function FundTransactions() {
     },
     onError: (error: Error) => toast({
       title: "Không thể cập nhật phiếu quỹ",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+  const createMutation = useMutation({
+    mutationFn: (data: FundTransactionFormData & { kind: FundEntryKind }) =>
+      apiRequest("POST", "/api/finance/fund-transactions", data),
+    onSuccess: (_data, variables) => {
+      setCreateKind(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
+      queryClient.invalidateQueries({
+        predicate: query => String(query.queryKey[0] ?? "").startsWith("/api/finance/fund-transactions/audit-logs"),
+      });
+      toast({ title: variables.kind === "Nhập quỹ" ? "Đã tạo phiếu nhập quỹ" : "Đã tạo phiếu xuất quỹ" });
+    },
+    onError: (error: Error) => toast({
+      title: "Không thể tạo phiếu quỹ",
       description: error.message,
       variant: "destructive",
     }),
@@ -348,15 +368,31 @@ export default function FundTransactions() {
                     Nhật ký
                   </button>
                 </div>
-                {pageTab === "transactions" && <button
-                  type="button"
-                  onClick={() => setShowCreate(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded bg-[#3e54a0] px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#304487] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7283c1]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Thêm mới
-                  <ChevronDown className="h-3 w-3 opacity-80" />
-                </button>}
+                {pageTab === "transactions" && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="inline-flex h-8 items-center gap-1.5 rounded bg-[#3e54a0] px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#304487] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7283c1]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Thêm mới
+                        <ChevronDown className="h-3 w-3 opacity-80" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuItem onSelect={() => setCreateKind("Nhập quỹ")} className="cursor-pointer text-xs">
+                        Phiếu Nhập quỹ
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setCreateKind("Xuất quỹ")} className="cursor-pointer text-xs">
+                        Phiếu Xuất quỹ
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled className="text-xs">
+                        Phiếu Chuyển quỹ
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
             </div>
             {pageTab === "transactions" && <div className="flex flex-wrap items-center justify-between gap-2">
@@ -681,53 +717,50 @@ export default function FundTransactions() {
         onClose={() => setShowFilters(false)}
       />
 
-      {(detail || showCreate) && (
-        <div className="fund-transactions-page fixed inset-0 z-[100] flex items-center justify-center bg-[#1e2838]/35 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) { setDetail(null); setShowCreate(false); } }}>
-          <section role="dialog" aria-modal="true" aria-label={detail ? "Chi tiết giao dịch" : "Thêm giao dịch"} className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
+      {detail && (
+        <div className="fund-transactions-page fixed inset-0 z-[100] flex items-center justify-center bg-[#1e2838]/35 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
+          <section role="dialog" aria-modal="true" aria-label="Chi tiết giao dịch" className="w-full max-w-lg overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]">
             <div className="flex items-start justify-between border-b border-[#e7e8e9] px-5 py-4">
               <div>
-                <h2 className="text-base font-bold text-[#2d394c]">{detail ? `Phiếu ${detail.voucherCode} · ${detail.kind}` : "Tạo phiếu thu / chi"}</h2>
-                <p className="mt-1 text-xs text-[#78818d]">{detail ? "Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn." : "Tạo phiếu thủ công sẽ được bổ sung sau."}</p>
+                <h2 className="text-base font-bold text-[#2d394c]">{`Phiếu ${detail.voucherCode} · ${detail.kind}`}</h2>
+                <p className="mt-1 text-xs text-[#78818d]">Giao dịch quỹ có trạng thái riêng, không đổi trạng thái hóa đơn.</p>
               </div>
-              <button type="button" aria-label="Đóng" onClick={() => { setDetail(null); setShowCreate(false); }} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
+              <button type="button" aria-label="Đóng" onClick={() => setDetail(null)} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]"><X className="h-4 w-4" /></button>
             </div>
-            {detail ? (
-              <div className="grid grid-cols-2 gap-x-5 gap-y-4 px-5 py-5">
-                <DetailItem label="Quỹ" value={detail.fund} />
-                <DetailItem label="Cơ sở" value={detail.branch} />
-                <DetailItem label="Số tiền" value={money(detail.amount)} />
-                <DetailItem label="Trạng thái" value={detail.status} />
-                <DetailItem label="Ngày tạo" value={formatTransactionDate(detail.date)} />
-                <DetailItem label="Người tạo" value={detail.creator} />
-                <DetailItem label="Hóa đơn liên quan" value={detail.invoiceLabel || "—"} />
-                <DetailItem label="Tên người nhận nộp" value={detail.recipientName || "—"} />
-                <div className="col-span-2"><DetailItem label="Tiêu đề" value={detail.title} /></div>
-                <div className="col-span-2"><DetailItem label="Mô tả" value={detail.description || "—"} /></div>
-              </div>
-            ) : (
-              <div className="space-y-4 px-5 py-5">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Loại phiếu<select disabled className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs text-[#818894]"><option>Chọn loại phiếu</option></select></label>
-                  <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Quỹ<select disabled className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs text-[#818894]"><option>Chọn quỹ</option></select></label>
-                  <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Số tiền<input disabled placeholder="Nhập số tiền" className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs placeholder:text-[#a0a5ad]" /></label>
-                  <label className="space-y-1.5 text-xs font-medium text-[#626c7a]">Cơ sở<select disabled className="h-9 w-full rounded border border-[#dfe1e4] bg-[#f6f6f4] px-2.5 text-xs text-[#818894]"><option>Chọn cơ sở</option></select></label>
-                </div>
-                <p className="rounded-md border border-[#eedca7] bg-[#fff9e8] px-3 py-2.5 text-xs leading-5 text-[#806a39]">Hiện tại trang chỉ hiển thị phiếu được tạo từ hóa đơn; chưa hỗ trợ tạo phiếu thủ công.</p>
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-x-5 gap-y-4 px-5 py-5">
+              <DetailItem label="Quỹ" value={detail.fund} />
+              <DetailItem label="Cơ sở" value={detail.branch} />
+              <DetailItem label="Số tiền" value={money(detail.amount)} />
+              <DetailItem label="Trạng thái" value={detail.status} />
+              <DetailItem label="Ngày tạo" value={formatTransactionDate(detail.date)} />
+              <DetailItem label="Người tạo" value={detail.creator} />
+              <DetailItem label="Hóa đơn liên quan" value={detail.invoiceLabel || "—"} />
+              <DetailItem label="Tên người nhận nộp" value={detail.recipientName || "—"} />
+              <div className="col-span-2"><DetailItem label="Tiêu đề" value={detail.title} /></div>
+              <div className="col-span-2"><DetailItem label="Mô tả" value={detail.description || "—"} /></div>
+            </div>
             <div className="flex justify-end gap-2 border-t border-[#e7e8e9] bg-[#fbfbf9] px-5 py-3">
-              <button type="button" onClick={() => { setDetail(null); setShowCreate(false); }} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5]">Đóng</button>
-              {!detail && <button type="button" disabled className="h-8 cursor-not-allowed rounded bg-[#aeb6d0] px-3.5 text-xs font-semibold text-white">Chưa khả dụng</button>}
+              <button type="button" onClick={() => setDetail(null)} className="h-8 rounded border border-[#d9dce1] bg-white px-3.5 text-xs font-semibold text-[#556071] hover:bg-[#f5f5f5]">Đóng</button>
             </div>
           </section>
         </div>
       )}
       {editTarget && (
-        <EditFundTransactionDialog
+        <FundTransactionDialog
           transaction={editTarget}
+          kind={editTarget.kind === "Xuất quỹ" ? "Xuất quỹ" : "Nhập quỹ"}
           isPending={updateMutation.isPending}
           onClose={() => setEditTarget(null)}
           onSave={data => updateMutation.mutate({ id: editTarget.id, data })}
+        />
+      )}
+      {createKind && (
+        <FundTransactionDialog
+          transaction={null}
+          kind={createKind}
+          isPending={createMutation.isPending}
+          onClose={() => setCreateKind(null)}
+          onSave={data => createMutation.mutate({ ...data, kind: createKind })}
         />
       )}
       {deleteTarget && (
@@ -906,6 +939,7 @@ type FundOption = {
 
 type StaffOption = {
   id: string;
+  userId: string;
   code?: string | null;
   fullName?: string | null;
 };
@@ -922,42 +956,50 @@ type FundInvoiceOption = {
   label: string;
 };
 
-function EditFundTransactionDialog({
+function FundTransactionDialog({
   transaction,
+  kind,
   isPending,
   onClose,
   onSave,
 }: {
-  transaction: Transaction;
+  transaction: Transaction | null;
+  kind: FundEntryKind;
   isPending: boolean;
   onClose: () => void;
   onSave: (data: FundTransactionFormData) => void;
 }) {
   const { data: locations = [] } = useLocations();
-  const [locationId, setLocationId] = useState(transaction.locationId);
-  const [fundId, setFundId] = useState(transaction.fundId);
-  const [title, setTitle] = useState(transaction.title);
+  const { data: currentUser } = useAuth();
+  const [locationId, setLocationId] = useState(transaction?.locationId ?? "");
+  const [fundId, setFundId] = useState(transaction?.fundId ?? "");
+  const [title, setTitle] = useState(transaction?.title ?? "");
   const [invoiceRef, setInvoiceRef] = useState(
-    getFundInvoiceRef(transaction.invoiceId, transaction.invoiceScheduleId),
+    getFundInvoiceRef(transaction?.invoiceId ?? null, transaction?.invoiceScheduleId ?? null),
   );
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [selectedInvoiceOption, setSelectedInvoiceOption] = useState<FundInvoiceOption | null>(null);
-  const [recipientName, setRecipientName] = useState(transaction.recipientName || transaction.creator || "");
-  const [description, setDescription] = useState(transaction.description ?? "");
-  const [createdAt, setCreatedAt] = useState(toBangkokDateInput(transaction.date));
+  const [recipientName, setRecipientName] = useState(transaction?.recipientName || transaction?.creator || "");
+  const recipientManuallyEdited = useRef(Boolean(transaction));
+  const [description, setDescription] = useState(transaction?.description ?? "");
+  const [createdAt, setCreatedAt] = useState(
+    transaction ? toBangkokDateInput(transaction.date) : toBangkokDateInput(new Date().toISOString()),
+  );
   const [status, setStatus] = useState<"pending" | "confirmed">(
-    transaction.status === "Đã xác nhận" ? "confirmed" : "pending",
+    transaction?.status === "Đã xác nhận" ? "confirmed" : "pending",
   );
 
   const { data: funds = [], isLoading: fundsLoading } = useQuery<FundOption[]>({
     queryKey: ["/api/finance/funds"],
   });
   const { data: staff = [] } = useQuery<StaffOption[]>({
-    queryKey: [locationId ? `/api/staff?locationId=${locationId}&minimal=true` : "/api/staff?minimal=true"],
+    queryKey: [locationId
+      ? `/api/staff?locationId=${locationId}&minimal=true&includeCurrentUser=true`
+      : "/api/staff?minimal=true&includeCurrentUser=true"],
     enabled: Boolean(locationId),
   });
   const invoiceOptionsPath = locationId
-    ? `/api/finance/fund-transactions/eligible-invoices?locationId=${encodeURIComponent(locationId)}&kind=${encodeURIComponent(transaction.kind)}&transactionId=${encodeURIComponent(transaction.id)}&search=${encodeURIComponent(invoiceSearch)}`
+    ? `/api/finance/fund-transactions/eligible-invoices?locationId=${encodeURIComponent(locationId)}&kind=${encodeURIComponent(kind)}${transaction ? `&transactionId=${encodeURIComponent(transaction.id)}` : ""}&search=${encodeURIComponent(invoiceSearch)}`
     : "/api/finance/fund-transactions/eligible-invoices";
   const { data: invoiceOptions = [], isLoading: invoicesLoading } = useQuery<FundInvoiceOption[]>({
     queryKey: [invoiceOptionsPath],
@@ -965,8 +1007,8 @@ function EditFundTransactionDialog({
   });
 
   const availableFunds = useMemo(
-    () => funds.filter(fund => fund.locationId === locationId && (fund.isActive || fund.id === transaction.fundId)),
-    [funds, locationId, transaction.fundId],
+    () => funds.filter(fund => fund.locationId === locationId && (fund.isActive || fund.id === transaction?.fundId)),
+    [funds, locationId, transaction?.fundId],
   );
   const selectedInvoice = invoiceOptions.find(option => option.value === invoiceRef) ?? selectedInvoiceOption;
   const visibleInvoiceOptions = selectedInvoice && !invoiceOptions.some(option => option.value === selectedInvoice.value)
@@ -983,6 +1025,13 @@ function EditFundTransactionDialog({
       setFundId(availableFunds[0].id);
     }
   }, [availableFunds, fundId]);
+
+  useEffect(() => {
+    if (!transaction && !recipientManuallyEdited.current) {
+      const creatorStaff = staff.find(person => person.userId === currentUser?.id);
+      setRecipientName(creatorStaff?.fullName || currentUser?.username || "");
+    }
+  }, [currentUser?.id, currentUser?.username, recipientManuallyEdited, staff, transaction]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1014,24 +1063,26 @@ function EditFundTransactionDialog({
       <form
         role="dialog"
         aria-modal="true"
-        aria-label={`Cập nhật phiếu ${transaction.voucherCode}`}
+        aria-label={transaction ? `Cập nhật phiếu ${transaction.voucherCode}` : `Tạo phiếu ${kind.toLocaleLowerCase("vi")}`}
         onSubmit={handleSubmit}
         className="flex max-h-[94vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-[#e0e3e6] bg-[#fffefa] shadow-[0_24px_80px_rgba(25,35,50,0.22)]"
       >
         <div className="flex items-center justify-between border-b border-[#e7e8e9] px-5 py-4">
           <h2 className="text-base font-bold text-[#2d394c]">
-            Cập nhật phiếu {transaction.kind === "Nhập quỹ" ? "nhập" : "xuất"} quỹ
+            {transaction
+              ? `Cập nhật phiếu ${kind === "Nhập quỹ" ? "nhập" : "xuất"} quỹ`
+              : `Tạo phiếu ${kind === "Nhập quỹ" ? "nhập" : "xuất"} quỹ`}
           </h2>
-          <button type="button" aria-label="Đóng" onClick={onClose} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2]">
+          <button type="button" aria-label="Đóng" disabled={isPending} onClick={onClose} className="rounded p-1.5 text-[#7d8590] hover:bg-[#f0f1f2] disabled:opacity-60">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
           <div>
-            <label className={labelClass} htmlFor="fund-edit-location">Cơ sở *</label>
+            <label className={labelClass} htmlFor={`fund-entry-location-${transaction?.id ?? "new"}`}>Cơ sở *</label>
             <select
-              id="fund-edit-location"
+              id={`fund-entry-location-${transaction?.id ?? "new"}`}
               required
               value={locationId}
               onChange={event => {
@@ -1048,14 +1099,14 @@ function EditFundTransactionDialog({
             </select>
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-title">Tiêu đề *</label>
-            <input id="fund-edit-title" required maxLength={1000} value={title} onChange={event => setTitle(event.target.value)} className={inputClass} />
+            <label className={labelClass} htmlFor={`fund-entry-title-${transaction?.id ?? "new"}`}>Tiêu đề *</label>
+            <input id={`fund-entry-title-${transaction?.id ?? "new"}`} required maxLength={1000} value={title} onChange={event => setTitle(event.target.value)} className={inputClass} />
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-amount">Số tiền</label>
+            <label className={labelClass} htmlFor={`fund-entry-amount-${transaction?.id ?? "new"}`}>Số tiền</label>
             <input
-              id="fund-edit-amount"
-              value={invoiceRef ? money(selectedInvoice?.amount ?? transaction.amount) : ""}
+              id={`fund-entry-amount-${transaction?.id ?? "new"}`}
+              value={invoiceRef ? money(selectedInvoice?.amount ?? transaction?.amount ?? "") : ""}
               placeholder="Tự động lấy từ hóa đơn liên quan"
               readOnly
               aria-readonly="true"
@@ -1063,16 +1114,16 @@ function EditFundTransactionDialog({
             />
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-fund">Quỹ *</label>
-            <select id="fund-edit-fund" required value={fundId} onChange={event => setFundId(event.target.value)} className={inputClass} disabled={!locationId || fundsLoading}>
+            <label className={labelClass} htmlFor={`fund-entry-fund-${transaction?.id ?? "new"}`}>Quỹ *</label>
+            <select id={`fund-entry-fund-${transaction?.id ?? "new"}`} required value={fundId} onChange={event => setFundId(event.target.value)} className={inputClass} disabled={!locationId || fundsLoading}>
               <option value="">{fundsLoading ? "Đang tải quỹ..." : "Chọn quỹ"}</option>
               {availableFunds.map(fund => <option key={fund.id} value={fund.id}>{fund.code} - {fund.name}</option>)}
             </select>
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-invoice-search">Hóa đơn liên quan *</label>
+            <label className={labelClass} htmlFor={`fund-entry-invoice-search-${transaction?.id ?? "new"}`}>Hóa đơn liên quan *</label>
             <input
-              id="fund-edit-invoice-search"
+              id={`fund-entry-invoice-search-${transaction?.id ?? "new"}`}
               value={invoiceSearch}
               onChange={event => setInvoiceSearch(event.target.value)}
               placeholder="Tìm mã hóa đơn, tên hoặc đợt"
@@ -1081,7 +1132,7 @@ function EditFundTransactionDialog({
             />
             <select
               required
-              aria-label="Chọn hóa đơn hoặc đợt thanh toán"
+              aria-label={`Chọn hóa đơn ${kind === "Nhập quỹ" ? "thu" : "chi"} hoặc đợt thanh toán`}
               value={invoiceRef}
               onChange={event => {
                 const value = event.target.value;
@@ -1108,17 +1159,20 @@ function EditFundTransactionDialog({
             )}
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-recipient">Tên người nhận nộp</label>
+            <label className={labelClass} htmlFor={`fund-entry-recipient-${transaction?.id ?? "new"}`}>Tên người nhận nộp</label>
             <input
-              id="fund-edit-recipient"
-              list={`fund-edit-staff-${transaction.id}`}
+              id={`fund-entry-recipient-${transaction?.id ?? "new"}`}
+              list={`fund-entry-staff-${transaction?.id ?? "new"}`}
               maxLength={255}
               value={recipientName}
-              onChange={event => setRecipientName(event.target.value)}
+              onChange={event => {
+                recipientManuallyEdited.current = true;
+                setRecipientName(event.target.value);
+              }}
               placeholder="Chọn hoặc nhập tên"
               className={inputClass}
             />
-            <datalist id={`fund-edit-staff-${transaction.id}`}>
+            <datalist id={`fund-entry-staff-${transaction?.id ?? "new"}`}>
               {staff.map(person => {
                 const optionLabel = [person.code, person.fullName].filter(Boolean).join(" - ");
                 return optionLabel ? <option key={person.id} value={optionLabel} /> : null;
@@ -1126,16 +1180,16 @@ function EditFundTransactionDialog({
             </datalist>
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-description">Mô tả</label>
-            <textarea id="fund-edit-description" rows={3} maxLength={5000} value={description} onChange={event => setDescription(event.target.value)} className={`${inputClass} h-auto min-h-[76px] resize-y py-2`} />
+            <label className={labelClass} htmlFor={`fund-entry-description-${transaction?.id ?? "new"}`}>Mô tả</label>
+            <textarea id={`fund-entry-description-${transaction?.id ?? "new"}`} rows={3} maxLength={5000} value={description} onChange={event => setDescription(event.target.value)} className={`${inputClass} h-auto min-h-[76px] resize-y py-2`} />
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-date">Ngày tạo *</label>
-            <input id="fund-edit-date" required type="date" value={createdAt} onChange={event => setCreatedAt(event.target.value)} className={inputClass} />
+            <label className={labelClass} htmlFor={`fund-entry-date-${transaction?.id ?? "new"}`}>Ngày tạo *</label>
+            <input id={`fund-entry-date-${transaction?.id ?? "new"}`} required type="date" value={createdAt} onChange={event => setCreatedAt(event.target.value)} className={inputClass} />
           </div>
           <div>
-            <label className={labelClass} htmlFor="fund-edit-status">Trạng thái</label>
-            <select id="fund-edit-status" value={status} onChange={event => setStatus(event.target.value as "pending" | "confirmed")} className={inputClass}>
+            <label className={labelClass} htmlFor={`fund-entry-status-${transaction?.id ?? "new"}`}>Trạng thái</label>
+            <select id={`fund-entry-status-${transaction?.id ?? "new"}`} value={status} onChange={event => setStatus(event.target.value as "pending" | "confirmed")} className={inputClass}>
               <option value="pending">Chờ xác nhận</option>
               <option value="confirmed">Đã xác nhận</option>
             </select>

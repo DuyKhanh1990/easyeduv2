@@ -102,7 +102,7 @@ function getFundTransactionAuditSnapshot(transaction: typeof financeFundTransact
 async function ensureFundBalanceAfterStatusChange(
   tx: any,
   input: {
-    transactionId: string;
+    transactionId: string | null;
     fundId: string;
     kind: string;
     amount: string | number;
@@ -124,7 +124,7 @@ async function ensureFundBalanceAfterStatusChange(
   }).from(financeFundTransactions).where(and(
     eq(financeFundTransactions.fundId, input.fundId),
     eq(financeFundTransactions.status, "confirmed"),
-    ne(financeFundTransactions.id, input.transactionId),
+    ...(input.transactionId ? [ne(financeFundTransactions.id, input.transactionId)] : []),
   ));
   const balanceWithoutTransactionCents = Math.round(Number(balanceRow?.balance ?? 0) * 100);
   const amountCents = Math.round(Number(input.amount) * 100);
@@ -608,6 +608,9 @@ export function registerFinanceRoutes(app: Express): void {
     createdAt: z.coerce.date(),
     status: z.enum(["pending", "confirmed"]),
   }).strict();
+  const fundTransactionCreateSchema = fundTransactionUpdateSchema.extend({
+    kind: z.enum(["Nhập quỹ", "Xuất quỹ"]),
+  }).strict();
 
   const canAccessFundLocation = (req: any, locationId: string) =>
     Boolean(req.isSuperAdmin || (req.allowedLocationIds ?? []).includes(locationId));
@@ -1068,6 +1071,211 @@ export function registerFinanceRoutes(app: Express): void {
     }
   });
 
+  app.post("/api/finance/fund-transactions", async (req, res) => {
+    try {
+      const permissions = await getFundPermissions(req);
+      if (!req.isSuperAdmin && !permissions.canEdit) {
+        return res.status(403).json({ message: "Bạn không có quyền tạo phiếu quỹ." });
+      }
+      const parsed = fundTransactionCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Thông tin phiếu quỹ không hợp lệ.", errors: parsed.error.errors });
+      }
+      const data = parsed.data;
+      if (!canAccessFundLocation(req, data.locationId)) {
+        return res.status(403).json({ message: "Bạn không có quyền quản lý phiếu tại cơ sở này." });
+      }
+      const userId = (req as any).user?.id ?? null;
+      const now = new Date();
+      const fail = (status: number, message: string): never => {
+        const error = new Error(message) as Error & { status?: number };
+        error.status = status;
+        throw error;
+      };
+
+      const created = await db.transaction(async tx => {
+        const [fund] = await tx.select({
+          id: financeFunds.id,
+          locationId: financeFunds.locationId,
+          isActive: financeFunds.isActive,
+        }).from(financeFunds)
+          .where(eq(financeFunds.id, data.fundId))
+          .for("update")
+          .limit(1);
+        if (!fund || !fund.isActive || fund.locationId !== data.locationId) {
+          fail(400, "Quỹ không hoạt động hoặc không thuộc cơ sở đã chọn.");
+        }
+        const [location] = await tx.select({ id: locations.id })
+          .from(locations)
+          .where(eq(locations.id, data.locationId))
+          .limit(1);
+        if (!location) fail(400, "Cơ sở không tồn tại.");
+
+        const [invoice] = await tx.select({
+          id: invoices.id,
+          locationId: invoices.locationId,
+          code: invoices.code,
+          type: invoices.type,
+          status: invoices.status,
+          grandTotal: invoices.grandTotal,
+          fundId: invoices.fundId,
+        }).from(invoices)
+          .where(eq(invoices.id, data.invoiceId))
+          .for("update")
+          .limit(1);
+        if (!invoice) fail(404, "Không tìm thấy hóa đơn liên quan.");
+        if (invoice.locationId !== data.locationId) {
+          fail(400, "Hóa đơn liên quan phải cùng cơ sở với phiếu quỹ.");
+        }
+
+        const schedule = data.invoiceScheduleId
+          ? (await tx.select({
+              id: invoicePaymentSchedule.id,
+              invoiceId: invoicePaymentSchedule.invoiceId,
+              status: invoicePaymentSchedule.status,
+              amount: invoicePaymentSchedule.amount,
+              label: invoicePaymentSchedule.label,
+            }).from(invoicePaymentSchedule)
+              .where(and(
+                eq(invoicePaymentSchedule.id, data.invoiceScheduleId),
+                eq(invoicePaymentSchedule.invoiceId, invoice.id),
+              ))
+              .for("update")
+              .limit(1))[0]
+          : null;
+        if (data.invoiceScheduleId && !schedule) {
+          fail(400, "Đợt thanh toán không thuộc hóa đơn đã chọn.");
+        }
+
+        const duplicate = data.invoiceScheduleId
+          ? (await tx.select({ id: financeFundTransactions.id })
+              .from(financeFundTransactions)
+              .where(eq(financeFundTransactions.invoiceScheduleId, data.invoiceScheduleId))
+              .limit(1))[0]
+          : (await tx.select({ id: financeFundTransactions.id })
+              .from(financeFundTransactions)
+              .where(and(
+                eq(financeFundTransactions.invoiceId, invoice.id),
+                isNull(financeFundTransactions.invoiceScheduleId),
+              ))
+              .limit(1))[0];
+        if (duplicate) fail(409, "Hóa đơn hoặc đợt này đã được gắn vào phiếu quỹ.");
+        if (!data.invoiceScheduleId && invoice.fundId) {
+          fail(409, "Hóa đơn này đã có quỹ được gán; vui lòng kiểm tra trước khi tạo phiếu.");
+        }
+
+        let hasSchedules = Boolean(data.invoiceScheduleId);
+        if (!data.invoiceScheduleId) {
+          const [scheduleExists] = await tx.select({ id: invoicePaymentSchedule.id })
+            .from(invoicePaymentSchedule)
+            .where(eq(invoicePaymentSchedule.invoiceId, invoice.id))
+            .limit(1);
+          hasSchedules = Boolean(scheduleExists);
+        }
+        let amount = "0";
+        try {
+          amount = deriveFundTransactionAmount({
+            invoice: {
+              id: invoice.id,
+              type: invoice.type,
+              status: invoice.status,
+              grandTotal: invoice.grandTotal,
+              hasSchedules,
+            },
+            requestedInvoiceId: data.invoiceId,
+            expectedInvoiceType: data.kind === "Nhập quỹ" ? "Thu" : "Chi",
+            requestedScheduleId: data.invoiceScheduleId,
+            schedule,
+          });
+        } catch (error: any) {
+          fail(400, error.message);
+        }
+
+        if (data.status === "confirmed") {
+          await ensureFundBalanceAfterStatusChange(tx, {
+            transactionId: null,
+            fundId: fund.id,
+            kind: data.kind,
+            amount,
+            targetStatus: data.status,
+          });
+        }
+
+        const [creator] = userId
+          ? await tx.select({
+              fullName: staff.fullName,
+              username: users.username,
+            }).from(users)
+              .leftJoin(staff, eq(staff.userId, users.id))
+              .where(eq(users.id, userId))
+              .limit(1)
+          : [];
+        const recipientName = data.recipientName?.trim()
+          || creator?.fullName?.trim()
+          || creator?.username
+          || null;
+        const invoiceCode = invoice.code?.trim() || invoice.id.slice(0, 8).toUpperCase();
+        const { title: defaultTitle, description: defaultDescription } = buildFundTransactionCopy(
+          data.kind,
+          data.kind === "Nhập quỹ" ? "Thu" : "Chi",
+          invoiceCode,
+          schedule?.label,
+        );
+        const [saved] = await tx.insert(financeFundTransactions).values({
+          fundId: fund.id,
+          locationId: data.locationId,
+          invoiceId: invoice.id,
+          invoiceScheduleId: data.invoiceScheduleId,
+          voucherCode: await getNextLocationCode(
+            data.locationId,
+            getFundTransactionPrefix(data.kind),
+            tx,
+            2,
+          ),
+          invoiceCode,
+          recipientName,
+          kind: data.kind,
+          title: data.title.trim() || defaultTitle,
+          description: data.description?.trim() || defaultDescription,
+          amount,
+          status: data.status,
+          createdBy: userId,
+          createdAt: data.createdAt,
+          updatedBy: userId,
+          updatedAt: now,
+          confirmedBy: data.status === "confirmed" ? userId : null,
+          confirmedAt: data.status === "confirmed" ? now : null,
+        }).returning();
+        if (!saved) fail(500, "Không thể tạo phiếu quỹ.");
+
+        if (!data.invoiceScheduleId) {
+          await tx.update(invoices).set({
+            fundId: fund.id,
+            updatedBy: userId,
+            updatedAt: now,
+          }).where(eq(invoices.id, invoice.id));
+        }
+        await tx.insert(financeFundTransactionAuditLogs).values({
+          transactionId: saved.id,
+          voucherCode: saved.voucherCode,
+          action: "created",
+          userId,
+          locationId: saved.locationId,
+          oldContent: null,
+          newContent: getFundTransactionAuditSnapshot(saved),
+        });
+        return saved;
+      });
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(err.status ?? (err.code === "23505" ? 409 : 500)).json({
+        message: err.status ? err.message : err.code === "23505"
+          ? "Hóa đơn hoặc đợt thanh toán đã được gắn vào phiếu quỹ."
+          : err.message ?? "Không thể tạo phiếu quỹ.",
+      });
+    }
+  });
+
   app.get("/api/finance/fund-transactions/eligible-invoices", async (req, res) => {
     try {
       const permissions = await getFundPermissions(req);
@@ -1077,7 +1285,7 @@ export function registerFinanceRoutes(app: Express): void {
       const parsed = z.object({
         locationId: z.string().uuid(),
         kind: z.enum(["Nhập quỹ", "Xuất quỹ"]),
-        transactionId: z.string().uuid(),
+        transactionId: z.string().uuid().optional(),
         search: z.string().trim().max(100).optional(),
       }).safeParse(req.query);
       if (!parsed.success) return res.status(400).json({ message: "Điều kiện tìm hóa đơn không hợp lệ." });
@@ -1086,21 +1294,24 @@ export function registerFinanceRoutes(app: Express): void {
         return res.status(403).json({ message: "Bạn không có quyền xem hóa đơn tại cơ sở này." });
       }
 
-      const [currentTransaction] = await db.select({
-        id: financeFundTransactions.id,
-        locationId: financeFundTransactions.locationId,
-        invoiceId: financeFundTransactions.invoiceId,
-        invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
-        kind: financeFundTransactions.kind,
-        status: financeFundTransactions.status,
-      }).from(financeFundTransactions)
-        .where(eq(financeFundTransactions.id, transactionId))
-        .limit(1);
+      const [currentTransaction] = transactionId
+        ? await db.select({
+            id: financeFundTransactions.id,
+            locationId: financeFundTransactions.locationId,
+            invoiceId: financeFundTransactions.invoiceId,
+            invoiceScheduleId: financeFundTransactions.invoiceScheduleId,
+            kind: financeFundTransactions.kind,
+            status: financeFundTransactions.status,
+          }).from(financeFundTransactions)
+            .where(eq(financeFundTransactions.id, transactionId))
+            .limit(1)
+        : [null];
       if (
-        !currentTransaction ||
-        currentTransaction.status !== "pending" ||
-        currentTransaction.locationId !== locationId ||
-        currentTransaction.kind !== kind
+        transactionId &&
+        (!currentTransaction ||
+          currentTransaction.status !== "pending" ||
+          currentTransaction.locationId !== locationId ||
+          currentTransaction.kind !== kind)
       ) {
         return res.status(404).json({ message: "Không tìm thấy phiếu đang chờ sửa." });
       }
@@ -1128,6 +1339,7 @@ export function registerFinanceRoutes(app: Express): void {
           type: invoices.type,
           status: invoices.status,
           amount: invoices.grandTotal,
+          fundId: invoices.fundId,
         }).from(invoices).where(and(
           eq(invoices.locationId, locationId),
           eq(invoices.type, invoiceType),
@@ -1168,12 +1380,12 @@ export function registerFinanceRoutes(app: Express): void {
 
       const occupiedInvoiceIds = new Set(
         linkedRows
-          .filter(row => row.id !== currentTransaction.id && !row.invoiceScheduleId && row.invoiceId)
+          .filter(row => row.id !== currentTransaction?.id && !row.invoiceScheduleId && row.invoiceId)
           .map(row => row.invoiceId!),
       );
       const occupiedScheduleIds = new Set(
         linkedRows
-          .filter(row => row.id !== currentTransaction.id && row.invoiceScheduleId)
+          .filter(row => row.id !== currentTransaction?.id && row.invoiceScheduleId)
           .map(row => row.invoiceScheduleId!),
       );
       const createCopy = (invoiceCode: string, scheduleLabel?: string | null) =>
@@ -1181,7 +1393,8 @@ export function registerFinanceRoutes(app: Express): void {
 
       const options = [
         ...standaloneInvoices
-          .filter(invoice => !occupiedInvoiceIds.has(invoice.id))
+          .filter(invoice => !occupiedInvoiceIds.has(invoice.id)
+            && (!invoice.fundId || invoice.id === currentTransaction?.invoiceId))
           .map(invoice => {
             const invoiceCode = invoice.code?.trim() || invoice.id.slice(0, 8).toUpperCase();
             const { title, description } = createCopy(invoiceCode);
@@ -1219,12 +1432,12 @@ export function registerFinanceRoutes(app: Express): void {
           }),
       ];
 
-      const currentRef = currentTransaction.invoiceScheduleId
+      const currentRef = currentTransaction?.invoiceScheduleId
         ? `schedule:${currentTransaction.invoiceScheduleId}`
-        : currentTransaction.invoiceId
+        : currentTransaction?.invoiceId
           ? `invoice:${currentTransaction.invoiceId}`
           : null;
-      if (currentRef && !options.some(option => option.value === currentRef)) {
+      if (currentTransaction && currentRef && !options.some(option => option.value === currentRef)) {
         if (currentTransaction.invoiceScheduleId) {
           const [schedule] = await db.select({
             id: invoicePaymentSchedule.id,
