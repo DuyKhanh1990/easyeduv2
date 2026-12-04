@@ -1,6 +1,7 @@
 import { Printer, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLocations } from "@/hooks/use-locations";
+import { useState } from "react";
 
 export type FundTransactionViewData = {
   id: string;
@@ -94,6 +95,7 @@ export function FundTransactionViewDialog({
   transaction: FundTransactionViewData;
   onClose: () => void;
 }) {
+  const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
   const { data: locations = [] } = useLocations();
   const locationList = locations as Array<{
     id: string;
@@ -224,7 +226,7 @@ export function FundTransactionViewDialog({
             <p className="mt-8 text-right text-xs text-[#42464d]">
               {formatVoucherDate(new Date()).toLocaleLowerCase("vi")}
             </p>
-            <div className={`mt-4 grid grid-cols-2 gap-5 text-center ${isTransfer ? "sm:grid-cols-3" : "sm:grid-cols-4"} sm:gap-3`}>
+            <div className={`fund-voucher-signatures mt-4 grid grid-cols-2 gap-5 text-center ${isTransfer ? "sm:grid-cols-3" : "sm:grid-cols-4"} sm:gap-3`}>
               {signerTitles.map(signerTitle => (
                 <div key={signerTitle} className="min-h-[112px] text-[11px]">
                   <p className="font-bold">{signerTitle}</p>
@@ -241,8 +243,22 @@ export function FundTransactionViewDialog({
         </div>
 
         <footer className="fund-voucher-screen-only flex shrink-0 items-center justify-between gap-3 border-t border-[#e1e3e6] bg-white px-5 py-3">
-          <p className="text-xs text-[#737c88]">Bản in được tối ưu trắng đen trên giấy A4.</p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-xs text-[#737c88]">Bản in trắng đen · A4</p>
+            <label className="flex items-center gap-2 text-xs font-medium text-[#4b5563]">
+              Hướng in
+              <select
+                aria-label="Hướng in"
+                value={orientation}
+                onChange={event => setOrientation(event.target.value as "portrait" | "landscape")}
+                className="h-9 rounded-md border border-[#d5d9de] bg-white px-2 text-sm text-[#354052] outline-none focus:border-[#7687b6]"
+              >
+                <option value="portrait">Dọc</option>
+                <option value="landscape">Ngang</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <button type="button" onClick={onClose} className="h-9 rounded-md border border-[#d5d9de] bg-white px-4 text-sm font-semibold text-[#4b5563] hover:bg-[#f5f6f7]">
               Đóng
             </button>
@@ -255,7 +271,7 @@ export function FundTransactionViewDialog({
       </section>
 
       <style>{`
-        @page { size: A4 portrait; margin: 0; }
+        @page { size: A4 ${orientation}; margin: 10mm; }
         @media print {
           html, body { background: #fff !important; }
           body * { visibility: hidden !important; }
@@ -263,12 +279,17 @@ export function FundTransactionViewDialog({
           #fund-voucher-print-sheet * { visibility: visible !important; }
           #fund-voucher-print-sheet {
             position: fixed !important;
-            inset: 0 !important;
-            width: 100% !important;
+            top: 0 !important;
+            right: 0 !important;
+            bottom: auto !important;
+            left: 0 !important;
+            width: auto !important;
             max-width: none !important;
             min-height: 0 !important;
+            height: auto !important;
+            display: block !important;
             margin: 0 !important;
-            padding: 14mm !important;
+            padding: 0 !important;
             overflow: visible !important;
             border: 0 !important;
             border-radius: 0 !important;
@@ -278,9 +299,10 @@ export function FundTransactionViewDialog({
           }
           #fund-voucher-print-sheet * {
             color: #000 !important;
-            border-color: #555 !important;
+            border-color: transparent !important;
             box-shadow: none !important;
           }
+          .fund-voucher-signatures { break-inside: avoid; }
           .fund-voucher-screen-only { display: none !important; }
         }
       `}</style>
