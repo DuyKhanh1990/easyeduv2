@@ -131,6 +131,10 @@ export function BaoCaoQuyReport({ onBack }: Props) {
     expense: result.expense + row.expense,
     closingBalance: result.closingBalance + row.closingBalance,
   }), { openingBalance: 0, income: 0, expense: 0, closingBalance: 0 }), [rows]);
+  const transactionTotals = useMemo(() => (transactionData?.items ?? []).reduce((result, row) => ({
+    income: result.income + (row.movement === "Nhập" ? row.amount : 0),
+    expense: result.expense + (row.movement === "Xuất" ? row.amount : 0),
+  }), { income: 0, expense: 0 }), [transactionData?.items]);
 
   const dateLabel = applied.dateFrom && applied.dateTo
     ? `${format(new Date(`${applied.dateFrom}T00:00:00`), "dd/MM/yyyy")} – ${format(new Date(`${applied.dateTo}T00:00:00`), "dd/MM/yyyy")}`
@@ -172,16 +176,19 @@ export function BaoCaoQuyReport({ onBack }: Props) {
         { header: "Số tiền xuất", width: 20 },
         { header: "Tồn cuối kỳ", width: 20 },
       ],
-      rows: rows.map(row => [
-        row.fundName,
-        row.locationName,
-        row.fundCode,
-        row.isActive ? "Hoạt động" : "Ngừng hoạt động",
-        row.openingBalance,
-        row.income,
-        row.expense,
-        row.closingBalance,
-      ]),
+      rows: [
+        ["Tồn đầu kỳ", "", "", "", totals.openingBalance, "", "", ""],
+        ...rows.map(row => [
+          row.fundName,
+          row.locationName,
+          row.fundCode,
+          row.isActive ? "Hoạt động" : "Ngừng hoạt động",
+          row.openingBalance,
+          row.income,
+          row.expense,
+          row.closingBalance,
+        ]),
+      ],
       summaryRows: [
         ["Tổng cộng", "", "", "", totals.openingBalance, totals.income, totals.expense, totals.closingBalance],
         ["Tồn cuối kỳ", "", "", "", "", "", "", totals.closingBalance],
@@ -296,6 +303,14 @@ export function BaoCaoQuyReport({ onBack }: Props) {
                 </tr>
               </thead>
               <tbody>
+                {rows.length > 0 && (
+                  <tr className="border-b bg-muted/20 font-semibold">
+                    <td className="px-3 py-2.5">Tồn đầu kỳ</td>
+                    <td colSpan={3} />
+                    <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.openingBalance)}</td>
+                    <td colSpan={3} />
+                  </tr>
+                )}
                 {rows.map(row => (
                   <tr key={row.fundId} className="border-b last:border-b-0 hover:bg-muted/30">
                     <td className="px-3 py-2.5 font-medium">{row.fundName}</td>
@@ -339,7 +354,7 @@ export function BaoCaoQuyReport({ onBack }: Props) {
       </div>
 
       <Dialog open={transactionsOpen} onOpenChange={setTransactionsOpen}>
-        <DialogContent className="flex max-h-[90vh] w-[min(96vw,1200px)] max-w-none flex-col overflow-hidden">
+        <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-[95vw] flex-col overflow-hidden">
           <DialogHeader>
             <DialogTitle>Phiếu quỹ đã xác nhận trong kỳ</DialogTitle>
             <p className="text-sm text-muted-foreground">
@@ -355,28 +370,28 @@ export function BaoCaoQuyReport({ onBack }: Props) {
               <table className="w-full min-w-[900px] border-collapse text-sm">
                 <thead className="sticky top-0 bg-muted">
                   <tr>
-                    <th className="px-3 py-2 text-left">Ngày tạo</th>
-                    <th className="px-3 py-2 text-left">Số phiếu</th>
-                    <th className="px-3 py-2 text-left">Cơ sở</th>
-                    <th className="px-3 py-2 text-left">Quỹ</th>
-                    <th className="px-3 py-2 text-left">Loại</th>
-                    <th className="px-3 py-2 text-left">Tiêu đề</th>
-                    <th className="px-3 py-2 text-left">Quỹ liên quan</th>
-                    <th className="px-3 py-2 text-right">Nhập</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Ngày tạo</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Số phiếu</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Cơ sở</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Quỹ</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Loại</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Tiêu đề</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-left">Quỹ liên quan</th>
+                    <th className="border-r border-border/50 px-3 py-2 text-right">Nhập</th>
                     <th className="px-3 py-2 text-right">Xuất</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(transactionData?.items ?? []).map(row => (
                     <tr key={row.id} className="border-t">
-                      <td className="whitespace-nowrap px-3 py-2">{formatDate(row.createdAt)}</td>
-                      <td className="px-3 py-2 font-medium">{row.voucherCode}</td>
-                      <td className="px-3 py-2">{row.locationName}</td>
-                      <td className="px-3 py-2">{row.fund}</td>
-                      <td className="px-3 py-2">{row.kind}</td>
-                      <td className="max-w-[240px] truncate px-3 py-2" title={row.title}>{row.title}</td>
-                      <td className="px-3 py-2">{row.relatedFund || "—"}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{row.movement === "Nhập" ? money(row.amount) : "—"}</td>
+                      <td className="whitespace-nowrap border-r border-border/50 px-3 py-2">{formatDate(row.createdAt)}</td>
+                      <td className="border-r border-border/50 px-3 py-2 font-medium">{row.voucherCode}</td>
+                      <td className="border-r border-border/50 px-3 py-2">{row.locationName}</td>
+                      <td className="border-r border-border/50 px-3 py-2">{row.fund}</td>
+                      <td className="border-r border-border/50 px-3 py-2">{row.kind}</td>
+                      <td className="max-w-[240px] truncate border-r border-border/50 px-3 py-2" title={row.title}>{row.title}</td>
+                      <td className="border-r border-border/50 px-3 py-2">{row.relatedFund || "—"}</td>
+                      <td className="border-r border-border/50 px-3 py-2 text-right tabular-nums">{row.movement === "Nhập" ? money(row.amount) : "—"}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{row.movement === "Xuất" ? money(row.amount) : "—"}</td>
                     </tr>
                   ))}
@@ -384,6 +399,15 @@ export function BaoCaoQuyReport({ onBack }: Props) {
                     <tr><td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">Không có phiếu đã xác nhận trong khoảng thời gian này.</td></tr>
                   )}
                 </tbody>
+                {!!transactionData?.items.length && (
+                  <tfoot className="sticky bottom-0 bg-muted/90 font-semibold">
+                    <tr className="border-t-2">
+                      <td colSpan={7} className="border-r border-border/50 px-3 py-2.5">Tổng cộng</td>
+                      <td className="border-r border-border/50 px-3 py-2.5 text-right tabular-nums">{money(transactionTotals.income)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{money(transactionTotals.expense)}</td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           )}
