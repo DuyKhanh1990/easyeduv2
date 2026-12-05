@@ -19,11 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Download, Upload, FileSpreadsheet, FileText, X, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Download, Upload, FileSpreadsheet, FileText, X, AlertCircle, CheckCircle2, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
+import { AIImportQuestionsPanel, type AIImportedQuestion } from "./AIImportQuestionsPanel";
 
-const QUESTION_TYPES = [
+const QUESTION_TYPES: { value: string; label: string; disabled?: boolean }[] = [
   { value: "single_choice", label: "Câu hỏi trắc nghiệm" },
   { value: "multiple_choice", label: "Câu hỏi có nhiều lựa chọn" },
   { value: "fill_blank", label: "Câu hỏi điền vào chỗ trống" },
@@ -1286,6 +1287,7 @@ interface ImportQuestionsDialogProps {
 
 export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: ImportQuestionsDialogProps) {
   const { toast } = useToast();
+  const [importMode, setImportMode] = useState<"template" | "ai">("template");
   const [questionType, setQuestionType] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -1314,6 +1316,7 @@ export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: Im
   });
 
   function handleClose() {
+    setImportMode("template");
     setQuestionType("");
     setSelectedFile(null);
     setIsDragOver(false);
@@ -1321,6 +1324,14 @@ export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: Im
     setParsedCount(null);
     setParsedQuestions([]);
     onClose();
+  }
+
+  async function handleAIImport(questions: AIImportedQuestion[]) {
+    const payload = questions.map(({ reviewNotes: _reviewNotes, ...question }) => ({
+      ...question,
+      correctAnswer: question.correctAnswer ?? "",
+    }));
+    return importMutation.mutateAsync(payload as ParsedQuestion[]);
   }
 
   async function runParse(file: File, type: string) {
@@ -1405,7 +1416,37 @@ export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: Im
           <DialogTitle className="text-base font-semibold">Tải lên câu hỏi</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-5 pt-1">
+        <div className="space-y-4 pt-1">
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-1">
+            <button
+              type="button"
+              onClick={() => setImportMode("template")}
+              className={cn(
+                "rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                importMode === "template" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+              data-testid="import-mode-template"
+            >
+              Tải theo mẫu
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportMode("ai")}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                importMode === "ai" ? "bg-background text-violet-700 shadow-sm" : "text-muted-foreground hover:text-violet-700",
+              )}
+              data-testid="import-mode-ai"
+            >
+              <Sparkles className="h-4 w-4" />
+              Nhận diện bằng AI
+            </button>
+          </div>
+
+          {importMode === "ai" ? (
+            <AIImportQuestionsPanel isSaving={importMutation.isPending} onImport={handleAIImport} onCancel={handleClose} />
+          ) : (
+          <div className="space-y-5">
           {/* Question type */}
           <div className="space-y-1.5">
             <Label htmlFor="import-question-type" className="text-sm font-medium">
@@ -1572,6 +1613,8 @@ export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: Im
               )}
             </Button>
           </div>
+          </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>
