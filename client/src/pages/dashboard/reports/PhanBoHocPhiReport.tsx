@@ -5,26 +5,19 @@ import { getAuthToken } from "@/lib/queryClient";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-  ArrowLeft, CalendarIcon, Download, Search, X, ChevronLeft, ChevronRight, RefreshCw, AlertCircle,
+  ArrowLeft, Download, Search, X, ChevronLeft, ChevronRight, RefreshCw, AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { downloadXlsx } from "@/lib/excel-utils";
 
 interface Props {
   onBack: () => void;
-}
-
-function defaultCurrentMonth() {
-  const now = new Date();
-  return {
-    from: new Date(now.getFullYear(), now.getMonth(), 1),
-    to:   new Date(now.getFullYear(), now.getMonth() + 1, 0),
-  };
+  dateFrom: string;
+  dateTo: string;
 }
 
 function fmtMoney(n: number) {
@@ -72,9 +65,7 @@ async function fetchReport(qs: string): Promise<ReportData> {
   return res.json();
 }
 
-export function PhanBoHocPhiReport({ onBack }: Props) {
-  const [dateRange, setDateRange] = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
-  const [calOpen, setCalOpen]     = useState(false);
+export function PhanBoHocPhiReport({ onBack, dateFrom, dateTo }: Props) {
   const [localSearch, setLocalSearch] = useState("");
   const [filterLocation, setFilterLocation] = useState("all");
   const [page, setPage]           = useState(1);
@@ -84,9 +75,6 @@ export function PhanBoHocPhiReport({ onBack }: Props) {
   const [isLoading, setIsLoading]   = useState(false);
   const [isError, setIsError]       = useState(false);
   const [errorMsg, setErrorMsg]     = useState("");
-
-  const dateFrom = dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
-  const dateTo   = dateRange.to   ? format(dateRange.to,   "yyyy-MM-dd") : undefined;
 
   const dateLabel = dateFrom && dateTo
     ? `${format(new Date(dateFrom + "T00:00:00"), "d/M/yyyy")} - ${format(new Date(dateTo + "T00:00:00"), "d/M/yyyy")}`
@@ -253,35 +241,7 @@ export function PhanBoHocPhiReport({ onBack }: Props) {
           </SelectContent>
         </Select>
 
-        <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="h-9 gap-1.5 text-sm font-normal min-w-[190px]">
-              <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="text-xs text-muted-foreground mr-0.5">Khoảng thời gian</span>
-              <span className="text-xs font-medium">{dateLabel}</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: dateRange.from, to: dateRange.to }}
-              onSelect={(r) => {
-                setDateRange({ from: r?.from, to: r?.to });
-                if (r?.from && r?.to) { setCalOpen(false); setPage(1); }
-              }}
-              locale={vi}
-              numberOfMonths={2}
-              initialFocus
-            />
-            <div className="flex justify-end gap-2 p-2 border-t">
-              <Button variant="ghost" size="sm" className="h-7 text-xs"
-                onClick={() => { setDateRange({}); setCalOpen(false); }}>
-                Xoá lọc
-              </Button>
-              <Button size="sm" className="h-7 text-xs" onClick={() => setCalOpen(false)}>Xong</Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <span className="text-xs text-muted-foreground">Kỳ: {dateLabel}</span>
 
         <div className="flex items-center gap-2 ml-auto">
           <Button

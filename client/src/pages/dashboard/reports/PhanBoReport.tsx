@@ -3,13 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { format, subDays, differenceInCalendarDays } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-  ArrowLeft, CalendarIcon, ChevronDown, ChevronRight as ChevronRightIcon,
+  ArrowLeft, ChevronDown, ChevronRight as ChevronRightIcon,
   SlidersHorizontal, Download, Search, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,14 +16,8 @@ import { downloadXlsx } from "@/lib/excel-utils";
 
 interface Props {
   onBack: () => void;
-}
-
-function defaultCurrentMonth() {
-  const now = new Date();
-  return {
-    from: new Date(now.getFullYear(), now.getMonth(), 1),
-    to: new Date(now.getFullYear(), now.getMonth() + 1, 0),
-  };
+  dateFrom: string;
+  dateTo: string;
 }
 
 function fmtMoney(n: number) {
@@ -55,9 +48,7 @@ function pctColor(prev: number, curr: number, isExpense: boolean): string {
     : (up ? "text-emerald-600" : "text-rose-600");
 }
 
-export function PhanBoReport({ onBack }: Props) {
-  const [paidAtRange, setPaidAtRange] = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
-  const [calOpen, setCalOpen] = useState(false);
+export function PhanBoReport({ onBack, dateFrom, dateTo }: Props) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filterLocation, setFilterLocation] = useState("all");
@@ -66,8 +57,8 @@ export function PhanBoReport({ onBack }: Props) {
   const [expandedThu, setExpandedThu] = useState(true);
   const [expandedChi, setExpandedChi] = useState(true);
 
-  const paidAtFrom = paidAtRange.from ? format(paidAtRange.from, "yyyy-MM-dd") : undefined;
-  const paidAtTo   = paidAtRange.to   ? format(paidAtRange.to,   "yyyy-MM-dd") : undefined;
+  const paidAtFrom = dateFrom;
+  const paidAtTo = dateTo;
 
   const prevRange = useMemo(() => {
     if (!paidAtFrom || !paidAtTo) return { from: undefined, to: undefined };
@@ -184,10 +175,6 @@ export function PhanBoReport({ onBack }: Props) {
     ? `${format(new Date(prevRange.from), "d/M/yyyy")} - ${format(new Date(prevRange.to), "d/M/yyyy")}`
     : "Kỳ trước";
 
-  const calLabel = paidAtFrom && paidAtTo
-    ? `${format(new Date(paidAtFrom), "d/M/yyyy")} - ${format(new Date(paidAtTo), "d/M/yyyy")}`
-    : "Chọn kỳ";
-
   function resetFilters() {
     setFilterLocation("all");
     setFilterCreator("all");
@@ -263,32 +250,7 @@ export function PhanBoReport({ onBack }: Props) {
           )}
         </div>
 
-        <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex items-center gap-2 h-9 rounded-md border border-input bg-background px-3 text-sm text-left hover:bg-muted/50 transition-colors whitespace-nowrap"
-            >
-              <CalendarIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-              <span className={paidAtFrom || paidAtTo ? "text-foreground" : "text-muted-foreground"}>
-                {calLabel}
-              </span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: paidAtRange.from, to: paidAtRange.to }}
-              onSelect={r => setPaidAtRange(r ?? {})}
-              locale={vi}
-              numberOfMonths={2}
-            />
-            <div className="p-2 border-t flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => { setPaidAtRange({}); setCalOpen(false); }} className="text-xs h-7">Xoá</Button>
-              <Button size="sm" onClick={() => setCalOpen(false)} className="text-xs h-7">Xong</Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <span className="text-xs text-muted-foreground">Kỳ: {currLabel}</span>
 
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
           <PopoverTrigger asChild>

@@ -1,14 +1,13 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, startOfMonth, endOfMonth } from "date-fns";
+import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-  ArrowLeft, CalendarIcon, Download, X, SlidersHorizontal, Users, ChevronDown, ChevronRight,
+  ArrowLeft, Download, X, SlidersHorizontal, Users, ChevronDown, ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +22,8 @@ import {
 
 interface Props {
   onBack: () => void;
+  dateFrom: string;
+  dateTo: string;
 }
 
 interface StudentRef {
@@ -50,17 +51,7 @@ interface ReportData {
   groups: RelGroup[];
 }
 
-function defaultCurrentMonth() {
-  const now = new Date();
-  return {
-    from: startOfMonth(now),
-    to: endOfMonth(now),
-  };
-}
-
-export function ChuyenDoiReport({ onBack }: Props) {
-  const [dateRange, setDateRange] = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
-  const [calOpen, setCalOpen] = useState(false);
+export function ChuyenDoiReport({ onBack, dateFrom, dateTo }: Props) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filterLocation, setFilterLocation] = useState("all");
@@ -76,23 +67,22 @@ export function ChuyenDoiReport({ onBack }: Props) {
     managerId: string;
     dateFrom: string;
     dateTo: string;
-  }>(() => {
-    const def = defaultCurrentMonth();
-    return {
+  }>(() => ({
       search: "",
       locationId: "all",
       salesId: "all",
       managerId: "all",
-      dateFrom: format(def.from, "yyyy-MM-dd"),
-      dateTo: format(def.to, "yyyy-MM-dd"),
-    };
-  });
+      dateFrom,
+      dateTo,
+  }));
 
-  const dateLabel = dateRange.from && dateRange.to
-    ? `${format(dateRange.from, "d/M/yyyy")} - ${format(dateRange.to, "d/M/yyyy")}`
-    : dateRange.from
-      ? `Từ ${format(dateRange.from, "d/M/yyyy")}`
-      : "Chọn khoảng thời gian";
+  const dateLabel = `${format(new Date(`${dateFrom}T00:00:00`), "d/M/yyyy")} - ${format(new Date(`${dateTo}T00:00:00`), "d/M/yyyy")}`;
+
+  useEffect(() => {
+    setApplied(current => current.dateFrom === dateFrom && current.dateTo === dateTo
+      ? current
+      : { ...current, dateFrom, dateTo });
+  }, [dateFrom, dateTo]);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -141,8 +131,8 @@ export function ChuyenDoiReport({ onBack }: Props) {
       locationId: filterLocation,
       salesId: filterSales,
       managerId: filterManager,
-      dateFrom: dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : applied.dateFrom,
-      dateTo: dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : applied.dateTo,
+      dateFrom,
+      dateTo,
     };
     const hasChanges = Object.keys(nextApplied).some(
       key => nextApplied[key as keyof typeof nextApplied] !== applied[key as keyof typeof applied],
@@ -152,12 +142,18 @@ export function ChuyenDoiReport({ onBack }: Props) {
   }
 
   function handleReset() {
-    const def = defaultCurrentMonth();
     setSearch("");
     setFilterLocation("all");
     setFilterSales("all");
     setFilterManager("all");
-    setDateRange(def);
+    setApplied({
+      search: "",
+      locationId: "all",
+      salesId: "all",
+      managerId: "all",
+      dateFrom,
+      dateTo,
+    });
   }
 
   function toggleGroup(name: string) {
@@ -230,35 +226,7 @@ export function ChuyenDoiReport({ onBack }: Props) {
           />
         </div>
 
-        {/* Date range */}
-        <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="h-9 justify-start gap-2 text-sm font-normal whitespace-nowrap">
-              <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>{dateLabel}</span>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: dateRange.from, to: dateRange.to }}
-              onSelect={r => {
-                setDateRange({ from: r?.from, to: r?.to });
-                if (r?.from && r?.to) setCalOpen(false);
-              }}
-              locale={vi}
-              numberOfMonths={2}
-              initialFocus
-            />
-            <div className="flex justify-between gap-2 p-2 border-t">
-              <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground"
-                onClick={() => { setDateRange(defaultCurrentMonth()); setCalOpen(false); }}>
-                <X className="h-3 w-3 mr-1" /> Đặt lại
-              </Button>
-              <Button size="sm" className="h-7 text-xs" onClick={() => setCalOpen(false)}>Xong</Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <span className="self-center text-xs text-muted-foreground">Kỳ: {dateLabel}</span>
 
         {/* Bộ lọc */}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>

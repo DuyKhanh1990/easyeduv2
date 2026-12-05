@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, endOfMonth, startOfMonth } from "date-fns";
+import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
   ArrowLeft,
   AlertTriangle,
-  CalendarIcon,
   Download,
   ExternalLink,
   ListFilter,
@@ -17,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -34,6 +32,8 @@ import { getAuthHeaders } from "@/lib/queryClient";
 type Props = {
   onBack: () => void;
   defaultLocationId?: string;
+  dateFrom: string;
+  dateTo: string;
 };
 
 type CallHistoryRow = {
@@ -67,11 +67,6 @@ type CallHistoryResponse = {
   warnings?: string[];
 };
 
-function defaultDateRange() {
-  const now = new Date();
-  return { from: startOfMonth(now), to: endOfMonth(now) };
-}
-
 function formatCallDate(value: number | null) {
   if (!value) return "—";
   try {
@@ -101,11 +96,8 @@ function statusLabel(status: string) {
   return { label: "Không trả lời", className: "bg-amber-50 text-amber-700 border-amber-200" };
 }
 
-export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) {
+export function CallHistoryReport({ onBack, defaultLocationId = "all", dateFrom, dateTo }: Props) {
   const [provider, setProvider] = useState<"omicall" | "voip24h">("omicall");
-  const defaultRange = defaultDateRange();
-  const [dateRange, setDateRange] = useState<{ from?: Date; to?: Date }>(defaultRange);
-  const [calendarOpen, setCalendarOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [locationId, setLocationId] = useState(defaultLocationId || "all");
@@ -119,9 +111,15 @@ export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) 
     locationId: defaultLocationId || "all",
     direction: "all",
     answerStatus: "all",
-    dateFrom: format(defaultRange.from, "yyyy-MM-dd"),
-    dateTo: format(defaultRange.to, "yyyy-MM-dd"),
+    dateFrom,
+    dateTo,
   });
+
+  useEffect(() => {
+    setApplied(current => current.dateFrom === dateFrom && current.dateTo === dateTo
+      ? current
+      : { ...current, dateFrom, dateTo });
+  }, [dateFrom, dateTo]);
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams({
@@ -175,9 +173,7 @@ export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) 
     duration: rows.reduce((sum, row) => sum + (Number(row.duration) || 0), 0),
   }), [rows]);
 
-  const dateLabel = dateRange.from && dateRange.to
-    ? `${format(dateRange.from, "d MMM yyyy", { locale: vi })} – ${format(dateRange.to, "d MMM yyyy", { locale: vi })}`
-    : "Chọn khoảng thời gian";
+  const dateLabel = `${format(new Date(`${dateFrom}T00:00:00`), "d MMM yyyy", { locale: vi })} – ${format(new Date(`${dateTo}T00:00:00`), "d MMM yyyy", { locale: vi })}`;
 
   function applyFilters() {
     setPage(1);
@@ -187,18 +183,16 @@ export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) 
       locationId,
       direction,
       answerStatus,
-      dateFrom: dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : "",
-      dateTo: dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : "",
+      dateFrom,
+      dateTo,
     });
   }
 
   function resetFilters() {
-    const nextRange = defaultDateRange();
     setSearch("");
     setLocationId(defaultLocationId || "all");
     setDirection("all");
     setAnswerStatus("all");
-    setDateRange(nextRange);
     setPage(1);
     setFilterOpen(false);
     setApplied({
@@ -206,8 +200,8 @@ export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) 
       locationId: defaultLocationId || "all",
       direction: "all",
       answerStatus: "all",
-      dateFrom: format(nextRange.from, "yyyy-MM-dd"),
-      dateTo: format(nextRange.to, "yyyy-MM-dd"),
+      dateFrom,
+      dateTo,
     });
   }
 
@@ -284,27 +278,7 @@ export function CallHistoryReport({ onBack, defaultLocationId = "all" }: Props) 
           />
         </div>
 
-        <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="h-9 gap-2 text-sm font-normal whitespace-nowrap">
-              <CalendarIcon className="h-3.5 w-3.5" />
-              {dateLabel}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: dateRange.from, to: dateRange.to }}
-              onSelect={(range) => {
-                setDateRange({ from: range?.from, to: range?.to });
-                if (range?.from && range?.to) setCalendarOpen(false);
-              }}
-              numberOfMonths={2}
-              locale={vi}
-              initialFocus
-            />
-          </PopoverContent>
-        </Popover>
+        <span className="self-center text-xs text-muted-foreground">Kỳ: {dateLabel}</span>
 
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
           <PopoverTrigger asChild>

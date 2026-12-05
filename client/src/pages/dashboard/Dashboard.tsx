@@ -2145,28 +2145,30 @@ export function Dashboard() {
 
           <TabsContent value="bao-cao">
             {activeReport === "thu-chi" ? (
-              <ThuChiReport onBack={() => setActiveReport(null)} />
+              <ThuChiReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "phan-bo" ? (
-              <PhanBoReport onBack={() => setActiveReport(null)} />
+              <PhanBoReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "doanh-thu-lop-hoc" ? (
-              <DoanhThuLopHocReport onBack={() => setActiveReport(null)} />
+              <DoanhThuLopHocReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "doanh-thu-nhan-su" ? (
-              <DoanhThuNhanSuReport onBack={() => setActiveReport(null)} />
+              <DoanhThuNhanSuReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "phan-bo-hoc-phi" ? (
-              <PhanBoHocPhiReport onBack={() => setActiveReport(null)} />
+              <PhanBoHocPhiReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "thoi-gian-giang-day" ? (
-              <ThoiGianGiangDayReport onBack={() => setActiveReport(null)} />
+              <ThoiGianGiangDayReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "hoc-vien-moi" ? (
-              <HocVienMoiReport onBack={() => setActiveReport(null)} />
+              <HocVienMoiReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "chuyen-doi" ? (
-              <ChuyenDoiReport onBack={() => setActiveReport(null)} />
+              <ChuyenDoiReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : activeReport === "lich-su-cuoc-goi" ? (
               <CallHistoryReport
                 onBack={() => setActiveReport(null)}
                 defaultLocationId={locationId || "all"}
+                dateFrom={dateRange.dateFrom}
+                dateTo={dateRange.dateTo}
               />
             ) : activeReport === "bao-cao-quy" ? (
-              <BaoCaoQuyReport onBack={() => setActiveReport(null)} />
+              <BaoCaoQuyReport onBack={() => setActiveReport(null)} dateFrom={dateRange.dateFrom} dateTo={dateRange.dateTo} />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mt-4">
                 {visibleReports.map(report => {

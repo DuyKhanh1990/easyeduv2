@@ -3,12 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-  ArrowLeft, CalendarIcon, SlidersHorizontal, Download, Search, X, Eye,
+  ArrowLeft, SlidersHorizontal, Download, Search, X, Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,14 +19,8 @@ import { downloadXlsx } from "@/lib/excel-utils";
 
 interface Props {
   onBack: () => void;
-}
-
-function defaultCurrentMonth() {
-  const now = new Date();
-  return {
-    from: new Date(now.getFullYear(), now.getMonth(), 1),
-    to:   new Date(now.getFullYear(), now.getMonth() + 1, 0),
-  };
+  dateFrom: string;
+  dateTo: string;
 }
 
 function fmtMoney(n: number) {
@@ -238,18 +231,13 @@ function StudentListDialog({
   );
 }
 
-export function DoanhThuLopHocReport({ onBack }: Props) {
-  const [dateRange, setDateRange]   = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
-  const [calOpen, setCalOpen]       = useState(false);
+export function DoanhThuLopHocReport({ onBack, dateFrom, dateTo }: Props) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch]         = useState("");
   const [filterLocation, setFilterLocation] = useState<string>("all");
   const [page, setPage]             = useState(1);
 
   const [viewClass, setViewClass] = useState<{ classId: string; className: string } | null>(null);
-
-  const dateFrom = dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
-  const dateTo   = dateRange.to   ? format(dateRange.to,   "yyyy-MM-dd") : undefined;
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -351,38 +339,7 @@ export function DoanhThuLopHocReport({ onBack }: Props) {
           />
         </div>
 
-        {/* Date range */}
-        <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="h-9 gap-1.5 text-sm font-normal">
-              <CalendarIcon className="h-3.5 w-3.5" />
-              {dateLabel}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: dateRange.from, to: dateRange.to }}
-              onSelect={(r) => {
-                setDateRange({ from: r?.from, to: r?.to });
-                if (r?.from && r?.to) { setCalOpen(false); setPage(1); }
-              }}
-              locale={vi}
-              numberOfMonths={2}
-              initialFocus
-            />
-            <div className="flex justify-end gap-2 p-2 border-t">
-              <Button variant="ghost" size="sm" className="h-7 text-xs"
-                onClick={() => { setDateRange({}); setCalOpen(false); setPage(1); }}>
-                Xoá lọc
-              </Button>
-              <Button size="sm" className="h-7 text-xs"
-                onClick={() => setCalOpen(false)}>
-                Xong
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <span className="text-xs text-muted-foreground">Kỳ: {dateLabel}</span>
 
         {/* Filter */}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>

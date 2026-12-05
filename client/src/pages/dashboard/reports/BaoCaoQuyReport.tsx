@@ -1,19 +1,16 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { endOfMonth, format, startOfMonth } from "date-fns";
+import { format } from "date-fns";
 import { vi } from "date-fns/locale";
-import { ArrowLeft, CalendarIcon, Download, Eye, Loader2 } from "lucide-react";
-import type { DateRange } from "react-day-picker";
+import { ArrowLeft, Download, Eye, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { downloadXlsx } from "@/lib/excel-utils";
 
-type Props = { onBack: () => void };
+type Props = { onBack: () => void; dateFrom: string; dateTo: string };
 
 type FundReportRow = {
   fundId: string;
@@ -41,44 +38,26 @@ type FundTransactionRow = {
   relatedFund: string | null;
 };
 
-type DateParams = {
-  dateFrom: string;
-  dateTo: string;
-  locationId: string;
-};
-
 const money = (value: number) => (Number(value) || 0).toLocaleString("vi-VN");
 const formatDate = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : format(date, "dd/MM/yyyy HH:mm", { locale: vi });
 };
 
-function currentMonth(): DateRange {
-  const today = new Date();
-  return { from: startOfMonth(today), to: endOfMonth(today) };
-}
-
-export function BaoCaoQuyReport({ onBack }: Props) {
-  const initialRange = currentMonth();
+export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
   const [title, setTitle] = useState("Báo cáo quỹ");
-  const [dateRange, setDateRange] = useState<DateRange | undefined>(initialRange);
-  const [calendarOpen, setCalendarOpen] = useState(false);
   const [locationId, setLocationId] = useState("all");
-  const [applied, setApplied] = useState<DateParams>(() => ({
-    dateFrom: format(initialRange.from!, "yyyy-MM-dd"),
-    dateTo: format(initialRange.to!, "yyyy-MM-dd"),
-    locationId: "all",
-  }));
+  const [appliedLocationId, setAppliedLocationId] = useState("all");
   const [transactionsOpen, setTransactionsOpen] = useState(false);
 
   const params = useMemo(() => {
     const query = new URLSearchParams({
-      dateFrom: applied.dateFrom,
-      dateTo: applied.dateTo,
+      dateFrom,
+      dateTo,
     });
-    if (applied.locationId !== "all") query.set("locationId", applied.locationId);
+    if (appliedLocationId !== "all") query.set("locationId", appliedLocationId);
     return query.toString();
-  }, [applied]);
+  }, [dateFrom, dateTo, appliedLocationId]);
 
   const { data: locations = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["/api/locations"],
@@ -136,33 +115,18 @@ export function BaoCaoQuyReport({ onBack }: Props) {
     expense: result.expense + (row.movement === "Xuất" ? row.amount : 0),
   }), { income: 0, expense: 0 }), [transactionData?.items]);
 
-  const dateLabel = applied.dateFrom && applied.dateTo
-    ? `${format(new Date(`${applied.dateFrom}T00:00:00`), "dd/MM/yyyy")} – ${format(new Date(`${applied.dateTo}T00:00:00`), "dd/MM/yyyy")}`
-    : "Chọn khoảng thời gian";
+  const dateLabel = `${format(new Date(`${dateFrom}T00:00:00`), "dd/MM/yyyy")} – ${format(new Date(`${dateTo}T00:00:00`), "dd/MM/yyyy")}`;
 
   const applyFilters = () => {
-    if (!dateRange?.from || !dateRange.to) return;
-    const nextApplied = {
-      dateFrom: format(dateRange.from, "yyyy-MM-dd"),
-      dateTo: format(dateRange.to, "yyyy-MM-dd"),
-      locationId,
-    };
-    if (
-      nextApplied.dateFrom === applied.dateFrom
-      && nextApplied.dateTo === applied.dateTo
-      && nextApplied.locationId === applied.locationId
-    ) {
-      void refetch();
-    }
-    setApplied(nextApplied);
-    setCalendarOpen(false);
+    if (locationId === appliedLocationId) void refetch();
+    setAppliedLocationId(locationId);
   };
 
   const exportReport = () => {
     if (!rows.length) return;
-    const selectedLocation = locations.find(location => location.id === applied.locationId)?.name;
+    const selectedLocation = locations.find(location => location.id === appliedLocationId)?.name;
     downloadXlsx({
-      filename: `bao-cao-quy-${applied.dateFrom}-${applied.dateTo}`,
+      filename: `bao-cao-quy-${dateFrom}-${dateTo}`,
       sheetName: "Báo cáo quỹ",
       title: title.trim() || "Báo cáo quỹ",
       subtitle: `${selectedLocation || "Tất cả cơ sở"} · ${dateLabel}`,
@@ -211,7 +175,7 @@ export function BaoCaoQuyReport({ onBack }: Props) {
         {isFetching && <span className="text-xs text-muted-foreground">Đang cập nhật báo cáo…</span>}
       </div>
 
-      <div className="grid gap-3 rounded-lg border bg-card p-4 md:grid-cols-[minmax(180px,1fr)_minmax(180px,1fr)_minmax(260px,1.2fr)_auto] md:items-end">
+      <div className="grid gap-3 rounded-lg border bg-card p-4 md:grid-cols-[minmax(180px,1fr)_minmax(220px,1fr)_auto] md:items-end">
         <div className="space-y-1.5">
           <label htmlFor="fund-report-title" className="text-xs font-medium">Tiêu đề</label>
           <Input
@@ -232,31 +196,8 @@ export function BaoCaoQuyReport({ onBack }: Props) {
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1.5">
-          <label className="text-xs font-medium">Khoảng thời gian</label>
-          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" className="h-9 w-full justify-start gap-2 font-normal">
-                <CalendarIcon className="h-4 w-4 text-muted-foreground" />
-                <span className="truncate">{dateRange?.from && dateRange.to
-                  ? `${format(dateRange.from, "dd/MM/yyyy")} – ${format(dateRange.to, "dd/MM/yyyy")}`
-                  : "Chọn khoảng thời gian"}</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-auto p-0">
-              <Calendar
-                mode="range"
-                selected={dateRange}
-                onSelect={setDateRange}
-                numberOfMonths={2}
-                initialFocus
-                locale={vi}
-              />
-            </PopoverContent>
-          </Popover>
-        </div>
         <div className="flex gap-2">
-          <Button onClick={applyFilters} disabled={!dateRange?.from || !dateRange.to || isFetching} className="h-9">
+          <Button onClick={applyFilters} disabled={isFetching} className="h-9">
             {isFetching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             Xem báo cáo
           </Button>
@@ -271,7 +212,7 @@ export function BaoCaoQuyReport({ onBack }: Props) {
           <div>
             <h3 className="font-semibold">{title.trim() || "Báo cáo quỹ"}</h3>
             <p className="text-xs text-muted-foreground">
-              {locations.find(location => location.id === applied.locationId)?.name || "Tất cả cơ sở"} · {dateLabel}
+              {locations.find(location => location.id === appliedLocationId)?.name || "Tất cả cơ sở"} · {dateLabel}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => setTransactionsOpen(true)}>
@@ -358,7 +299,7 @@ export function BaoCaoQuyReport({ onBack }: Props) {
           <DialogHeader>
             <DialogTitle>Phiếu quỹ đã xác nhận trong kỳ</DialogTitle>
             <p className="text-sm text-muted-foreground">
-              {locations.find(location => location.id === applied.locationId)?.name || "Tất cả cơ sở"} · {dateLabel}
+              {locations.find(location => location.id === appliedLocationId)?.name || "Tất cả cơ sở"} · {dateLabel}
             </p>
           </DialogHeader>
           {transactionsLoading ? (

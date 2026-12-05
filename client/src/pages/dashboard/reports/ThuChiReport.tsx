@@ -3,13 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { format, subDays } from "date-fns";
 import { vi } from "date-fns/locale";
 import {
-  ArrowLeft, CalendarIcon, ChevronLeft, ChevronRight,
+  ArrowLeft, ChevronLeft, ChevronRight,
   ChevronsUpDown, SlidersHorizontal, Download, Search, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
@@ -19,14 +18,8 @@ import { downloadXlsx } from "@/lib/excel-utils";
 
 interface Props {
   onBack: () => void;
-}
-
-function defaultCurrentMonth() {
-  const now = new Date();
-  return {
-    from: new Date(now.getFullYear(), now.getMonth(), 1),
-    to: new Date(now.getFullYear(), now.getMonth() + 1, 0),
-  };
+  dateFrom: string;
+  dateTo: string;
 }
 
 function fmtMoney(n: number) {
@@ -166,10 +159,8 @@ function AccountMultiSelect({
   );
 }
 
-export function ThuChiReport({ onBack }: Props) {
+export function ThuChiReport({ onBack, dateFrom, dateTo }: Props) {
   const [page, setPage] = useState(1);
-  const [paidAtRange, setPaidAtRange] = useState<{ from?: Date; to?: Date }>(defaultCurrentMonth);
-  const [calOpen, setCalOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
@@ -179,8 +170,8 @@ export function ThuChiReport({ onBack }: Props) {
   const [filterBank, setFilterBank] = useState<string>("all");
   const [filterAccountCodes, setFilterAccountCodes] = useState<string[]>([]);
 
-  const paidAtFrom = paidAtRange.from ? format(paidAtRange.from, "yyyy-MM-dd") : undefined;
-  const paidAtTo   = paidAtRange.to   ? format(paidAtRange.to,   "yyyy-MM-dd") : undefined;
+  const paidAtFrom = dateFrom;
+  const paidAtTo = dateTo;
 
   const activeFilterCount = [
     filterType !== "all",
@@ -447,39 +438,7 @@ export function ThuChiReport({ onBack }: Props) {
           )}
         </div>
 
-        {/* Date range */}
-        <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex items-center gap-2 h-9 rounded-md border border-input bg-background px-3 text-sm text-left hover:bg-muted/50 transition-colors whitespace-nowrap"
-            >
-              <CalendarIcon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-              <span className={paidAtFrom || paidAtTo ? "text-foreground" : "text-muted-foreground"}>
-                {dateLabel}
-              </span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-0">
-            <Calendar
-              mode="range"
-              selected={{ from: paidAtRange.from, to: paidAtRange.to }}
-              onSelect={r => { setPaidAtRange(r ?? {}); setPage(1); }}
-              locale={vi}
-              numberOfMonths={2}
-            />
-            <div className="p-2 border-t flex justify-end gap-2">
-              <Button
-                variant="ghost" size="sm"
-                onClick={() => { setPaidAtRange({}); setPage(1); setCalOpen(false); }}
-                className="text-xs h-7"
-              >
-                Xoá
-              </Button>
-              <Button size="sm" onClick={() => setCalOpen(false)} className="text-xs h-7">Xong</Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+        <span className="text-xs text-muted-foreground">Kỳ: {dateLabel}</span>
 
         {/* Filter popover */}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
