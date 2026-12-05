@@ -10333,6 +10333,7 @@ export function registerClassesRoutes(app: Express): void {
       const hwRows = await db
         .select({
           classSessionId: classSessions.id,
+          teacherIds: classSessions.teacherIds,
           sessionDate: classSessions.sessionDate,
           weekday: classSessions.weekday,
           sessionIndex: classSessions.sessionIndex,
@@ -10352,6 +10353,7 @@ export function registerClassesRoutes(app: Express): void {
           studentSessionContentId: studentSessionContents.id,
           score: studentSessionContents.score,
           gradingComment: studentSessionContents.gradingComment,
+          gradedByUserId: studentSessionContents.gradedByUserId,
           programAttachments: courseProgramContents.attachments,
         })
         .from(classSessions)
@@ -10383,6 +10385,7 @@ export function registerClassesRoutes(app: Express): void {
       const examRawRows = await db
         .select({
           classSessionId: classSessions.id,
+          teacherIds: classSessions.teacherIds,
           classId: classes.id,
           sessionDate: classSessions.sessionDate,
           weekday: classSessions.weekday,
@@ -10398,6 +10401,7 @@ export function registerClassesRoutes(app: Express): void {
           submissionId: examSubmissions.id,
           submissionScore: examSubmissions.adjustedScore,
           submissionComment: examSubmissions.comment,
+          gradedByUserId: examSubmissions.gradedByUserId,
         })
         .from(classSessions)
         .innerJoin(classes, eq(classSessions.classId, classes.id))
@@ -10426,6 +10430,36 @@ export function registerClassesRoutes(app: Express): void {
       const studentNameMap = new Map<string, string>(
         studentRows.map(s => [s.id, s.fullName || s.code || s.id])
       );
+      const teacherIds = [...new Set([
+        ...hwRows.flatMap((row) => row.teacherIds ?? []),
+        ...examRawRows.flatMap((row) => row.teacherIds ?? []),
+      ])];
+      const graderUserIds = [...new Set([
+        ...hwRows.map((row) => row.gradedByUserId),
+        ...examRawRows.map((row) => row.gradedByUserId),
+      ].filter((id): id is string => Boolean(id)))];
+      const [teacherRows, graderRows] = await Promise.all([
+        teacherIds.length
+          ? db.select({ id: staff.id, fullName: staff.fullName, code: staff.code })
+              .from(staff).where(inArray(staff.id, teacherIds))
+          : Promise.resolve([]),
+        graderUserIds.length
+          ? db.select({
+              userId: users.id,
+              username: users.username,
+              fullName: staff.fullName,
+              staffCode: staff.code,
+            })
+              .from(users)
+              .leftJoin(staff, eq(staff.userId, users.id))
+              .where(inArray(users.id, graderUserIds))
+          : Promise.resolve([]),
+      ]);
+      const teacherNameMap = new Map(teacherRows.map((row) => [row.id, row.fullName || row.code]));
+      const graderNameMap = new Map(graderRows.map((row) => [
+        row.userId,
+        row.fullName || row.staffCode || row.username,
+      ]));
 
       function parseHomeworkAttachments(raw: Array<string | { name: string; url: string }> | null): { name: string; url: string }[] {
         if (!raw || raw.length === 0) return [];
@@ -10439,6 +10473,7 @@ export function registerClassesRoutes(app: Express): void {
 
       const homeworkResult: any[] = hwRows.map(r => ({
         classSessionId: r.classSessionId,
+        teacherNames: (r.teacherIds ?? []).map((id) => teacherNameMap.get(id)).filter(Boolean),
         className: r.className,
         classCode: r.classCode,
         sessionDate: r.sessionDate,
@@ -10460,6 +10495,7 @@ export function registerClassesRoutes(app: Express): void {
         studentSessionContentId: r.studentSessionContentId ?? null,
         score: r.score ?? null,
         comment: r.gradingComment ?? null,
+        graderName: r.gradedByUserId ? graderNameMap.get(r.gradedByUserId) ?? null : null,
         examId: null,
       }));
 
@@ -10477,6 +10513,7 @@ export function registerClassesRoutes(app: Express): void {
 
       const examResult: any[] = [...examDeduped.values()].map(r => ({
         classSessionId: r.classSessionId,
+        teacherNames: (r.teacherIds ?? []).map((id) => teacherNameMap.get(id)).filter(Boolean),
         classId: r.classId,
         className: r.className,
         classCode: r.classCode,
@@ -10499,6 +10536,7 @@ export function registerClassesRoutes(app: Express): void {
         studentSessionContentId: null,
         score: r.submissionScore ?? null,
         comment: r.submissionComment ?? null,
+        graderName: r.gradedByUserId ? graderNameMap.get(r.gradedByUserId) ?? null : null,
         examId: r.examResourceUrl || r.examContentId,
         submissionId: r.submissionId ?? null,
       }));

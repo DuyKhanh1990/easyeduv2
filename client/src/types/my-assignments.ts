@@ -16,6 +16,7 @@ export interface AssignmentRow {
   startTime: string;
   endTime: string;
   sessionIndex: number | null;
+  teacherNames?: string[];
   studentId: string;
   studentName: string;
   studentCode?: string | null;
@@ -31,6 +32,7 @@ export interface AssignmentRow {
   studentSessionContentId: string | null;
   score: string | null;
   comment: string | null;
+  graderName?: string | null;
   examId: string | null;
   submissionId?: string | null;
   maxAttempts?: number | null;

@@ -197,6 +197,7 @@ const SUBMISSION_SELECT_FIELDS = {
   answers: examSubmissions.answers,
   score: examSubmissions.score,
   adjustedScore: examSubmissions.adjustedScore,
+  gradedByUserId: examSubmissions.gradedByUserId,
   comment: examSubmissions.comment,
   partScores: examSubmissions.partScores,
   aiGradingResults: examSubmissions.aiGradingResults,
@@ -248,7 +249,7 @@ export async function createExamSubmission(data: InsertExamSubmission): Promise<
   return row;
 }
 
-export async function updateExamSubmission(id: string, data: Partial<Pick<ExamSubmission, "adjustedScore" | "comment" | "aiGradingResults">>): Promise<ExamSubmission> {
+export async function updateExamSubmission(id: string, data: Partial<Pick<ExamSubmission, "adjustedScore" | "gradedByUserId" | "comment" | "aiGradingResults">>): Promise<ExamSubmission> {
   const [row] = await db
     .update(examSubmissions)
     .set({ ...data, updatedAt: new Date() })

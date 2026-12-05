@@ -1460,6 +1460,7 @@ export const studentSessionContents = pgTable("student_session_contents", {
   submissionAttachments: jsonb("submission_attachments").$type<string[]>(),
   score: varchar("score", { length: 20 }),
   gradingComment: text("grading_comment"),
+  gradedByUserId: uuid("graded_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -1489,7 +1490,7 @@ export const insertSessionContentSchema = createInsertSchema(sessionContents).om
 export type SessionContent = typeof sessionContents.$inferSelect;
 export type InsertSessionContent = z.infer<typeof insertSessionContentSchema>;
 
-export const insertStudentSessionContentSchema = createInsertSchema(studentSessionContents).omit({ id: true, createdAt: true });
+export const insertStudentSessionContentSchema = createInsertSchema(studentSessionContents).omit({ id: true, createdAt: true, gradedByUserId: true });
 export type StudentSessionContent = typeof studentSessionContents.$inferSelect;
 export type InsertStudentSessionContent = z.infer<typeof insertStudentSessionContentSchema>;
 
@@ -2376,6 +2377,7 @@ export const examSubmissions = pgTable("exam_submissions", {
   answers: jsonb("answers").notNull().$type<Record<string, any>>(),
   score: decimal("score", { precision: 5, scale: 2 }),
   adjustedScore: decimal("adjusted_score", { precision: 5, scale: 2 }),
+  gradedByUserId: uuid("graded_by_user_id").references(() => users.id, { onDelete: "set null" }),
   comment: text("comment"),
   partScores: jsonb("part_scores").$type<Array<{ partName: string; correct: number; total: number; score: number }>>(),
   aiGradingResults: jsonb("ai_grading_results").$type<Record<string, {
@@ -2400,7 +2402,7 @@ export const examSubmissions = pgTable("exam_submissions", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const insertExamSubmissionSchema = createInsertSchema(examSubmissions).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertExamSubmissionSchema = createInsertSchema(examSubmissions).omit({ id: true, createdAt: true, updatedAt: true, gradedByUserId: true });
 export type ExamSubmission = typeof examSubmissions.$inferSelect;
 export type InsertExamSubmission = z.infer<typeof insertExamSubmissionSchema>;
 

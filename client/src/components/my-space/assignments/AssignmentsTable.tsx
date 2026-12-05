@@ -8,6 +8,7 @@ import { AssignmentSubmitDialog } from "./AssignmentSubmitDialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 import { ExamTakingDialog } from "@/pages/courses/dialogs/ExamTakingDialog";
 import { ExamCommentDialog } from "./ExamCommentDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -184,6 +185,7 @@ function CommentPopover({ comment }: { comment: string }) {
 interface AssignmentMobileCardProps {
   row: AssignmentRow;
   index: number;
+  showReviewMetadata: boolean;
   isStaff: boolean;
   canCreate: boolean;
   canEdit: boolean;
@@ -197,6 +199,7 @@ interface AssignmentMobileCardProps {
 function AssignmentMobileCard({
   row,
   index,
+  showReviewMetadata,
   isStaff,
   canCreate,
   canEdit,
@@ -235,6 +238,11 @@ function AssignmentMobileCard({
             {formatTime(row.startTime)} – {formatTime(row.endTime)} ·{" "}
             {WEEKDAY_SHORT[row.weekday] ?? ""} {formatDate(row.sessionDate)}
           </p>
+          {showReviewMetadata && (
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              {t("mySpace.assignments.sessionTeachers")}: {row.teacherNames?.length ? row.teacherNames.join(", ") : t("mySpace.assignments.unassignedTeacher")}
+            </p>
+          )}
         </div>
         <span
           className={cn(
@@ -304,7 +312,10 @@ function AssignmentMobileCard({
         </div>
       </div>
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-muted/30 p-2.5 sm:grid-cols-4">
+      <dl className={cn(
+        "mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-muted/30 p-2.5",
+        showReviewMetadata ? "sm:grid-cols-5" : "sm:grid-cols-4",
+      )}>
         <div className="min-w-0">
            <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{t("mySpace.assignments.student")}</dt>
           <dd className="mt-0.5 truncate text-xs font-medium text-foreground" title={row.studentName}>
@@ -323,6 +334,12 @@ function AssignmentMobileCard({
            <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{t("mySpace.assignments.comment")}</dt>
            <dd className="mt-0.5 text-xs text-foreground">{row.comment ? t("mySpace.assignments.commentExists") : "—"}</dd>
         </div>
+        {showReviewMetadata && (
+          <div className="min-w-0">
+            <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{t("mySpace.assignments.grader")}</dt>
+            <dd className="mt-0.5 truncate text-xs text-foreground" title={row.graderName || undefined}>{row.graderName || "—"}</dd>
+          </div>
+        )}
       </dl>
 
       {(row.submissionStatus === "submitted" || (isExam && isStaff && row.submissionId)) && (
@@ -444,6 +461,7 @@ export function AssignmentsTable({
 
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
+  const showReviewMetadata = permissionContext === "education";
 
   const uniqueClasses = useMemo(() => {
     const names = new Set(rows.map((r) => r.className).filter(Boolean));
@@ -525,8 +543,11 @@ export function AssignmentsTable({
     { label: t("mySpace.assignments.type"), minW: "min-w-[110px]", sticky: false },
     { label: t("mySpace.assignments.status"), minW: "min-w-[100px]", sticky: false },
     { label: t("mySpace.assignments.submission"), minW: "min-w-[80px]", sticky: false },
-    { label: t("mySpace.assignments.score"), minW: "min-w-[70px]", sticky: true, right: "right-[96px]" },
-    { label: t("mySpace.assignments.comment"), minW: "min-w-[96px]", sticky: true, right: "right-0" },
+    { label: t("mySpace.assignments.score"), minW: showReviewMetadata ? "w-[70px] min-w-[70px]" : "min-w-[70px]", sticky: true, right: showReviewMetadata ? "right-[246px]" : "right-[96px]" },
+    { label: t("mySpace.assignments.comment"), minW: showReviewMetadata ? "w-[96px] min-w-[96px]" : "min-w-[96px]", sticky: true, right: showReviewMetadata ? "right-[150px]" : "right-0" },
+    ...(showReviewMetadata
+      ? [{ label: t("mySpace.assignments.grader"), minW: "w-[150px] min-w-[150px]", sticky: true, right: "right-0" }]
+      : []),
   ];
 
   return (
@@ -848,6 +869,7 @@ export function AssignmentsTable({
                         key={`${row.classSessionId}-${row.homeworkId}-${row.studentId}`}
                         row={row}
                         index={idx}
+                        showReviewMetadata={showReviewMetadata}
                         isStaff={isStaff}
                         canCreate={canCreate}
                         canEdit={canEdit}
@@ -999,6 +1021,11 @@ export function AssignmentsTable({
                             <p className="text-[11px] text-muted-foreground mt-0.5">
                               {formatTime(row.startTime)} – {formatTime(row.endTime)}, {WEEKDAY_SHORT[row.weekday] ?? ""}: {formatDate(row.sessionDate)}
                             </p>
+                            {showReviewMetadata && (
+                              <p className="text-[11px] text-muted-foreground mt-0.5">
+                                {t("mySpace.assignments.sessionTeachers")}: {row.teacherNames?.length ? row.teacherNames.join(", ") : t("mySpace.assignments.unassignedTeacher")}
+                              </p>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <StudentNameLink studentId={row.studentId} name={row.studentName} code={row.studentCode} />
@@ -1116,7 +1143,10 @@ export function AssignmentsTable({
                               <span className="text-muted-foreground text-xs">—</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-center sticky right-[96px] bg-background z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
+                          <td className={cn(
+                            "px-4 py-3 text-center sticky bg-background z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]",
+                            showReviewMetadata ? "right-[246px]" : "right-[96px]",
+                          )}>
                             {row.score != null ? (
                               <span className="font-semibold text-foreground" data-testid={`score-${idx}`}>
                                 {row.score}
@@ -1125,7 +1155,10 @@ export function AssignmentsTable({
                               <span className="text-muted-foreground text-xs">—</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-center sticky right-0 bg-background z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
+                          <td className={cn(
+                            "px-4 py-3 text-center sticky bg-background z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]",
+                            showReviewMetadata ? "right-[150px]" : "right-0",
+                          )}>
                             {isExam && isStaff && row.submissionId ? (
                               row.comment ? (
                                 <div className="flex justify-center gap-1">
@@ -1183,6 +1216,13 @@ export function AssignmentsTable({
                               <span className="text-muted-foreground text-xs">—</span>
                             )}
                           </td>
+                          {showReviewMetadata && (
+                            <td className="px-4 py-3 text-center whitespace-nowrap sticky right-0 bg-background z-10 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
+                              <span className="text-xs text-foreground" title={row.graderName || undefined}>
+                                {row.graderName || <span className="text-muted-foreground">—</span>}
+                              </span>
+                            </td>
+                          )}
                         </tr>
                       );
                     }),
@@ -1203,6 +1243,9 @@ export function AssignmentsTable({
           permissionContext={permissionContext}
           canCreateGrade={canCreate}
           canEditGrade={canEdit}
+          onGraded={showReviewMetadata
+            ? () => queryClient.invalidateQueries({ queryKey: ["/api/learning-overview/assignments"] })
+            : undefined}
           onClose={() => { setSelectedRow(null); setViewOnly(false); }}
         />
       )}
@@ -1228,6 +1271,9 @@ export function AssignmentsTable({
           permissionContext={permissionContext}
           canCreate={canCreate}
           canEdit={canEdit}
+          onSaved={showReviewMetadata
+            ? () => queryClient.invalidateQueries({ queryKey: ["/api/learning-overview/assignments"] })
+            : undefined}
         />
       )}
     </div>

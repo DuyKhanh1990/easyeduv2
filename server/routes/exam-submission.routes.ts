@@ -292,7 +292,14 @@ export function registerExamSubmissionRoutes(app: Express): void {
         return res.status(403).json({ message: "Bạn không có quyền thêm hoặc sửa nhận xét bài kiểm tra." });
       }
 
-      const row = await updateExamSubmission(req.params.id, { comment: input.comment });
+      const row = await updateExamSubmission(req.params.id, {
+        comment: input.comment,
+        gradedByUserId: input.comment?.trim()
+          ? user.id
+          : oldRow.adjustedScore != null
+            ? oldRow.gradedByUserId
+            : null,
+      });
       if (!row) return res.status(404).json({ message: "Not found" });
       const [examMeta] = await db
         .select({ name: exams.name, code: exams.code, locationId: exams.locationId })
@@ -336,7 +343,19 @@ export function registerExamSubmissionRoutes(app: Express): void {
       });
       const input = patchSchema.parse(req.body);
       const oldRow = await getExamSubmission(req.params.id);
-      const row = await updateExamSubmission(req.params.id, input as any);
+      const user = req.user as any;
+      const scoreWillBeManual = input.adjustedScore !== undefined
+        ? input.adjustedScore !== null
+        : oldRow?.adjustedScore != null;
+      const commentWillExist = input.comment !== undefined
+        ? Boolean(input.comment?.trim())
+        : Boolean(oldRow?.comment?.trim());
+      const row = await updateExamSubmission(req.params.id, {
+        ...input,
+        ...(input.adjustedScore !== undefined || input.comment !== undefined
+          ? { gradedByUserId: scoreWillBeManual || commentWillExist ? user?.id ?? null : null }
+          : {}),
+      } as any);
       if (!row) return res.status(404).json({ message: "Not found" });
       const [examMeta] = await db
         .select({ name: exams.name, code: exams.code, locationId: exams.locationId })

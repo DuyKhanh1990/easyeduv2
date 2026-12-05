@@ -637,9 +637,15 @@ async function updateStaffAssignmentGrade(req: any, res: any, enforceMySpacePerm
       }
     }
 
+    const hasGrade = (typeof score === "string" && Boolean(score.trim()))
+      || (typeof gradingComment === "string" && Boolean(gradingComment.trim()));
     await db
       .update(studentSessionContents)
-      .set({ score: score ?? null, gradingComment: gradingComment ?? null })
+      .set({
+        score: score ?? null,
+        gradingComment: gradingComment ?? null,
+        gradedByUserId: hasGrade ? user.id : null,
+      })
       .where(eq(studentSessionContents.id, studentSessionContentId));
 
     res.json({ success: true });
