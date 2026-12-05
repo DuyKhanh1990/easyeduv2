@@ -234,17 +234,22 @@ export function BulkCollectDialog({
         note: note.trim() || undefined,
       });
       const apiData = await res.json();
+      const successfulIds = new Set<string>(
+        (apiData.results ?? [])
+          .filter((result: { id: string; ok: boolean }) => result.ok)
+          .map((result: { id: string; ok: boolean }) => result.id),
+      );
       return {
         ...apiData,
         _print: {
           items: [
-            ...unpaidInvoices.map(inv => ({
+            ...unpaidInvoices.filter(inv => successfulIds.has(inv.id)).map(inv => ({
               code: inv.code ?? "",
               description: inv.description || "",
               amount: parseNum(inv.grandTotal),
               isSchedule: false as const,
             })),
-            ...unpaidSchedules.map(s => ({
+            ...unpaidSchedules.filter(schedule => successfulIds.has(schedule.id)).map(s => ({
               code: s.code ?? "",
               description: s.label || "",
               amount: parseNum(s.amount),
@@ -261,9 +266,19 @@ export function BulkCollectDialog({
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/invoices"] });
       const { ok, failed } = data.summary ?? {};
+      const failureDetails = [...new Set<string>(
+        (data.results ?? [])
+          .filter((result: { ok: boolean }) => !result.ok)
+          .map((result: { error?: string }) => result.error)
+          .filter((message: string | undefined): message is string => Boolean(message)),
+      )].slice(0, 2);
+      const summaryDescription = t("finance.bulkCollectProcessed", {
+        count: ok ?? 0,
+        failed: failed > 0 ? `, ${failed} ${t("finance.receipts")}` : "",
+      });
       toast({
         title: t("finance.bulkCollectSuccess", { type: invoiceType === "Thu" ? t("finance.incomeWord") : t("finance.expenseWord") }),
-        description: t("finance.bulkCollectProcessed", { count: ok ?? 0, failed: failed > 0 ? `, ${failed} ${t("finance.receipts")}` : "" }),
+        description: [summaryDescription, ...failureDetails].join(" "),
         variant: failed > 0 ? "destructive" : "default",
       });
       const printItems = data._print?.items ?? [];

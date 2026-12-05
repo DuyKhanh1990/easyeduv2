@@ -555,7 +555,14 @@ export function ScheduleProgressPopover({
           : inv.appliedBankAccount}
         onConfirm={details => {
           if (!paymentStatusTarget) return;
-          const options = { onSuccess: () => setPaymentStatusTarget(null) };
+          const options = {
+            onSuccess: () => setPaymentStatusTarget(null),
+            onError: (err: any) => toast({
+              title: t("finance.updateError"),
+              description: err?.message || t("finance.noUpdateRetry"),
+              variant: "destructive",
+            }),
+          };
           if (paymentStatusTarget.kind === "invoice") {
             updateInvoiceMutation.mutate(
               { status: paymentStatusTarget.status, ...details },
@@ -577,13 +584,18 @@ export function ScheduleProgressPopover({
         isPending={updateStatusMutation.isPending || updateInvoiceMutation.isPending}
         onConfirm={() => {
           if (!returnToUnpaidTarget) return;
-          const onSuccess = () => setReturnToUnpaidTarget(null);
+           const onSuccess = () => setReturnToUnpaidTarget(null);
+           const onError = (err: any) => toast({
+             title: t("finance.updateError"),
+             description: err?.message || t("finance.noUpdateRetry"),
+             variant: "destructive",
+           });
           if (returnToUnpaidTarget.kind === "invoice") {
-            updateInvoiceMutation.mutate({ status: "unpaid" }, { onSuccess });
+             updateInvoiceMutation.mutate({ status: "unpaid" }, { onSuccess, onError });
           } else {
             updateStatusMutation.mutate(
               { scheduleId: returnToUnpaidTarget.scheduleId, status: "unpaid" },
-              { onSuccess },
+               { onSuccess, onError },
             );
           }
         }}

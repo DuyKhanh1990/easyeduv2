@@ -81,6 +81,29 @@ const STATUS_LABEL: Record<string, string> = {
 const isPaidInvoiceStatus = (status: string | null | undefined): boolean =>
   status === "paid" || status === "confirmed";
 
+async function getFundVoucherStatusChangeBlockMessage(
+  invoiceId: string,
+  invoiceScheduleId?: string,
+): Promise<string | null> {
+  const linkedVouchers = await db.select({
+    id: financeFundTransactions.id,
+    voucherCode: financeFundTransactions.voucherCode,
+  }).from(financeFundTransactions).where(
+    invoiceScheduleId
+      ? eq(financeFundTransactions.invoiceScheduleId, invoiceScheduleId)
+      : eq(financeFundTransactions.invoiceId, invoiceId),
+  );
+  if (linkedVouchers.length === 0) return null;
+
+  const codes = [...new Set(linkedVouchers.map(row =>
+    row.voucherCode?.trim() || row.id.slice(0, 8).toUpperCase(),
+  ))];
+  if (codes.length === 1) {
+    return `Hóa đơn đang liên kết với Phiếu Nhập xuất quỹ: ${codes[0]}. Vui lòng xóa/sửa phiếu ${codes[0]} bỏ liên kết để thực hiện được thao tác chuyển này.`;
+  }
+  return `Hóa đơn đang liên kết với các Phiếu Nhập xuất quỹ: ${codes.join(", ")}. Vui lòng xóa/sửa các phiếu ${codes.join(", ")} bỏ liên kết để thực hiện được thao tác chuyển này.`;
+}
+
 function getFundTransactionAuditSnapshot(transaction: typeof financeFundTransactions.$inferSelect) {
   return {
     voucherCode: transaction.voucherCode,
@@ -3463,6 +3486,13 @@ export function registerFinanceRoutes(app: Express): void {
         if (!before || !isInvoiceStatusVisible(before.type, before.status, scopes)) {
           return res.status(404).json({ message: "Không tìm thấy hóa đơn" });
         }
+        if (
+          (parsed.data.status === "paid" || parsed.data.status === "unpaid")
+          && before.status !== parsed.data.status
+        ) {
+          const blockMessage = await getFundVoucherStatusChangeBlockMessage(before.id);
+          if (blockMessage) return res.status(409).json({ message: blockMessage });
+        }
       }
       const effectiveCreatedAt = invoiceBusinessDateOnly(
         parsed.data.createdAt ?? before?.createdAt,
@@ -4069,6 +4099,13 @@ export function registerFinanceRoutes(app: Express): void {
       if (!isInvoiceStatusVisible(invoice.type, scheduleBefore.status, scopes)) {
         return res.status(404).json({ message: "Không tìm thấy đợt thanh toán" });
       }
+      if (
+        (status === "paid" || status === "unpaid")
+        && scheduleBefore.status !== status
+      ) {
+        const blockMessage = await getFundVoucherStatusChangeBlockMessage(invoice.id, scheduleBefore.id);
+        if (blockMessage) return res.status(409).json({ message: blockMessage });
+      }
 
       const paymentMethod = typeof req.body?.paymentMethod === "string"
         ? req.body.paymentMethod.trim()
@@ -4319,6 +4356,11 @@ export function registerFinanceRoutes(app: Express): void {
             continue;
           }
           if (isPaidInvoiceStatus(before.status)) { results.push({ id, ok: true, code: before.code ?? undefined }); continue; }
+          const blockMessage = await getFundVoucherStatusChangeBlockMessage(before.id);
+          if (blockMessage) {
+            results.push({ id, ok: false, code: before.code ?? undefined, error: blockMessage });
+            continue;
+          }
 
           const grandTotal = parseFloat(before.grandTotal ?? "0");
           const paidAt = paymentDate ? new Date(paymentDate) : new Date();
@@ -4416,6 +4458,11 @@ export function registerFinanceRoutes(app: Express): void {
           }
           if (isPaidInvoiceStatus(scheduleBefore.status)) {
             results.push({ id: schedId, ok: true, code: scheduleBefore.code ?? undefined });
+            continue;
+          }
+          const blockMessage = await getFundVoucherStatusChangeBlockMessage(scheduleBefore.invoiceId, scheduleBefore.id);
+          if (blockMessage) {
+            results.push({ id: schedId, ok: false, code: scheduleBefore.code ?? undefined, error: blockMessage });
             continue;
           }
 
@@ -4558,6 +4605,13 @@ export function registerFinanceRoutes(app: Express): void {
         return res.status(400).json({
           message: "Hoá đơn có các đợt thanh toán; hãy thao tác trên từng đợt con.",
         });
+      }
+      if (
+        (status === "paid" || status === "unpaid")
+        && before.status !== status
+      ) {
+        const blockMessage = await getFundVoucherStatusChangeBlockMessage(before.id);
+        if (blockMessage) return res.status(409).json({ message: blockMessage });
       }
       const paymentMethod = typeof req.body?.paymentMethod === "string"
         ? req.body.paymentMethod.trim()

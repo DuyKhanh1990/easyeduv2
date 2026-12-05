@@ -71,7 +71,11 @@ export function ScheduleStatusDropdown({
       { scheduleId, status },
       {
         onSuccess: () => setOpen(false),
-        onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+        onError: err => toast({
+          title: t("finance.updateError"),
+          description: err?.message || t("finance.noUpdateRetry"),
+          variant: "destructive",
+        }),
       },
     );
   };
@@ -130,7 +134,11 @@ export function ScheduleStatusDropdown({
                 setQuickPaymentOpen(false);
                 setPendingStatus(null);
               },
-              onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+              onError: err => toast({
+                title: t("finance.updateError"),
+                description: err?.message || t("finance.noUpdateRetry"),
+                variant: "destructive",
+              }),
             },
           );
         }}
@@ -143,7 +151,11 @@ export function ScheduleStatusDropdown({
           { scheduleId, status: "unpaid" },
           {
             onSuccess: () => setReturnToUnpaidConfirmOpen(false),
-            onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+            onError: err => toast({
+              title: t("finance.updateError"),
+              description: err?.message || t("finance.noUpdateRetry"),
+              variant: "destructive",
+            }),
           },
         )}
       />

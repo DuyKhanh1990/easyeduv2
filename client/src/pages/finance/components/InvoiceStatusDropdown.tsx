@@ -76,7 +76,11 @@ export function InvoiceStatusDropdown({
       { invoiceId, status },
       {
         onSuccess: () => setOpen(false),
-        onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+        onError: err => toast({
+          title: t("finance.updateError"),
+          description: err?.message || t("finance.noUpdateRetry"),
+          variant: "destructive",
+        }),
       },
     );
   };
@@ -135,7 +139,11 @@ export function InvoiceStatusDropdown({
                 setQuickPaymentOpen(false);
                 setPendingStatus(null);
               },
-              onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+              onError: err => toast({
+                title: t("finance.updateError"),
+                description: err?.message || t("finance.noUpdateRetry"),
+                variant: "destructive",
+              }),
             },
           );
         }}
@@ -148,7 +156,11 @@ export function InvoiceStatusDropdown({
           { invoiceId, status: "unpaid" },
           {
             onSuccess: () => setReturnToUnpaidConfirmOpen(false),
-            onError: () => toast({ title: t("finance.updateError"), variant: "destructive" }),
+            onError: err => toast({
+              title: t("finance.updateError"),
+              description: err?.message || t("finance.noUpdateRetry"),
+              variant: "destructive",
+            }),
           },
         )}
       />
