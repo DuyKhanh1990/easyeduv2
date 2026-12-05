@@ -1411,12 +1411,19 @@ export function ImportQuestionsDialog({ open, onClose, onQuestionsImported }: Im
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className={cn(
+        "max-h-[90vh]",
+        importMode === "ai"
+          ? "flex h-[90vh] w-[95vw] max-w-[95vw] flex-col overflow-hidden p-0 sm:max-w-[95vw]"
+          : "max-w-3xl overflow-y-auto",
+      )}>
+        <DialogHeader className={importMode === "ai" ? "shrink-0 px-6 pb-2 pt-6" : undefined}>
           <DialogTitle className="text-base font-semibold">Tải lên câu hỏi</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 pt-1">
+        <div className={importMode === "ai"
+          ? "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6 pt-1"
+          : "space-y-4 pt-1"}>
           <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-1">
             <button
               type="button"

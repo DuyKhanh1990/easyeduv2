@@ -231,9 +231,10 @@ export function AIImportQuestionsPanel({ isSaving, onImport, onCancel }: Props) 
 
   const selectedCount = selected.size;
   const isBusy = isAnalyzing || isSaving;
+  const hasResults = questions.length > 0;
 
-  return (
-    <div className="space-y-4">
+  function renderInfoCard() {
+    return (
       <div className="rounded-lg border border-violet-200 bg-violet-50/70 p-4 dark:border-violet-900 dark:bg-violet-950/20">
         <div className="flex items-start gap-3">
           <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-violet-600" />
@@ -248,68 +249,89 @@ export function AIImportQuestionsPanel({ isSaving, onImport, onCancel }: Props) 
           </div>
         </div>
       </div>
+    );
+  }
 
-      {!file ? (
-        <div
-          onDrop={handleDrop}
-          onDragOver={(event) => { event.preventDefault(); setIsDragOver(true); }}
-          onDragLeave={() => setIsDragOver(false)}
-          onClick={() => inputRef.current?.click()}
-          data-testid="ai-import-drop-zone"
-          className={`flex min-h-44 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
-            isDragOver ? "border-violet-500 bg-violet-50 dark:bg-violet-950/20" : "border-border hover:border-violet-400 hover:bg-muted/30"
-          }`}
-        >
-          <Upload className={`h-8 w-8 ${isDragOver ? "text-violet-600" : "text-muted-foreground"}`} />
-          <p className="text-sm font-medium">
-            Kéo thả tài liệu vào đây hoặc <span className="text-violet-700 underline underline-offset-2">chọn file</span>
+  function renderFileCard() {
+    if (!file) return null;
+    return (
+      <div className="flex items-center gap-3 rounded-lg border bg-background p-3">
+        {/\.(png|jpe?g|webp)$/i.test(file.name)
+          ? <ImageIcon className="h-5 w-5 shrink-0 text-blue-600" />
+          : <FileText className="h-5 w-5 shrink-0 text-blue-600" />}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{file.name}</p>
+          <p className="text-xs text-muted-foreground">
+            {(file.size / 1024).toFixed(1)} KB
+            {isAnalyzing ? " · Đang đọc và tách câu hỏi..." : questions.length ? ` · ${questions.length} câu được nhận diện` : ""}
           </p>
-          <p className="text-xs text-muted-foreground">Ảnh PNG/JPG/WEBP · PDF · Word DOCX</p>
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".pdf,.docx,.png,.jpg,.jpeg,.webp"
-            className="hidden"
-            onChange={handleFileInput}
-            data-testid="input-ai-import-file"
-          />
         </div>
-      ) : (
-        <div className="flex items-center gap-3 rounded-lg border bg-background p-3">
-          {/\.(png|jpe?g|webp)$/i.test(file.name)
-            ? <ImageIcon className="h-5 w-5 shrink-0 text-blue-600" />
-            : <FileText className="h-5 w-5 shrink-0 text-blue-600" />}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">{file.name}</p>
-            <p className="text-xs text-muted-foreground">
-              {(file.size / 1024).toFixed(1)} KB
-              {isAnalyzing ? " · Đang đọc và tách câu hỏi..." : questions.length ? ` · ${questions.length} câu được nhận diện` : ""}
-            </p>
-          </div>
-          {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> : (
-            <div className="flex items-center gap-1">
-              {questions.length === 0 && (
-                <Button variant="outline" size="sm" onClick={() => void analyzeFile(file)} disabled={isBusy}>
-                  Thử lại
-                </Button>
-              )}
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={resetFile} disabled={isBusy} aria-label="Xóa file">
-                <X className="h-4 w-4" />
+        {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> : (
+          <div className="flex items-center gap-1">
+            {questions.length === 0 && (
+              <Button variant="outline" size="sm" onClick={() => void analyzeFile(file)} disabled={isBusy}>
+                Thử lại
               </Button>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={resetFile} disabled={isBusy} aria-label="Xóa file">
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
-      {fileWarnings.length > 0 && (
-        <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200">
-          {fileWarnings.map((warning, index) => <p key={index}>{warning}</p>)}
-        </div>
-      )}
+  function renderWarnings() {
+    if (fileWarnings.length === 0) return null;
+    return (
+      <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-200">
+        {fileWarnings.map((warning, index) => <p key={index}>{warning}</p>)}
+      </div>
+    );
+  }
 
-      {questions.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+  function renderDropZone() {
+    return (
+      <div
+        onDrop={handleDrop}
+        onDragOver={(event) => { event.preventDefault(); setIsDragOver(true); }}
+        onDragLeave={() => setIsDragOver(false)}
+        onClick={() => inputRef.current?.click()}
+        data-testid="ai-import-drop-zone"
+        className={`flex min-h-44 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+          isDragOver ? "border-violet-500 bg-violet-50 dark:bg-violet-950/20" : "border-border hover:border-violet-400 hover:bg-muted/30"
+        }`}
+      >
+        <Upload className={`h-8 w-8 ${isDragOver ? "text-violet-600" : "text-muted-foreground"}`} />
+        <p className="text-sm font-medium">
+          Kéo thả tài liệu vào đây hoặc <span className="text-violet-700 underline underline-offset-2">chọn file</span>
+        </p>
+        <p className="text-xs text-muted-foreground">Ảnh PNG/JPG/WEBP · PDF · Word DOCX</p>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".pdf,.docx,.png,.jpg,.jpeg,.webp"
+          className="hidden"
+          onChange={handleFileInput}
+          data-testid="input-ai-import-file"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={hasResults ? "flex min-h-0 flex-1 flex-col" : "space-y-4"}>
+      {hasResults ? (
+        <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+          <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+            {renderInfoCard()}
+            {renderFileCard()}
+            {renderWarnings()}
+          </aside>
+
+          <section className="flex min-h-0 min-w-0 flex-col gap-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-semibold">Kiểm tra câu hỏi nhận diện được</p>
               <p className="text-xs text-muted-foreground">Có thể sửa nội dung và loại câu trước khi lưu.</p>
@@ -324,7 +346,7 @@ export function AIImportQuestionsPanel({ isSaving, onImport, onCancel }: Props) 
             </Button>
           </div>
 
-          <div className="max-h-[45vh] space-y-3 overflow-y-auto pr-1">
+          <div className="max-h-[45vh] min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 lg:max-h-none">
             {questions.map((question, index) => {
               const ready = isStructurallyReady(question);
               const questionOptions = Array.isArray(question.options) ? question.options : [];
@@ -509,7 +531,7 @@ export function AIImportQuestionsPanel({ isSaving, onImport, onCancel }: Props) 
             })}
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t pt-3">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t pt-3">
             <p className="text-xs text-muted-foreground">{selectedCount} câu đã chọn</p>
             <div className="flex gap-2">
               <Button variant="outline" onClick={onCancel} disabled={isBusy}>Hủy</Button>
@@ -519,7 +541,14 @@ export function AIImportQuestionsPanel({ isSaving, onImport, onCancel }: Props) 
               </Button>
             </div>
           </div>
-        </>
+          </section>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {renderInfoCard()}
+          {file ? renderFileCard() : renderDropZone()}
+          {renderWarnings()}
+        </div>
       )}
     </div>
   );
