@@ -1955,6 +1955,7 @@ const DASHBOARD_REPORTS = [
   { value: "hoc-vien-moi", name: "Báo cáo Học viên mới" },
   { value: "chuyen-doi", name: "Báo cáo Chuyển đổi" },
   { value: "lich-su-cuoc-goi", name: "Lịch sử cuộc gọi" },
+  { value: "bao-cao-quy", name: "Báo cáo quỹ" },
 ];
 
 type PermKey = typeof PERM_COLS[number]["key"];
@@ -2006,7 +2007,7 @@ const READ_ONLY_RESOURCES = new Set([
   "/#bao-cao/thu-chi", "/#bao-cao/phan-bo", "/#bao-cao/doanh-thu-lop-hoc",
   "/#bao-cao/doanh-thu-nhan-su", "/#bao-cao/phan-bo-hoc-phi",
   "/#bao-cao/thoi-gian-giang-day", "/#bao-cao/hoc-vien-moi", "/#bao-cao/chuyen-doi",
-  "/#bao-cao/lich-su-cuoc-goi",
+  "/#bao-cao/lich-su-cuoc-goi", "/#bao-cao/bao-cao-quy",
 ]);
 const NO_EDIT_DELETE_RESOURCES = new Set(["/attendance"]);
 const NO_VIEW_ALL_RESOURCES = new Set([EDUCATION_OTHER_CONFIG_RESOURCE]);
@@ -2037,6 +2038,7 @@ const PERM_DESCRIPTIONS: Record<string, string> = {
   "/#bao-cao/hoc-vien-moi": "Xem / Xem all: nhân sự có quyền xem báo cáo Học viên mới.",
   "/#bao-cao/chuyen-doi": "Xem / Xem all: nhân sự có quyền xem báo cáo Chuyển đổi.",
   "/#bao-cao/lich-su-cuoc-goi": "Xem / Xem all: nhân sự có quyền xem báo cáo lịch sử cuộc gọi Omicall.",
+  "/#bao-cao/bao-cao-quy": "Xem / Xem all: nhân sự có quyền xem báo cáo tồn đầu kỳ, nhập, xuất và tồn cuối kỳ theo quỹ.",
   // MY SPACE
   "/my-space/calendar": "Xem luôn bật. Nhân sự được điểm danh, ghi chú, nhận xét và giao/thêm nội dung trong buổi được phân công. Thêm chỉ cấp quyền thêm học viên; Sửa áp dụng cho cập nhật hạn nội dung đã giao; Xóa cho phép gỡ nội dung đã giao trong buổi được phân công. Xem all không áp dụng.",
   "/my-space/assignments": "Xem luôn bật mặc định. Thêm: thêm nhận xét, điểm hoặc chấm bài lần đầu. Sửa: cập nhật nhận xét, điểm hoặc kết quả chấm bài.",
@@ -2145,6 +2147,7 @@ const PERM_DESCRIPTIONS_EN: Record<string, string> = {
   "/#bao-cao/hoc-vien-moi": "View / View All: view the New Students report.",
   "/#bao-cao/chuyen-doi": "View / View All: view the Conversion report.",
   "/#bao-cao/lich-su-cuoc-goi": "View / View All: view the Omicall Call History report.",
+  "/#bao-cao/bao-cao-quy": "View / View All: view the beginning balance, income, expense, and ending balance report by fund.",
   "/my-space/calendar": "View is always enabled. Assigned staff can attend, add notes, review, and assign/add session content. Create only adds students; Edit controls changing assigned-content due dates; Delete allows removing assigned content from an assigned session. View All does not apply.",
   "/my-space/assignments": "View is always enabled. Create: add feedback, a score, or an initial grade. Edit: update feedback, scores, or an existing grade.",
   "/my-space/score-sheet": "View is always enabled by default. Create allows new score sheets; Edit allows updating them. View All and Delete do not apply.",

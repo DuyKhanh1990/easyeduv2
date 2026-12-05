@@ -11,6 +11,7 @@ import { ThoiGianGiangDayReport } from "./reports/ThoiGianGiangDayReport";
 import { HocVienMoiReport } from "./reports/HocVienMoiReport";
 import { ChuyenDoiReport } from "./reports/ChuyenDoiReport";
 import { CallHistoryReport } from "./reports/CallHistoryReport";
+import { BaoCaoQuyReport } from "./reports/BaoCaoQuyReport";
 import { Redirect } from "wouter";
 import { useMyPermissions, canAccessItem } from "@/hooks/use-my-permissions";
 import { useSidebarVisibility } from "@/hooks/use-sidebar-visibility";
@@ -707,6 +708,7 @@ const ALL_REPORTS = [
   { value: "hoc-vien-moi",       name: "Báo cáo Học viên mới",   desc: "Thống kê học viên / phụ huynh được tạo mới theo kỳ",      color: "sky" },
   { value: "chuyen-doi",         name: "Báo cáo Chuyển đổi",     desc: "Thống kê học viên được chuyển đổi theo mối quan hệ",      color: "indigo" },
   { value: "lich-su-cuoc-goi",   name: "Lịch sử cuộc gọi",       desc: "Theo dõi cuộc gọi vào, gọi ra và ghi âm qua Omicall hoặc VoIP24H", color: "red" },
+  { value: "bao-cao-quy",        name: "Báo cáo quỹ",            desc: "Tổng hợp tồn đầu kỳ, nhập, xuất và tồn cuối kỳ theo quỹ", color: "blue" },
 ] as const;
 
 type ReportValue = typeof ALL_REPORTS[number]["value"];
@@ -2163,6 +2165,8 @@ export function Dashboard() {
                 onBack={() => setActiveReport(null)}
                 defaultLocationId={locationId || "all"}
               />
+            ) : activeReport === "bao-cao-quy" ? (
+              <BaoCaoQuyReport onBack={() => setActiveReport(null)} />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mt-4">
                 {visibleReports.map(report => {
@@ -2181,6 +2185,7 @@ export function Dashboard() {
                   const ReportIcon = (report.value === "hoc-vien-moi") ? UserPlus
                     : (report.value === "chuyen-doi") ? TrendingUp
                     : (report.value === "lich-su-cuoc-goi") ? PhoneCall
+                    : (report.value === "bao-cao-quy") ? Wallet
                     : FileText;
                   return (
                     <div

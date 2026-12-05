@@ -2566,6 +2566,240 @@ export function registerFinanceRoutes(app: Express): void {
     }
   });
 
+  const getFundReportScope = async (req: any) => {
+    const permission = await getEffectivePermissions(req.roleIds ?? [], "/#bao-cao/bao-cao-quy");
+    if (!req.isSuperAdmin && !permission.canView && !permission.canViewAll) {
+      return { error: "Bạn không có quyền xem Báo cáo quỹ.", allowedLocationIds: [] as string[], locationId: undefined };
+    }
+    const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
+    const requestedLocationId = typeof req.query.locationId === "string" && req.query.locationId !== "all"
+      ? req.query.locationId
+      : undefined;
+    if (!req.isSuperAdmin && requestedLocationId && !allowedLocationIds.includes(requestedLocationId)) {
+      return { error: "Bạn không có quyền xem dữ liệu cơ sở này.", allowedLocationIds, locationId: undefined };
+    }
+    return { error: null, allowedLocationIds, locationId: requestedLocationId };
+  };
+  const isFundReportDate = (value: unknown): value is string => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  const getFundReportDates = (query: any) => ({
+    dateFrom: query.dateFrom,
+    dateTo: query.dateTo,
+  });
+
+  app.get("/api/finance/reports/funds", async (req, res) => {
+    try {
+      const scope = await getFundReportScope(req);
+      if (scope.error) return res.status(403).json({ message: scope.error });
+      const { dateFrom, dateTo } = getFundReportDates(req.query);
+      if (!isFundReportDate(dateFrom) || !isFundReportDate(dateTo) || dateFrom > dateTo) {
+        return res.status(400).json({ message: "Khoảng ngày báo cáo không hợp lệ." });
+      }
+      if (!req.isSuperAdmin && scope.allowedLocationIds.length === 0) return res.json({ items: [] });
+
+      const fundScope = [
+        ...(scope.locationId ? [eq(financeFunds.locationId, scope.locationId)] : []),
+        ...(!req.isSuperAdmin ? [inArray(financeFunds.locationId, scope.allowedLocationIds)] : []),
+      ];
+      const signedAmount = sql`
+        CASE
+          WHEN ${financeFundTransactions.kind} = 'Nhập quỹ' THEN ${financeFundTransactions.amount}
+          WHEN ${financeFundTransactions.kind} = 'Chuyển quỹ'
+            AND ${financeFundTransactions.destinationFundId} = ${financeFunds.id}
+            THEN ${financeFundTransactions.amount}
+          ELSE -${financeFundTransactions.amount}
+        END
+      `;
+      const rows = await db.select({
+        fundId: financeFunds.id,
+        fundName: financeFunds.name,
+        fundCode: financeFunds.code,
+        isActive: financeFunds.isActive,
+        locationId: locations.id,
+        locationName: locations.name,
+        openingBalance: sql<string>`COALESCE(SUM(
+          CASE WHEN ${financeFundTransactions.createdAt}::date < ${dateFrom}::date
+            THEN ${signedAmount} ELSE 0 END
+        ), 0)::text`,
+        income: sql<string>`COALESCE(SUM(
+          CASE
+            WHEN ${financeFundTransactions.createdAt}::date >= ${dateFrom}::date
+              AND ${financeFundTransactions.createdAt}::date <= ${dateTo}::date
+              AND (
+                ${financeFundTransactions.kind} = 'Nhập quỹ'
+                OR (
+                  ${financeFundTransactions.kind} = 'Chuyển quỹ'
+                  AND ${financeFundTransactions.destinationFundId} = ${financeFunds.id}
+                )
+              )
+            THEN ${financeFundTransactions.amount} ELSE 0
+          END
+        ), 0)::text`,
+        expense: sql<string>`COALESCE(SUM(
+          CASE
+            WHEN ${financeFundTransactions.createdAt}::date >= ${dateFrom}::date
+              AND ${financeFundTransactions.createdAt}::date <= ${dateTo}::date
+              AND (
+                ${financeFundTransactions.kind} = 'Xuất quỹ'
+                OR (
+                  ${financeFundTransactions.kind} = 'Chuyển quỹ'
+                  AND ${financeFundTransactions.fundId} = ${financeFunds.id}
+                )
+              )
+            THEN ${financeFundTransactions.amount} ELSE 0
+          END
+        ), 0)::text`,
+      })
+        .from(financeFunds)
+        .innerJoin(locations, eq(locations.id, financeFunds.locationId))
+        .leftJoin(financeFundTransactions, and(
+          or(
+            eq(financeFundTransactions.fundId, financeFunds.id),
+            and(
+              eq(financeFundTransactions.kind, "Chuyển quỹ"),
+              eq(financeFundTransactions.destinationFundId, financeFunds.id),
+            ),
+          ),
+          eq(financeFundTransactions.status, "confirmed"),
+        ))
+        .where(fundScope.length ? and(...fundScope) : undefined)
+        .groupBy(financeFunds.id, financeFunds.name, financeFunds.code, financeFunds.isActive, locations.id, locations.name)
+        .orderBy(asc(locations.name), asc(financeFunds.code), asc(financeFunds.name));
+
+      res.json({
+        items: rows.map(row => {
+          const openingBalance = Number(row.openingBalance) || 0;
+          const income = Number(row.income) || 0;
+          const expense = Number(row.expense) || 0;
+          return {
+            ...row,
+            openingBalance,
+            income,
+            expense,
+            closingBalance: openingBalance + income - expense,
+          };
+        }),
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/finance/reports/funds/transactions", async (req, res) => {
+    try {
+      const scope = await getFundReportScope(req);
+      if (scope.error) return res.status(403).json({ message: scope.error });
+      const { dateFrom, dateTo } = getFundReportDates(req.query);
+      if (!isFundReportDate(dateFrom) || !isFundReportDate(dateTo) || dateFrom > dateTo) {
+        return res.status(400).json({ message: "Khoảng ngày báo cáo không hợp lệ." });
+      }
+      if (!req.isSuperAdmin && scope.allowedLocationIds.length === 0) return res.json({ items: [] });
+
+      const conditions = [
+        eq(financeFundTransactions.status, "confirmed"),
+        sql`${financeFundTransactions.createdAt}::date >= ${dateFrom}::date`,
+        sql`${financeFundTransactions.createdAt}::date <= ${dateTo}::date`,
+        ...(scope.locationId ? [eq(financeFundTransactions.locationId, scope.locationId)] : []),
+        ...(!req.isSuperAdmin ? [inArray(financeFundTransactions.locationId, scope.allowedLocationIds)] : []),
+      ];
+      const rows = await db.select({
+        id: financeFundTransactions.id,
+        voucherCode: financeFundTransactions.voucherCode,
+        kind: financeFundTransactions.kind,
+        title: financeFundTransactions.title,
+        amount: financeFundTransactions.amount,
+        createdAt: financeFundTransactions.createdAt,
+        fundId: financeFundTransactions.fundId,
+        fundName: financeFunds.name,
+        fundCode: financeFunds.code,
+        destinationFundId: financeFundTransactions.destinationFundId,
+        locationName: locations.name,
+      })
+        .from(financeFundTransactions)
+        .innerJoin(financeFunds, eq(financeFundTransactions.fundId, financeFunds.id))
+        .innerJoin(locations, eq(financeFundTransactions.locationId, locations.id))
+        .where(and(...conditions))
+        .orderBy(desc(financeFundTransactions.createdAt), asc(financeFundTransactions.voucherCode));
+      const destinationIds = [...new Set(rows
+        .map(row => row.destinationFundId)
+        .filter((id): id is string => Boolean(id)))];
+      const destinations = destinationIds.length
+        ? await db.select({
+            id: financeFunds.id,
+            name: financeFunds.name,
+            code: financeFunds.code,
+          }).from(financeFunds).where(inArray(financeFunds.id, destinationIds))
+        : [];
+      const destinationById = new Map(destinations.map(fund => [fund.id, fund]));
+
+      const items = rows.flatMap((row): Array<{
+        id: string;
+        voucherCode: string;
+        kind: string;
+        title: string;
+        amount: number;
+        createdAt: Date;
+        locationName: string;
+        fund: string;
+        movement: "Nhập" | "Xuất";
+        relatedFund: string | null;
+      }> => {
+          const amount = Number(row.amount) || 0;
+          const destination = row.destinationFundId ? destinationById.get(row.destinationFundId) : undefined;
+          const fundLabel = [row.fundCode, row.fundName].filter(Boolean).join(" · ");
+          if (row.kind !== "Chuyển quỹ" || !row.destinationFundId) {
+            return [{
+              id: row.id,
+              voucherCode: row.voucherCode,
+              kind: row.kind,
+              title: row.title,
+              amount,
+              createdAt: row.createdAt,
+              locationName: row.locationName,
+              fund: fundLabel,
+              movement: row.kind === "Nhập quỹ" ? "Nhập" as const : "Xuất" as const,
+              relatedFund: null,
+            }];
+          }
+          const destinationLabel = destination
+            ? [destination.code, destination.name].filter(Boolean).join(" · ")
+            : "Quỹ không còn tồn tại";
+          return [
+            {
+              id: `${row.id}-source`,
+              voucherCode: row.voucherCode,
+              kind: row.kind,
+              title: row.title,
+              amount,
+              createdAt: row.createdAt,
+              locationName: row.locationName,
+              fund: fundLabel,
+              movement: "Xuất",
+              relatedFund: destinationLabel,
+            },
+            {
+              id: `${row.id}-destination`,
+              voucherCode: row.voucherCode,
+              kind: row.kind,
+              title: row.title,
+              amount,
+              createdAt: row.createdAt,
+              locationName: row.locationName,
+              fund: destinationLabel,
+              movement: "Nhập",
+              relatedFund: fundLabel,
+            },
+          ];
+        });
+      res.json({ items });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/finance/invoices/summary", async (req, res) => {
     try {
       const q = req.query as Record<string, any>;
