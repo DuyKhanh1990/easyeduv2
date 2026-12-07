@@ -524,8 +524,6 @@ Mục tiêu: tách đúng 3 phần READING PASSAGE 1, 2, 3; chép nguyên văn b
 Chỉ dùng các type có sẵn: single_choice, multiple_choice, fill_blank, essay, matching.
 - TRUE/FALSE/NOT GIVEN và câu chọn một đáp án: single_choice; tạo lựa chọn tương ứng, đúng theo đề.
 - Chọn nhiều đáp án: multiple_choice.
-- Ngoại lệ IELTS: nếu tiêu đề nhóm là “Questions 25–26” và hướng dẫn yêu cầu chọn TWO đáp án/ghi vào hai ô 25–26, tạo đúng hai câu single_choice, một cho số 25 và một cho số 26; không gộp thành multiple_choice. Hai câu dùng cùng câu dẫn và cùng choiceBank, hiển thị dropdown, mỗi câu 1 điểm. Khi có answer key, đặt cùng cặp chữ cái đúng (ví dụ "A,C") ở correctAnswer của cả hai câu để chấp nhận hai thứ tự; không có key thì null.
-- Không suy đoán đáp án. Với cặp hai ô, không được gán đáp án khác nhau cho 25 và 26 nếu tài liệu không xác định thứ tự.
 - Điền từ / trả lời ngắn: fill_blank; một câu hỏi cho mỗi số câu, dùng {1} trong content và options [{ "id":"1", "score":1, "answers":[] }].
 - Matching có danh sách lựa chọn chung (ví dụ chọn A–H để hoàn thành từng câu): vẫn là single_choice cho từng số câu, đặt displayMode="dropdown" và dropdownLabelMode="id". Đưa danh sách A–H vào choiceBank của nhóm để hiện một lần; options của từng câu giữ cùng id/text để chấm tự động.
 - Với dạng điền câu bằng chữ cái từ answer bank, không biến "Questions 20–24", hướng dẫn, hay các mục A–H thành câu hỏi riêng hoặc tiêu đề câu. Tiêu đề nhóm là "Questions 20–24"; instructions chỉ chứa hướng dẫn; choiceBank chứa từng mục A–H.
