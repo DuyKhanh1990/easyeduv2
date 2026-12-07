@@ -522,6 +522,8 @@ export function ExamDetail() {
 
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [showSectionDialog, setShowSectionDialog] = useState(false);
+  const [showPassageTextDialog, setShowPassageTextDialog] = useState(false);
+  const [passageTextDraft, setPassageTextDraft] = useState("");
 
   const [showPickFromBank, setShowPickFromBank] = useState(false);
   const [showAIDialog, setShowAIDialog] = useState(false);
@@ -723,14 +725,15 @@ export function ExamDetail() {
   const [uploadingAudio, setUploadingAudio] = useState(false);
 
   const updateSectionMediaMutation = useMutation({
-    mutationFn: (data: Record<string, string>) =>
+    mutationFn: (data: Record<string, string | null>) =>
       apiRequest("PUT", `/api/exams/${examId}/sections/${activeSection}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/exams", examId, "sections"] });
-      toast({ title: "Đã lưu file đính kèm" });
+      queryClient.invalidateQueries({ queryKey: ["/api/exams", examId, "preview"] });
+      toast({ title: "Đã lưu nội dung phần thi" });
     },
     onError: () => {
-      toast({ title: "Lỗi khi lưu file đính kèm", variant: "destructive" });
+      toast({ title: "Lỗi khi lưu nội dung phần thi", variant: "destructive" });
     },
   });
 
@@ -770,6 +773,7 @@ export function ExamDetail() {
       updateSectionMediaMutation.mutate({
         readingPassageUrl: uploaded.url,
         readingPassageName: file.name,
+        readingPassageText: null,
       });
     } catch {
       toast({ title: "Lỗi khi tải file lên", variant: "destructive" });
@@ -810,6 +814,26 @@ export function ExamDetail() {
 
   function handleRemoveVisualFile() {
     updateSectionMediaMutation.mutate({ readingPassageUrl: "", readingPassageName: "" });
+  }
+
+  async function handleSavePassageText() {
+    const text = passageTextDraft.trim();
+    if (!text) {
+      toast({ title: "Vui lòng nhập nội dung bài đọc", variant: "destructive" });
+      return;
+    }
+    try {
+      await updateSectionMediaMutation.mutateAsync({
+        readingPassageText: text,
+        readingPassageUrl: null,
+        readingPassageName: null,
+      });
+      setShowPassageTextDialog(false);
+    } catch {}
+  }
+
+  function handleRemovePassageText() {
+    updateSectionMediaMutation.mutate({ readingPassageText: null });
   }
 
   function handleRemoveAudioFile() {
@@ -1284,6 +1308,49 @@ export function ExamDetail() {
                       </label>
                     )}
 
+                    {activeS.readingPassageText ? (
+                      <div className="flex items-center gap-1.5 h-9 px-2.5 border rounded-md bg-orange-50 border-orange-200 text-xs text-orange-700">
+                        <AlignLeft className="w-3.5 h-3.5 shrink-0" />
+                        <button
+                          type="button"
+                          className="max-w-[120px] truncate hover:underline"
+                          title="Sửa bài đọc dạng văn bản"
+                          onClick={() => {
+                            setPassageTextDraft(activeS.readingPassageText ?? "");
+                            setShowPassageTextDialog(true);
+                          }}
+                          data-testid="btn-edit-passage-text"
+                        >
+                          Bài đọc văn bản
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRemovePassageText}
+                          disabled={updateSectionMediaMutation.isPending}
+                          className="text-orange-400 hover:text-destructive transition-colors"
+                          aria-label="Xóa bài đọc văn bản"
+                          data-testid="btn-remove-passage-text"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-9 gap-1.5 px-2.5 text-xs text-muted-foreground"
+                        onClick={() => {
+                          setPassageTextDraft("");
+                          setShowPassageTextDialog(true);
+                        }}
+                        data-testid="btn-enter-passage-text"
+                      >
+                        <AlignLeft className="w-3.5 h-3.5" />
+                        Nhập bài
+                      </Button>
+                    )}
+
                     {/* Audio file attachment */}
                     {activeS.sessionAudioUrl ? (
                       <div className="flex items-center gap-1.5 h-9 px-2.5 border rounded-md bg-purple-50 border-purple-200 text-xs text-purple-700">
@@ -1635,6 +1702,49 @@ export function ExamDetail() {
               </DialogFooter>
             </form>
           </Form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Reading Passage Text Dialog ── */}
+      <Dialog open={showPassageTextDialog} onOpenChange={setShowPassageTextDialog}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Nhập bài đọc bằng văn bản</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label htmlFor="reading-passage-text" className="text-sm font-medium">
+              Nội dung bài đọc
+            </label>
+            <Textarea
+              id="reading-passage-text"
+              autoFocus
+              value={passageTextDraft}
+              onChange={(event) => setPassageTextDraft(event.target.value)}
+              placeholder="Nhập hoặc dán nội dung bài đọc tại đây..."
+              className="min-h-[50vh] resize-y whitespace-pre-wrap"
+              data-testid="textarea-reading-passage-text"
+            />
+            <p className="text-xs text-muted-foreground">
+              Văn bản sẽ hiển thị ở nửa trái khi làm bài. Khi lưu, bài đọc sẽ thay thế file bài đọc đang đính kèm.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowPassageTextDialog(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleSavePassageText()}
+              disabled={!passageTextDraft.trim() || updateSectionMediaMutation.isPending}
+              data-testid="btn-save-passage-text"
+            >
+              {updateSectionMediaMutation.isPending ? "Đang lưu..." : "Lưu bài đọc"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

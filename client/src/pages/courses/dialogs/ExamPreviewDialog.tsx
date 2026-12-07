@@ -179,13 +179,14 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
   const activePart = sections[activePartIdx] ?? null;
   const passageUrl = activePart?.readingPassageUrl || null;
   const passageName = activePart?.readingPassageName || null;
+  const passageText = activePart?.readingPassageText?.trim() || "";
   const audioUrl = activePart?.sessionAudioUrl || null;
   const audioName = activePart?.sessionAudioName || null;
 
-  const hasVisualFile = !!(passageUrl);
+  const hasPassage = !!passageUrl || !!passageText;
   const hasAudio = !!(audioUrl);
-  const isVideo = hasVisualFile && isVideoFile(passageName || passageUrl || "");
-  const isPdf = hasVisualFile && /\.pdf$/i.test(passageName || passageUrl || "");
+  const isVideo = !!passageUrl && isVideoFile(passageName || passageUrl || "");
+  const isPdf = !!passageUrl && /\.pdf$/i.test(passageName || passageUrl || "");
 
   let globalQuestionIndex = 0;
   const sectionStartIndexes: number[] = [];
@@ -298,7 +299,7 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
           <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">
             Bài kiểm tra chưa có session nào.
           </div>
-        ) : hasVisualFile ? (
+        ) : hasPassage ? (
           /* SPLIT SCREEN: left = passage, right = questions */
           <>
             <div className="w-1/2 border-r flex flex-col overflow-hidden">
@@ -314,7 +315,14 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                 )}
               </div>
               <div className="flex-1 overflow-y-auto p-5">
-                {isVideo ? (
+                {passageText ? (
+                  <div
+                    className="text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
+                    data-testid="preview-reading-passage-text"
+                  >
+                    {passageText}
+                  </div>
+                ) : isVideo ? (
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <Video className="w-4 h-4 text-blue-500" />
@@ -410,7 +418,7 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                   </span>
                   <meta.icon className={cn("w-3 h-3", meta.color)} />
                   {section.sessionAudioUrl && <Music className="w-3 h-3 text-purple-400" />}
-                  {section.readingPassageUrl && <FileText className="w-3 h-3 text-orange-400" />}
+                  {(section.readingPassageUrl || section.readingPassageText?.trim()) && <FileText className="w-3 h-3 text-orange-400" />}
                 </div>
                 <p className="text-xs text-muted-foreground truncate max-w-[140px] mb-1">{section.name}</p>
                 <div className="flex items-center gap-0.5 flex-wrap">

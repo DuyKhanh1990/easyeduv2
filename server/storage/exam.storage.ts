@@ -177,6 +177,7 @@ export async function cloneExam(id: string, userId?: string, overrides: Record<s
         orderIndex: section.orderIndex,
         readingPassageUrl: section.readingPassageUrl,
         readingPassageName: section.readingPassageName,
+        readingPassageText: section.readingPassageText,
         sessionAudioUrl: section.sessionAudioUrl,
         sessionAudioName: section.sessionAudioName,
         aiGradingEnabled: section.aiGradingEnabled,

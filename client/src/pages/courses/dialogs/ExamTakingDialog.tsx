@@ -999,9 +999,10 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
   const activePart = sections[activePartIdx] ?? null;
   const passageUrl = activePart?.readingPassageUrl || null;
   const passageName = activePart?.readingPassageName || null;
+  const passageText = activePart?.readingPassageText?.trim() || "";
   const audioUrl = activePart?.sessionAudioUrl || null;
   const audioName = activePart?.sessionAudioName || null;
-  const hasVisualFile = !!passageUrl;
+  const hasPassage = !!passageUrl || !!passageText;
   const hasAudio = !!(audioUrl && audioName);
 
   const answeredCount = allQuestions.filter(isAnswered).length;
@@ -1215,10 +1216,19 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
             {/* Content area */}
             <div className="flex flex-1 min-h-0 overflow-hidden" ref={splitContainerRef}>
-              {hasVisualFile ? (
+              {hasPassage ? (
                 <>
                   <div className="flex flex-col overflow-hidden" style={{ width: `${splitPos}%` }}>
-                    <PassageViewer url={passageUrl!} name={passageName} />
+                    {passageText ? (
+                      <div
+                        className="flex-1 overflow-y-auto p-5 text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
+                        data-testid="exam-reading-passage-text"
+                      >
+                        {passageText}
+                      </div>
+                    ) : (
+                      <PassageViewer url={passageUrl!} name={passageName} />
+                    )}
                   </div>
                   {/* Draggable divider */}
                   <div

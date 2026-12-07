@@ -2338,6 +2338,7 @@ export const examSections = pgTable("exam_sections", {
   orderIndex: integer("order_index").notNull().default(0),
   readingPassageUrl: text("reading_passage_url"),
   readingPassageName: varchar("reading_passage_name", { length: 255 }),
+  readingPassageText: text("reading_passage_text"),
   sessionAudioUrl: text("session_audio_url"),
   sessionAudioName: varchar("session_audio_name", { length: 255 }),
   aiGradingEnabled: boolean("ai_grading_enabled").default(false),
