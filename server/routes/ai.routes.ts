@@ -1291,9 +1291,9 @@ export function registerAIRoutes(app: Express) {
         }
 
         const provider = await getConfiguredVisionProvider();
-        if (provider !== "gemini") {
+        if (!provider) {
           return res.status(503).json({
-            message: "Nhận diện PDF cần cấu hình Gemini trong Tài khoản AI.",
+            message: "Cần cấu hình Gemini hoặc OpenAI trong Tài khoản AI để phân tích PDF.",
           });
         }
 
@@ -1330,16 +1330,73 @@ export function registerAIRoutes(app: Express) {
           return res.status(413).json({ message: "PDF quá dài để xử lý trong một lần. Vui lòng chia nhỏ file." });
         }
 
-        const rawOutput = await callAIWithDocument(
-          provider,
-          IELTS_READING_IMPORT_SYSTEM_PROMPT,
-          `Hãy tách toàn bộ đề Reading trong file "${file.originalname}" thành đúng 3 Part. ${
-            extractedText
-              ? `Văn bản PDF trích xuất theo từng trang (dùng để chép passage và kiểm tra số trang):\n${extractedText}`
-              : "PDF không có lớp văn bản đọc được; hãy đọc nội dung trực tiếp từ các trang PDF."
-          }`,
-          [{ mimeType: "application/pdf", data: file.buffer.toString("base64") }],
-        );
+        const userMessage = `Hãy tách toàn bộ đề Reading trong file "${file.originalname}" thành đúng 3 Part. ${
+          extractedText
+            ? `Văn bản PDF trích xuất theo từng trang (dùng để chép passage và kiểm tra số trang):\n${extractedText}`
+            : "PDF không có lớp văn bản đọc được; hãy đọc nội dung trực tiếp từ các trang PDF."
+        }`;
+        let providerUsed = provider;
+        let rawOutput = "";
+
+        if (provider === "openai") {
+          if (!extractedText.trim()) {
+            return res.status(422).json({
+              message: "PDF này không có lớp văn bản để OpenAI đọc. Với PDF scan, hãy cấu hình Gemini hoặc dùng PDF có thể chọn/copy văn bản.",
+            });
+          }
+          rawOutput = await callAIWithDocument(
+            "openai",
+            IELTS_READING_IMPORT_SYSTEM_PROMPT,
+            userMessage,
+            [],
+          );
+          warnings.push("Đề được đọc bằng phần văn bản trích xuất; cần rà soát hình, sơ đồ và bố cục PDF.");
+        } else {
+          try {
+            rawOutput = await callAIWithDocument(
+              "gemini",
+              IELTS_READING_IMPORT_SYSTEM_PROMPT,
+              userMessage,
+              [{ mimeType: "application/pdf", data: file.buffer.toString("base64") }],
+            );
+          } catch (geminiError: any) {
+            if (Number(geminiError?.status) !== 503) throw geminiError;
+
+            const openAIKey = await getDecryptedApiKey("openai");
+            const openAIAvailable = Boolean(openAIKey || process.env.AI_INTEGRATIONS_OPENAI_API_KEY);
+            if (!openAIAvailable) {
+              return res.status(503).json({
+                message: "Gemini đang trả lỗi 503 và chưa có OpenAI được cấu hình để dự phòng. Hãy cấu hình OpenAI trong Tài khoản AI rồi thử lại.",
+              });
+            }
+            if (!extractedText.trim()) {
+              return res.status(503).json({
+                message: "Gemini đang trả lỗi 503 nhưng PDF không có lớp văn bản để chuyển sang OpenAI. PDF scan cần Gemini hoặc OCR trước.",
+              });
+            }
+
+            console.warn("[IELTS Reading Import] Gemini returned 503; using configured OpenAI fallback with extracted PDF text.");
+            try {
+              rawOutput = await callAIWithDocument(
+                "openai",
+                IELTS_READING_IMPORT_SYSTEM_PROMPT,
+                userMessage,
+                [],
+              );
+              providerUsed = "openai";
+              warnings.push("Gemini không khả dụng; đề được xử lý bằng OpenAI từ phần văn bản trích xuất. Hãy rà soát hình, sơ đồ và bố cục PDF.");
+            } catch (fallbackError: any) {
+              console.error("[IELTS Reading Import] OpenAI fallback error:", {
+                name: fallbackError?.name || "unknown",
+                status: fallbackError?.status,
+                code: fallbackError?.code,
+              });
+              return res.status(Number(fallbackError?.status) === 503 ? 503 : 502).json({
+                message: "Gemini trả lỗi 503 và OpenAI dự phòng cũng không xử lý được file. Hãy kiểm tra cấu hình OpenAI trong Tài khoản AI.",
+              });
+            }
+          }
+        }
         const parsed = parseAIObject(rawOutput);
         const normalized = normalizeIELTSReadingImport(parsed);
         const pageWarnings = normalized.parts.flatMap((part) =>
@@ -1350,7 +1407,7 @@ export function registerAIRoutes(app: Express) {
         return res.json({
           ...normalized,
           warnings: [...new Set([...warnings, ...normalized.warnings, ...pageWarnings])],
-          provider,
+          provider: providerUsed,
           pageCount,
         });
       } catch (error: any) {
@@ -1364,11 +1421,11 @@ export function registerAIRoutes(app: Express) {
         });
         if (Number(error?.status) === 503) {
           return res.status(503).json({
-            message: "Gemini đang trả lỗi 503 nên file chưa được phân tích. Hãy thử lại sau; nếu vẫn lặp lại, kiểm tra tình trạng dịch vụ hoặc cấu hình Gemini trong Tài khoản AI.",
+            message: "Nhà cung cấp AI đang trả lỗi 503 nên file chưa được phân tích. Hãy kiểm tra cấu hình AI trong Tài khoản AI rồi thử lại.",
           });
         }
         return res.status(500).json({
-          message: "Không thể tách đề Reading lúc này. Hãy thử lại hoặc kiểm tra cấu hình Gemini.",
+          message: "Không thể hoàn tất phân tích đề Reading. Hãy thử lại hoặc kiểm tra cấu hình AI.",
         });
       }
     });

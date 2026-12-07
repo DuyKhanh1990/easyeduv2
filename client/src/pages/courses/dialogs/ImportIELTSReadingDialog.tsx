@@ -132,6 +132,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
   const [questionCount, setQuestionCount] = useState(0);
+  const [providerUsed, setProviderUsed] = useState<"gemini" | "openai" | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -152,6 +153,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setWarnings([]);
     setPageCount(0);
     setQuestionCount(0);
+    setProviderUsed(null);
   }, [open]);
 
   function handleClose() {
@@ -161,6 +163,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setWarnings([]);
     setPageCount(0);
     setQuestionCount(0);
+    setProviderUsed(null);
     onClose();
   }
 
@@ -206,6 +209,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
+    setPageCount(0);
+    setProviderUsed(null);
     setIsAnalyzing(true);
     try {
       const formData = new FormData();
@@ -222,10 +227,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       setQuestionCount(Number(data.questionCount) || 0);
       setPageCount(Number(data.pageCount) || 0);
+      setProviderUsed(data.provider === "openai" ? "openai" : data.provider === "gemini" ? "gemini" : null);
       setActivePartNumber(1);
       toast({
         title: `Đã nhận diện ${data.parts?.length ?? 0} Part`,
-        description: `${Number(data.questionCount) || 0} câu hỏi được tách để bạn kiểm tra.`,
+        description: `${Number(data.questionCount) || 0} câu hỏi được tách bằng ${data.provider === "openai" ? "OpenAI" : "Gemini"} để bạn kiểm tra.`,
       });
     } catch (error) {
       toast({ title: getErrorMessage(error, "Không thể nhận diện đề Reading."), variant: "destructive" });
@@ -253,6 +259,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setWarnings([]);
     setQuestionCount(0);
     setPageCount(0);
+    setProviderUsed(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -395,7 +402,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       Nội dung hiện có không bị xóa: nếu chỉ có một Session trống, Part 1 dùng lại Session đó; nếu không, ba Part sẽ được thêm vào sau.
                     </p>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      PDF được gửi đến Gemini đang cấu hình để xử lý, không lưu file gốc. Đáp án không có trong PDF sẽ để trống để bạn rà soát.
+                      Hệ thống ưu tiên Gemini; OpenAI đã cấu hình có thể xử lý phần văn bản trích xuất khi cần. File PDF gốc không được lưu; PDF scan không có lớp chữ cần Gemini.
                     </p>
                   </div>
 
@@ -428,7 +435,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     >
                       <Upload className="h-8 w-8 text-muted-foreground" />
                       <p className="text-sm font-medium">Kéo thả PDF Reading vào đây hoặc chọn file</p>
-                      <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini</p>
+                      <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini hoặc OpenAI (OpenAI cần PDF có lớp văn bản)</p>
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -454,6 +461,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <Badge variant="secondary">{file?.name}</Badge>
                       <Badge variant="outline">{parts.length} Part</Badge>
                       <Badge variant="outline">{questionCount} câu hỏi</Badge>
+                      {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
                     </div>
                     <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
                       Chọn file khác
