@@ -32,6 +32,7 @@ export {
   exams,
   examSections,
   examSectionQuestions,
+  examQuestionGroups,
   examSubmissions,
   assessmentAuditLogs,
   studentRelationshipHistory,
@@ -68,6 +69,7 @@ export type {
   InvoicePrintTemplateRow, InsertInvoicePrintTemplate,
   Exam, InsertExam,
   ExamSection, InsertExamSection,
+  ExamQuestionGroup, InsertExamQuestionGroup,
   ExamSectionQuestion, InsertExamSectionQuestion,
   AssessmentAuditLog, InsertAssessmentAuditLog,
 } from "@shared/schema";

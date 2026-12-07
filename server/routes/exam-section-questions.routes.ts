@@ -5,6 +5,9 @@ import {
   addQuestionsToSection,
   removeQuestionFromSection,
   getAllSectionsWithQuestions,
+  createQuestionGroup,
+  updateQuestionGroup,
+  deleteQuestionGroup,
 } from "../storage/exam-section-questions.storage";
 import { getExamIdBySectionId } from "../storage/exam-section.storage";
 import { getExamSection } from "../storage/exam-section.storage";
@@ -92,6 +95,76 @@ async function recordExamQuestionChange(
 }
 
 export function registerExamSectionQuestionRoutes(app: Express): void {
+  app.post("/api/exam-sections/:sectionId/question-groups", async (req, res) => {
+    try {
+      const schema = z.object({
+        anchorSectionQuestionId: z.string().uuid(),
+        title: z.string().trim().min(1).max(255),
+        instructions: z.string().max(5000).optional().nullable().transform(value => value?.trim() || null),
+      });
+      const data = schema.parse(req.body);
+      const group = await createQuestionGroup(
+        req.params.sectionId,
+        data.anchorSectionQuestionId,
+        data.title,
+        data.instructions,
+      );
+
+      const examId = await getExamIdBySectionId(req.params.sectionId);
+      if (examId) examPreviewCache.invalidate(examId);
+      res.status(201).json(group);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json(err.errors);
+      if (err?.message === "Question anchor not found in this section") {
+        return res.status(404).json({ message: "Không tìm thấy vị trí câu hỏi trong session." });
+      }
+      if (err?.code === "23505") {
+        return res.status(409).json({ message: "Vị trí này đã có tiêu đề nhóm câu hỏi." });
+      }
+      console.error("POST /api/exam-sections/:sectionId/question-groups error:", err);
+      res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  app.put("/api/exam-sections/:sectionId/question-groups/:groupId", async (req, res) => {
+    try {
+      const schema = z.object({
+        title: z.string().trim().min(1).max(255),
+        instructions: z.string().max(5000).optional().nullable().transform(value => value?.trim() || null),
+      });
+      const data = schema.parse(req.body);
+      const group = await updateQuestionGroup(
+        req.params.sectionId,
+        req.params.groupId,
+        data.title,
+        data.instructions,
+      );
+      if (!group) return res.status(404).json({ message: "Không tìm thấy tiêu đề nhóm câu hỏi." });
+
+      const examId = await getExamIdBySectionId(req.params.sectionId);
+      if (examId) examPreviewCache.invalidate(examId);
+      res.json(group);
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json(err.errors);
+      console.error("PUT /api/exam-sections/:sectionId/question-groups/:groupId error:", err);
+      res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  app.delete("/api/exam-sections/:sectionId/question-groups/:groupId", async (req, res) => {
+    try {
+      const deleted = await deleteQuestionGroup(req.params.sectionId, req.params.groupId);
+      if (!deleted) return res.status(404).json({ message: "Không tìm thấy tiêu đề nhóm câu hỏi." });
+
+      const examId = await getExamIdBySectionId(req.params.sectionId);
+      if (examId) examPreviewCache.invalidate(examId);
+      res.status(204).end();
+    } catch (err) {
+      console.error("DELETE /api/exam-sections/:sectionId/question-groups/:groupId error:", err);
+      res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
   app.get("/api/exam-sections/:sectionId/questions", async (req, res) => {
     try {
       const rows = await getSectionQuestions(req.params.sectionId);

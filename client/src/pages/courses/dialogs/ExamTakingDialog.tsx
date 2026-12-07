@@ -12,7 +12,8 @@ import {
   Clock, CheckCircle2, AlertCircle, Send, Loader2, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { Exam, ExamSection, Question, ExamSubmission } from "@shared/schema";
+import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
+import type { Exam, ExamSection, ExamQuestionGroup, Question, ExamSubmission } from "@shared/schema";
 
 type SectionQuestionRow = {
   id: string;
@@ -20,6 +21,7 @@ type SectionQuestionRow = {
   questionId: string;
   orderIndex: number;
   question: Question;
+  questionGroupBefore: ExamQuestionGroup | null;
 };
 
 type SectionWithQuestions = ExamSection & {
@@ -1229,14 +1231,17 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                   <div className="flex flex-col overflow-hidden flex-1">
                     <div className="flex-1 overflow-y-auto p-5 space-y-4">
                       {(activePart?.questions || []).map((sq, idx) => (
-                        <div key={sq.id} ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
-                          <QuestionCard
-                            sq={sq}
-                            globalIndex={activeStartIndex + idx}
-                            answers={answers}
-                            onAnswer={setAnswer}
-                            showResult={false}
-                          />
+                        <div key={sq.id} className="space-y-3">
+                          {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
+                          <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
+                            <QuestionCard
+                              sq={sq}
+                              globalIndex={activeStartIndex + idx}
+                              answers={answers}
+                              onAnswer={setAnswer}
+                              showResult={false}
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1250,14 +1255,17 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                     </div>
                   ) : (
                     activePart.questions.map((sq, idx) => (
-                      <div key={sq.id} ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
-                        <QuestionCard
-                          sq={sq}
-                          globalIndex={activeStartIndex + idx}
-                          answers={answers}
-                          onAnswer={setAnswer}
-                          showResult={false}
-                        />
+                      <div key={sq.id} className="space-y-3">
+                        {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
+                        <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
+                          <QuestionCard
+                            sq={sq}
+                            globalIndex={activeStartIndex + idx}
+                            answers={answers}
+                            onAnswer={setAnswer}
+                            showResult={false}
+                          />
+                        </div>
                       </div>
                     ))
                   )}
@@ -1588,7 +1596,8 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                               <span className="text-sm font-semibold">Part {activeResultPartIdx + 1}: {activeResultSection.name}</span>
                             </div>
                             {activeResultSection.questions.map((sq, qi) => (
-                              <div key={sq.id}>
+                              <div key={sq.id} className="space-y-3">
+                                {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
                                 <QuestionCard
                                   sq={sq}
                                   globalIndex={activeResultStartIdx + qi}

@@ -1,5 +1,5 @@
 import { db, eq, sql, desc, asc, inArray } from "./base";
-import { exams, examSections, examSectionQuestions, questions } from "./base";
+import { exams, examSections, examSectionQuestions, examQuestionGroups, questions } from "./base";
 import type { Exam, InsertExam } from "./base";
 
 export async function migrateExamsTable(): Promise<void> {
@@ -190,13 +190,37 @@ export async function cloneExam(id: string, userId?: string, overrides: Record<s
       .orderBy(asc(examSectionQuestions.orderIndex));
 
     if (questions.length > 0) {
-      await db.insert(examSectionQuestions).values(
+      const copiedQuestions = await db.insert(examSectionQuestions).values(
         questions.map((q, i) => ({
           sectionId: newSection.id,
           questionId: q.questionId,
           orderIndex: i,
         }))
-      );
+      ).returning();
+
+      const oldIndexByJoinId = new Map(questions.map((question, index) => [question.id, index]));
+      const newJoinIdByIndex = new Map(copiedQuestions.map((question) => [question.orderIndex, question.id]));
+      const groupHeaders = await db
+        .select()
+        .from(examQuestionGroups)
+        .where(eq(examQuestionGroups.sectionId, section.id));
+
+      const copiedGroupHeaders = groupHeaders.flatMap((group) => {
+        const questionIndex = oldIndexByJoinId.get(group.anchorSectionQuestionId);
+        const anchorSectionQuestionId = questionIndex === undefined ? undefined : newJoinIdByIndex.get(questionIndex);
+        return anchorSectionQuestionId
+          ? [{
+              sectionId: newSection.id,
+              anchorSectionQuestionId,
+              title: group.title,
+              instructions: group.instructions,
+            }]
+          : [];
+      });
+
+      if (copiedGroupHeaders.length > 0) {
+        await db.insert(examQuestionGroups).values(copiedGroupHeaders);
+      }
     }
   }
 

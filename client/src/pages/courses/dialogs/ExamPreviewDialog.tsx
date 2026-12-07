@@ -7,7 +7,8 @@ import {
   Music, Video, Play, Pause,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { Exam, ExamSection, Question } from "@shared/schema";
+import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
+import type { Exam, ExamSection, ExamQuestionGroup, Question } from "@shared/schema";
 
 type SectionQuestionRow = {
   id: string;
@@ -15,6 +16,7 @@ type SectionQuestionRow = {
   questionId: string;
   orderIndex: number;
   question: Question;
+  questionGroupBefore: ExamQuestionGroup | null;
 };
 
 type SectionWithQuestions = ExamSection & {
@@ -205,52 +207,54 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
         </div>
       ) : (
         activePart.questions.map((sq, idx) => (
-          <div
-            key={sq.id}
-            ref={el => { questionRefs.current[sq.id] = el; }}
-            className="bg-background border rounded-lg p-4 scroll-mt-4"
-            data-testid={`preview-question-${activePartIdx}-${idx}`}
-          >
-            <div className="flex items-start justify-between gap-2 mb-2">
-              <span className="text-sm font-semibold">
-                Câu {activeStartIndex + idx + 1}
-                {sq.question.title ? `: ${sq.question.title}` : ""}
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-semibold">{sq.question.score}đ</span>
-                <span className="text-[11px] px-2 py-0.5 rounded border bg-muted text-muted-foreground">
-                  {TYPE_LABEL_MAP[sq.question.type] ?? sq.question.type}
+          <div key={sq.id} className="space-y-3">
+            {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
+            <div
+              ref={el => { questionRefs.current[sq.id] = el; }}
+              className="bg-background border rounded-lg p-4 scroll-mt-4"
+              data-testid={`preview-question-${activePartIdx}-${idx}`}
+            >
+              <div className="flex items-start justify-between gap-2 mb-2">
+                <span className="text-sm font-semibold">
+                  Câu {activeStartIndex + idx + 1}
+                  {sq.question.title ? `: ${sq.question.title}` : ""}
                 </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-semibold">{sq.question.score}đ</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded border bg-muted text-muted-foreground">
+                    {TYPE_LABEL_MAP[sq.question.type] ?? sq.question.type}
+                  </span>
+                </div>
               </div>
+              <div className="text-sm text-foreground leading-relaxed">
+                {sq.question.type === "fill_blank"
+                  ? renderFillBlankContent(sq.question.content)
+                  : sq.question.content}
+              </div>
+              {(sq.question.type === "single_choice" || sq.question.type === "multiple_choice") &&
+                Array.isArray(sq.question.options) && (sq.question.options as any[]).length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  {(sq.question.options as any[]).map((opt: any, oi: number) => (
+                    <div key={opt.id ?? oi} className="flex items-start gap-2 text-sm text-muted-foreground">
+                      <span className="font-medium shrink-0">{opt.id}.</span>
+                      <span>{opt.text}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {sq.question.type === "matching" &&
+                Array.isArray(sq.question.options) && (sq.question.options as any[]).length > 0 && (
+                <div className="mt-3 space-y-1.5">
+                  {(sq.question.options as any[]).map((pair: any, oi: number) => (
+                    <div key={pair.id ?? oi} className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="px-2 py-1 rounded border bg-muted/20 flex-1">{pair.left?.text || "—"}</span>
+                      <ChevronRight className="w-3 h-3 shrink-0" />
+                      <span className="px-2 py-1 rounded border bg-blue-50/50 flex-1">{pair.right?.text || "—"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="text-sm text-foreground leading-relaxed">
-              {sq.question.type === "fill_blank"
-                ? renderFillBlankContent(sq.question.content)
-                : sq.question.content}
-            </div>
-            {(sq.question.type === "single_choice" || sq.question.type === "multiple_choice") &&
-              Array.isArray(sq.question.options) && (sq.question.options as any[]).length > 0 && (
-              <div className="mt-3 space-y-1.5">
-                {(sq.question.options as any[]).map((opt: any, oi: number) => (
-                  <div key={opt.id ?? oi} className="flex items-start gap-2 text-sm text-muted-foreground">
-                    <span className="font-medium shrink-0">{opt.id}.</span>
-                    <span>{opt.text}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {sq.question.type === "matching" &&
-              Array.isArray(sq.question.options) && (sq.question.options as any[]).length > 0 && (
-              <div className="mt-3 space-y-1.5">
-                {(sq.question.options as any[]).map((pair: any, oi: number) => (
-                  <div key={pair.id ?? oi} className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span className="px-2 py-1 rounded border bg-muted/20 flex-1">{pair.left?.text || "—"}</span>
-                    <ChevronRight className="w-3 h-3 shrink-0" />
-                    <span className="px-2 py-1 rounded border bg-blue-50/50 flex-1">{pair.right?.text || "—"}</span>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         ))
       )}

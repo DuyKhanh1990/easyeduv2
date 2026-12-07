@@ -1,6 +1,11 @@
-import { db, eq, asc, sql, inArray } from "./base";
-import { examSectionQuestions, questions, examSections } from "./base";
-import type { ExamSectionQuestion, InsertExamSectionQuestion, Question, ExamSection } from "./base";
+import { db, eq, and, asc, sql, inArray } from "./base";
+import { examSectionQuestions, examQuestionGroups, questions, examSections } from "./base";
+import type {
+  ExamSectionQuestion,
+  ExamQuestionGroup,
+  Question,
+  ExamSection,
+} from "./base";
 
 export async function migrateExamSectionQuestionsTable(): Promise<void> {
   // No-op: exam_section_questions is declared in shared/schema.ts
@@ -9,6 +14,7 @@ export async function migrateExamSectionQuestionsTable(): Promise<void> {
 
 export type SectionQuestionWithDetails = ExamSectionQuestion & {
   question: Question;
+  questionGroupBefore: ExamQuestionGroup | null;
 };
 
 export async function getSectionQuestions(sectionId: string): Promise<SectionQuestionWithDetails[]> {
@@ -16,13 +22,67 @@ export async function getSectionQuestions(sectionId: string): Promise<SectionQue
     .select()
     .from(examSectionQuestions)
     .innerJoin(questions, eq(examSectionQuestions.questionId, questions.id))
+    .leftJoin(examQuestionGroups, eq(examQuestionGroups.anchorSectionQuestionId, examSectionQuestions.id))
     .where(eq(examSectionQuestions.sectionId, sectionId))
     .orderBy(asc(examSectionQuestions.orderIndex), asc(examSectionQuestions.createdAt));
 
   return rows.map(r => ({
     ...r.exam_section_questions,
     question: r.questions,
+    questionGroupBefore: r.exam_question_groups,
   }));
+}
+
+export async function createQuestionGroup(
+  sectionId: string,
+  anchorSectionQuestionId: string,
+  title: string,
+  instructions: string | null,
+): Promise<ExamQuestionGroup> {
+  const [anchor] = await db
+    .select({ id: examSectionQuestions.id })
+    .from(examSectionQuestions)
+    .where(and(
+      eq(examSectionQuestions.id, anchorSectionQuestionId),
+      eq(examSectionQuestions.sectionId, sectionId),
+    ))
+    .limit(1);
+
+  if (!anchor) throw new Error("Question anchor not found in this section");
+
+  const [group] = await db
+    .insert(examQuestionGroups)
+    .values({ sectionId, anchorSectionQuestionId, title, instructions })
+    .returning();
+  return group;
+}
+
+export async function updateQuestionGroup(
+  sectionId: string,
+  groupId: string,
+  title: string,
+  instructions: string | null,
+): Promise<ExamQuestionGroup | undefined> {
+  const [group] = await db
+    .update(examQuestionGroups)
+    .set({ title, instructions, updatedAt: new Date() })
+    .where(and(
+      eq(examQuestionGroups.id, groupId),
+      eq(examQuestionGroups.sectionId, sectionId),
+    ))
+    .returning();
+  return group;
+}
+
+export async function deleteQuestionGroup(sectionId: string, groupId: string): Promise<boolean> {
+  const deleted = await db
+    .delete(examQuestionGroups)
+    .where(and(
+      eq(examQuestionGroups.id, groupId),
+      eq(examQuestionGroups.sectionId, sectionId),
+    ))
+    .returning({ id: examQuestionGroups.id });
+  return deleted.length > 0;
 }
 
 export async function addQuestionsToSection(sectionId: string, questionIds: string[]): Promise<ExamSectionQuestion[]> {
@@ -81,12 +141,17 @@ export async function getAllSectionsWithQuestions(examId: string): Promise<Secti
     .select()
     .from(examSectionQuestions)
     .innerJoin(questions, eq(examSectionQuestions.questionId, questions.id))
+    .leftJoin(examQuestionGroups, eq(examQuestionGroups.anchorSectionQuestionId, examSectionQuestions.id))
     .where(inArray(examSectionQuestions.sectionId, sectionIds))
     .orderBy(asc(examSectionQuestions.orderIndex), asc(examSectionQuestions.createdAt));
 
   const questionsBySectionId = new Map<string, SectionQuestionWithDetails[]>();
   for (const r of rows) {
-    const entry = { ...r.exam_section_questions, question: r.questions };
+    const entry = {
+      ...r.exam_section_questions,
+      question: r.questions,
+      questionGroupBefore: r.exam_question_groups,
+    };
     if (!questionsBySectionId.has(r.exam_section_questions.sectionId)) {
       questionsBySectionId.set(r.exam_section_questions.sectionId, []);
     }

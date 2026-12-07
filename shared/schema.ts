@@ -2365,6 +2365,33 @@ export type ExamSectionQuestion = typeof examSectionQuestions.$inferSelect;
 export type InsertExamSectionQuestion = z.infer<typeof insertExamSectionQuestionSchema>;
 
 // ==========================================
+// EXAM QUESTION GROUP HEADERS
+// A heading/instruction block anchored before one question in a section.
+// ==========================================
+export const examQuestionGroups = pgTable("exam_question_groups", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  sectionId: uuid("section_id").notNull().references(() => examSections.id, { onDelete: "cascade" }),
+  anchorSectionQuestionId: uuid("anchor_section_question_id")
+    .notNull()
+    .references(() => examSectionQuestions.id, { onDelete: "cascade" }),
+  title: varchar("title", { length: 255 }).notNull(),
+  instructions: text("instructions"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  anchorQuestionUnique: uniqueIndex("exam_question_groups_anchor_question_uidx").on(table.anchorSectionQuestionId),
+  sectionIdx: index("exam_question_groups_section_idx").on(table.sectionId),
+}));
+
+export const insertExamQuestionGroupSchema = createInsertSchema(examQuestionGroups).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type ExamQuestionGroup = typeof examQuestionGroups.$inferSelect;
+export type InsertExamQuestionGroup = z.infer<typeof insertExamQuestionGroupSchema>;
+
+// ==========================================
 // EXAM SUBMISSIONS (Bài làm của học viên)
 // ==========================================
 export const examSubmissions = pgTable("exam_submissions", {

@@ -368,6 +368,11 @@ function SortableQuestionItem({
         <GripVertical className="w-3.5 h-3.5" />
       </button>
       <div className="flex-1 min-w-0">
+        {sq.questionGroupBefore && (
+          <p className="mb-1 truncate text-[10px] font-semibold uppercase tracking-wide text-violet-700">
+            {sq.questionGroupBefore.title}
+          </p>
+        )}
         <div className="flex items-center gap-1.5 mb-0.5">
           <span className="font-semibold text-foreground shrink-0">Câu {index + 1}:</span>
         </div>
@@ -406,6 +411,13 @@ type SectionQuestionRow = {
   questionId: string;
   orderIndex: number;
   question: Question;
+  questionGroupBefore: {
+    id: string;
+    sectionId: string;
+    anchorSectionQuestionId: string;
+    title: string;
+    instructions: string | null;
+  } | null;
 };
 
 function toDatetimeLocal(val: Date | string | null | undefined): string {
@@ -517,6 +529,12 @@ export function ExamDetail() {
   const [openDirectDialog, setOpenDirectDialog] = useState<string | null>(null);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showConfigDialog, setShowConfigDialog] = useState(false);
+  const [questionGroupDialog, setQuestionGroupDialog] = useState<{
+    anchorId: string;
+    group: NonNullable<SectionQuestionRow["questionGroupBefore"]> | null;
+  } | null>(null);
+  const [questionGroupTitle, setQuestionGroupTitle] = useState("");
+  const [questionGroupInstructions, setQuestionGroupInstructions] = useState("");
 
   // Edit question state
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
@@ -644,6 +662,41 @@ export function ExamDetail() {
     },
     onError: () => {
       toast({ title: "Lỗi khi xóa câu hỏi", variant: "destructive" });
+    },
+  });
+
+  const saveQuestionGroupMutation = useMutation({
+    mutationFn: ({ anchorId, group, title, instructions }: {
+      anchorId: string;
+      group: NonNullable<SectionQuestionRow["questionGroupBefore"]> | null;
+      title: string;
+      instructions: string;
+    }) => apiRequest(
+      group ? "PUT" : "POST",
+      group
+        ? `/api/exam-sections/${activeSection}/question-groups/${group.id}`
+        : `/api/exam-sections/${activeSection}/question-groups`,
+      group ? { title, instructions } : { anchorSectionQuestionId: anchorId, title, instructions },
+    ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/exam-sections", activeSection, "questions"] });
+      setQuestionGroupDialog(null);
+      toast({ title: "Đã lưu nhóm câu hỏi" });
+    },
+    onError: () => {
+      toast({ title: "Lỗi khi lưu nhóm câu hỏi", variant: "destructive" });
+    },
+  });
+
+  const deleteQuestionGroupMutation = useMutation({
+    mutationFn: (groupId: string) =>
+      apiRequest("DELETE", `/api/exam-sections/${activeSection}/question-groups/${groupId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/exam-sections", activeSection, "questions"] });
+      toast({ title: "Đã xóa tiêu đề nhóm câu hỏi" });
+    },
+    onError: () => {
+      toast({ title: "Lỗi khi xóa tiêu đề nhóm câu hỏi", variant: "destructive" });
     },
   });
 
@@ -825,6 +878,25 @@ export function ExamDetail() {
 
   function handleSectionSubmit(values: SectionFormValues) {
     createSectionMutation.mutate(values);
+  }
+
+  function openQuestionGroupDialog(
+    anchorId: string,
+    group: NonNullable<SectionQuestionRow["questionGroupBefore"]> | null = null,
+  ) {
+    setQuestionGroupDialog({ anchorId, group });
+    setQuestionGroupTitle(group?.title ?? "");
+    setQuestionGroupInstructions(group?.instructions ?? "");
+  }
+
+  function saveQuestionGroup() {
+    if (!questionGroupDialog || !questionGroupTitle.trim()) return;
+    saveQuestionGroupMutation.mutate({
+      anchorId: questionGroupDialog.anchorId,
+      group: questionGroupDialog.group,
+      title: questionGroupTitle.trim(),
+      instructions: questionGroupInstructions.trim(),
+    });
   }
 
   function handlePickFromBank(questionIds: string[]) {
@@ -1272,14 +1344,70 @@ export function ExamDetail() {
                 ) : (
                   <div className="space-y-4">
                     {localOrder.map((sq, idx) => (
-                      <ExamQuestionCard
-                        key={sq.id}
-                        question={sq.question}
-                        index={idx}
-                        onRemove={() => removeFromSectionMutation.mutate(sq.question.id)}
-                        onEdit={() => handleEditQuestion(sq.question)}
-                        isRemoving={removeFromSectionMutation.isPending}
-                      />
+                      <div key={sq.id} className="group/question-row">
+                        {!sq.questionGroupBefore && (
+                          <div className="flex h-5 items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => openQuestionGroupDialog(sq.id)}
+                              aria-label={`Thêm tiêu đề nhóm trước câu ${idx + 1}`}
+                              title="Thêm tiêu đề nhóm câu hỏi"
+                              className="flex h-7 w-7 -my-1 items-center justify-center rounded-full border border-emerald-200 bg-white text-emerald-600 shadow-sm transition-all hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 focus-visible:opacity-100 md:opacity-0 md:group-hover/question-row:opacity-100"
+                              data-testid={`btn-add-question-group-before-${idx}`}
+                            >
+                              <Plus className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
+                        {sq.questionGroupBefore && (
+                          <div className="mb-2 rounded-lg border border-violet-200 bg-violet-50/70 px-4 py-3 dark:border-violet-900 dark:bg-violet-950/20">
+                            <div className="flex items-start justify-between gap-3">
+                              <h4 className="text-sm font-semibold text-violet-900 dark:text-violet-200">
+                                {sq.questionGroupBefore.title}
+                              </h4>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-violet-700"
+                                  onClick={() => openQuestionGroupDialog(sq.id, sq.questionGroupBefore)}
+                                  aria-label="Sửa tiêu đề nhóm"
+                                  title="Sửa tiêu đề nhóm"
+                                  data-testid={`btn-edit-question-group-${sq.questionGroupBefore.id}`}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-violet-700 hover:text-destructive"
+                                  onClick={() => deleteQuestionGroupMutation.mutate(sq.questionGroupBefore!.id)}
+                                  disabled={deleteQuestionGroupMutation.isPending}
+                                  aria-label="Xóa tiêu đề nhóm"
+                                  title="Xóa tiêu đề nhóm"
+                                  data-testid={`btn-delete-question-group-${sq.questionGroupBefore.id}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                            {sq.questionGroupBefore.instructions && (
+                              <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-violet-900/80 dark:text-violet-200/80">
+                                {sq.questionGroupBefore.instructions}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        <ExamQuestionCard
+                          question={sq.question}
+                          index={idx}
+                          onRemove={() => removeFromSectionMutation.mutate(sq.question.id)}
+                          onEdit={() => handleEditQuestion(sq.question)}
+                          isRemoving={removeFromSectionMutation.isPending}
+                        />
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1507,6 +1635,76 @@ export function ExamDetail() {
               </DialogFooter>
             </form>
           </Form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Question Group Header Dialog ── */}
+      <Dialog
+        open={!!questionGroupDialog}
+        onOpenChange={(open) => {
+          if (!open) setQuestionGroupDialog(null);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {questionGroupDialog?.group ? "Sửa nhóm câu hỏi" : "Thêm tiêu đề nhóm"}
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveQuestionGroup();
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-2">
+              <label htmlFor="question-group-title" className="text-sm font-medium">
+                Tiêu đề <span className="text-destructive">*</span>
+              </label>
+              <Input
+                id="question-group-title"
+                autoFocus
+                maxLength={255}
+                value={questionGroupTitle}
+                onChange={(event) => setQuestionGroupTitle(event.target.value)}
+                placeholder="Ví dụ: Questions 19–25"
+                data-testid="input-question-group-title"
+              />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="question-group-instructions" className="text-sm font-medium">
+                Hướng dẫn chung
+              </label>
+              <Textarea
+                id="question-group-instructions"
+                value={questionGroupInstructions}
+                onChange={(event) => setQuestionGroupInstructions(event.target.value)}
+                placeholder={"Ví dụ: Complete the sentences below.\nChoose NO MORE THAN TWO WORDS from the passage for each answer."}
+                className="min-h-28 resize-y"
+                data-testid="input-question-group-instructions"
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Nhóm áp dụng từ câu này cho đến trước tiêu đề nhóm tiếp theo.
+            </p>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setQuestionGroupDialog(null)}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                disabled={!questionGroupTitle.trim() || saveQuestionGroupMutation.isPending}
+                data-testid="btn-save-question-group"
+              >
+                {saveQuestionGroupMutation.isPending ? "Đang lưu..." : "Lưu nhóm"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
