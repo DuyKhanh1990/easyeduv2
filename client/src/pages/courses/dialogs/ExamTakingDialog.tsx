@@ -1117,11 +1117,11 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
       {/* INTRO PHASE */}
       {phase === "intro" && (
-        <div className="flex-1 overflow-y-auto p-6 sm:p-8 flex flex-col items-center">
+        <div className="flex-1 min-h-0 overflow-hidden p-3 sm:p-6 flex items-center justify-center">
           {isLoading ? (
             <p className="text-muted-foreground text-sm mt-16">Đang tải bài kiểm tra...</p>
           ) : (
-            <div className="max-w-lg w-full bg-card border rounded-2xl p-8 space-y-6 shadow-lg my-auto">
+            <div className="max-w-lg w-full max-h-full min-h-0 overflow-y-auto overscroll-contain bg-card border rounded-2xl p-5 sm:p-8 space-y-6 shadow-lg">
               <div className="text-center space-y-2">
                 <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
                   <BookOpenCheck className="w-7 h-7 text-primary" />
