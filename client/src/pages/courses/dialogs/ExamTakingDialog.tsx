@@ -1174,8 +1174,8 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               </div>
 
               <Button
-                className="w-full md:col-span-2"
-                size="lg"
+                className="w-48 justify-self-center md:col-start-2"
+                size="sm"
                 onClick={startExam}
                 disabled={totalCount === 0}
                 data-testid="btn-start-exam"
