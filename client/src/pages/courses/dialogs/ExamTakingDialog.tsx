@@ -116,6 +116,25 @@ function getFillBlankCorrectness(q: { correctAnswer?: string | null; options?: u
   const correct = parseFillBlankAnswers(q.correctAnswer, q.options);
   return correct.map((c, i) => c.trim().toLowerCase() === (given[i] || "").trim().toLowerCase());
 }
+
+function formatChoiceOption(opt: { id?: unknown; text?: unknown }): { label: string | null; text: string } {
+  const id = opt.id == null ? "" : String(opt.id).trim();
+  const text = typeof opt.text === "string" ? opt.text.trim() : "";
+  const normalize = (value: string) => value
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase();
+  const normalizedId = normalize(id);
+  const normalizedText = normalize(text);
+  const sameAsId = normalizedId !== "" && normalizedId === normalizedText;
+  const isLongSemanticId = normalizedId.length > 2;
+
+  return {
+    label: id && (!text || (!sameAsId && !isLongSemanticId)) ? `${id}.` : null,
+    text,
+  };
+}
 // ──────────────────────────────────────────────────────────────────────────────
 
 function isVideoFile(name: string) {
@@ -455,6 +474,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
             const isSelected = answer === opt.id;
             const isCorrectOpt = showResult && q.correctAnswer === opt.id;
             const isWrongSelected = showResult && isSelected && !isCorrectOpt;
+            const displayOption = formatChoiceOption(opt);
             return (
               <label
                 key={opt.id}
@@ -478,8 +498,12 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                   disabled={showResult}
                   className="accent-primary"
                 />
-                <span className={cn("text-sm shrink-0 w-5", isSelected ? "font-bold" : "font-medium")}>{opt.id}.</span>
-                <span className={cn("text-sm", isSelected && "font-bold")}>{opt.text}</span>
+                {displayOption.label && (
+                  <span className={cn("text-sm shrink-0 whitespace-nowrap", isSelected ? "font-bold" : "font-medium")}>
+                    {displayOption.label}
+                  </span>
+                )}
+                <span className={cn("text-sm min-w-0", isSelected && "font-bold")}>{displayOption.text}</span>
               </label>
             );
           })}
@@ -494,6 +518,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
             const correctAnswers = parseMultipleChoiceAnswers(q.correctAnswer);
             const isCorrectOpt = showResult && correctAnswers.includes(String(opt.id).trim().toUpperCase());
             const isWrongSelected = showResult && selected && !isCorrectOpt;
+            const displayOption = formatChoiceOption(opt);
             return (
               <label
                 key={opt.id}
@@ -520,8 +545,12 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                   disabled={showResult}
                   className="accent-primary"
                 />
-                <span className={cn("text-sm shrink-0 w-5", selected ? "font-bold" : "font-medium")}>{opt.id}.</span>
-                <span className={cn("text-sm", selected && "font-bold")}>{opt.text}</span>
+                {displayOption.label && (
+                  <span className={cn("text-sm shrink-0 whitespace-nowrap", selected ? "font-bold" : "font-medium")}>
+                    {displayOption.label}
+                  </span>
+                )}
+                <span className={cn("text-sm min-w-0", selected && "font-bold")}>{displayOption.text}</span>
               </label>
             );
           })}
