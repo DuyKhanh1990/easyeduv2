@@ -122,6 +122,7 @@ type AIImportedQuestion = {
   options: any;
   displayMode?: "radio" | "dropdown";
   dropdownLabelMode?: "id" | "full";
+  exclusiveChoiceSetId?: string;
   correctAnswer: string | null;
   score: string;
   difficulty: string | null;
@@ -177,7 +178,9 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
     const difficulty = ["easy", "medium", "hard"].includes(raw.difficulty) ? raw.difficulty : null;
     let correctAnswer = typeof raw.correctAnswer === "string" && raw.correctAnswer.trim()
       ? raw.correctAnswer.trim().slice(0, 10_000)
-      : null;
+      : Array.isArray(raw.correctAnswer)
+        ? raw.correctAnswer.map(String).join(",").slice(0, 10_000)
+        : null;
     let options: any = null;
 
     if (type === "single_choice" || type === "multiple_choice") {
@@ -260,6 +263,19 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
   }).slice(0, 100);
 }
 
+function parseAIChoiceAnswerIds(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed.map((value) => String(value).trim().toUpperCase()).filter(Boolean);
+  } catch {}
+  return trimmed
+    .split(/[,;，、\s]+/)
+    .map((value) => value.replace(/[^a-z0-9_-]/gi, "").trim().toUpperCase())
+    .filter(Boolean);
+}
+
 type NormalizedIELTSReadingPart = {
   partNumber: 1 | 2 | 3;
   passageTitle: string | null;
@@ -310,15 +326,27 @@ function normalizeIELTSReadingImport(raw: any): {
       throw new Error(`AI chưa nhận diện nhóm câu hỏi của Part ${partNumber}.`);
     }
 
-    const normalizedGroups = groups.flatMap((rawGroup: any) => {
+    const normalizedGroups = groups.flatMap((rawGroup: any, groupIndex: number) => {
       const rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
       const questionRangeTitle = rawQuestions
         .map((question: any) => typeof question?.title === "string" ? question.title.trim() : "")
         .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–-]\s*\d+\.?$/i.test(title));
-      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank)
+      const groupTitle = typeof rawGroup?.title === "string" ? rawGroup.title.trim() : "";
+      const rangeMatch = `${groupTitle}\n${questionRangeTitle ?? ""}`
+        .match(/(?:questions?|câu)\s*(\d+)\s*[–-]\s*(\d+)/i);
+      const rangeTitle = rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
+      const answerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
+      const answerSlotEnd = rangeMatch ? Number(rangeMatch[2]) : null;
+      const instructionsText = typeof rawGroup?.instructions === "string" ? rawGroup.instructions : "";
+      const isTwoAnswerSlotGroup = answerSlotStart !== null &&
+        answerSlotEnd === answerSlotStart + 1 &&
+        /\b(?:choose|select)\s+(?:two|2)\b/i.test(instructionsText);
+      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
         ? rawGroup.choiceBank
         : rawQuestions.find((question: any) =>
-            question?.displayMode === "dropdown" && Array.isArray(question?.options),
+            (question?.displayMode === "dropdown" ||
+              (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
+            Array.isArray(question?.options),
           )?.options;
       const choiceBank = Array.isArray(rawChoiceBank)
         ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
@@ -328,7 +356,8 @@ function normalizeIELTSReadingImport(raw: any): {
           return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
         })
         : [];
-      const questions = normalizeAIImportedQuestions(rawQuestions).map((question) => {
+      const normalizedQuestions = normalizeAIImportedQuestions(rawQuestions);
+      let questions = normalizedQuestions.map((question) => {
         const isNumberOnlyTitle = Boolean(question.title &&
           /^(?:(?:questions?|câu)\s*)?\d+(?:\s*[–-]\s*\d+)?\.?$/i.test(question.title.trim()));
         const normalizedQuestion = isNumberOnlyTitle ? { ...question, title: null } : question;
@@ -344,6 +373,46 @@ function normalizeIELTSReadingImport(raw: any): {
             : normalizedQuestion.reviewNotes,
         };
       });
+
+      let pairedPrompt: string | null = null;
+      if (isTwoAnswerSlotGroup) {
+        const template = questions.find((question) =>
+          question.type === "multiple_choice" || question.type === "single_choice",
+        );
+        const options = choiceBank.length > 0
+          ? choiceBank
+          : Array.isArray(template?.options) ? template.options : [];
+        if (template && options.length >= 2) {
+          pairedPrompt = template.content.trim();
+          const optionIds = new Set(options.map((option: any) => String(option.id).trim().toUpperCase()));
+          const correctLetters = [...new Set(questions.flatMap((question) =>
+            parseAIChoiceAnswerIds(question.correctAnswer).filter((answer) => optionIds.has(answer)),
+          ))];
+          const acceptedAnswers = correctLetters.length === 2 ? correctLetters.join(",") : null;
+          const exclusiveChoiceSetId = `ielts-p${partNumber}-g${groupIndex}-answers-${answerSlotStart}-${answerSlotEnd}`;
+          questions = [0, 1].map(() => ({
+            ...template,
+            type: "single_choice",
+            title: null,
+            options,
+            displayMode: "dropdown",
+            dropdownLabelMode: "id",
+            exclusiveChoiceSetId,
+            correctAnswer: acceptedAnswers,
+            score: "1",
+            content: "[[select]]",
+            reviewNotes: [
+              ...template.reviewNotes.filter((note) =>
+                note !== "Kiểm tra lại các phương án trả lời." &&
+                note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
+              ),
+              ...(acceptedAnswers ? [] : ["Tài liệu không có cặp đáp án chính thức; cần kiểm tra hai chữ cái đúng."]),
+            ],
+          }));
+        } else {
+          warnings.push(`Không thể tách hai ô trả lời của ${rangeTitle}; hãy kiểm tra lại nhóm ở Part ${partNumber}.`);
+        }
+      }
       if (questions.length < rawQuestions.length) {
         warnings.push(`Một số câu trong Part ${partNumber} cần nhập lại vì AI chưa nhận ra đúng cấu trúc.`);
       }
@@ -381,9 +450,14 @@ function normalizeIELTSReadingImport(raw: any): {
           : questionRangeTitle
             ? questionRangeTitle.slice(0, 255)
           : "Câu hỏi",
-        instructions: typeof rawGroup.instructions === "string" && rawGroup.instructions.trim()
-          ? rawGroup.instructions.trim().slice(0, 5_000)
-          : null,
+        instructions: (() => {
+          const sourceInstructions = typeof rawGroup.instructions === "string" ? rawGroup.instructions.trim() : "";
+          const combinedInstructions = pairedPrompt &&
+            !sourceInstructions.toLowerCase().includes(pairedPrompt.toLowerCase())
+            ? [sourceInstructions, pairedPrompt].filter(Boolean).join("\n\n")
+            : sourceInstructions;
+          return combinedInstructions ? combinedInstructions.slice(0, 5_000) : null;
+        })(),
         choiceBank,
         sourcePage,
         requiresVisualSupport,
@@ -450,6 +524,8 @@ Mục tiêu: tách đúng 3 phần READING PASSAGE 1, 2, 3; chép nguyên văn b
 Chỉ dùng các type có sẵn: single_choice, multiple_choice, fill_blank, essay, matching.
 - TRUE/FALSE/NOT GIVEN và câu chọn một đáp án: single_choice; tạo lựa chọn tương ứng, đúng theo đề.
 - Chọn nhiều đáp án: multiple_choice.
+- Ngoại lệ IELTS: nếu tiêu đề nhóm là “Questions 25–26” và hướng dẫn yêu cầu chọn TWO đáp án/ghi vào hai ô 25–26, tạo đúng hai câu single_choice, một cho số 25 và một cho số 26; không gộp thành multiple_choice. Hai câu dùng cùng câu dẫn và cùng choiceBank, hiển thị dropdown, mỗi câu 1 điểm. Khi có answer key, đặt cùng cặp chữ cái đúng (ví dụ "A,C") ở correctAnswer của cả hai câu để chấp nhận hai thứ tự; không có key thì null.
+- Không suy đoán đáp án. Với cặp hai ô, không được gán đáp án khác nhau cho 25 và 26 nếu tài liệu không xác định thứ tự.
 - Điền từ / trả lời ngắn: fill_blank; một câu hỏi cho mỗi số câu, dùng {1} trong content và options [{ "id":"1", "score":1, "answers":[] }].
 - Matching có danh sách lựa chọn chung (ví dụ chọn A–H để hoàn thành từng câu): vẫn là single_choice cho từng số câu, đặt displayMode="dropdown" và dropdownLabelMode="id". Đưa danh sách A–H vào choiceBank của nhóm để hiện một lần; options của từng câu giữ cùng id/text để chấm tự động.
 - Với dạng điền câu bằng chữ cái từ answer bank, không biến "Questions 20–24", hướng dẫn, hay các mục A–H thành câu hỏi riêng hoặc tiêu đề câu. Tiêu đề nhóm là "Questions 20–24"; instructions chỉ chứa hướng dẫn; choiceBank chứa từng mục A–H.

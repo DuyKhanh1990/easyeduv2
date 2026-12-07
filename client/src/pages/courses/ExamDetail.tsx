@@ -139,10 +139,14 @@ function renderFillBlankContent(content: string) {
 
 function renderDropdownChoicePreview(content: string, options: any[], correctAnswer: string | null) {
   const labelMode = options[0]?.dropdownLabelMode;
+  const isExclusiveChoicePair = options.some((option) => option?.exclusiveChoiceSetId);
+  const previewAnswer = isExclusiveChoicePair
+    ? correctAnswer?.split(",").map((answer) => answer.trim()).find(Boolean) ?? ""
+    : correctAnswer ?? "";
   const select = (
     <select
       disabled
-      value={correctAnswer ?? ""}
+      value={previewAnswer}
       aria-label="Bản xem trước dropdown"
       className="mx-1 inline-block min-w-[90px] rounded-md border border-primary/30 bg-background px-2 py-1 text-xs align-middle"
     >
@@ -189,7 +193,9 @@ function ExamQuestionCard({
 
   let correctAnswers: string[] = [];
   if (question.type === "single_choice" && question.correctAnswer) {
-    correctAnswers = [question.correctAnswer];
+    correctAnswers = options.some((option: any) => option?.exclusiveChoiceSetId)
+      ? question.correctAnswer.split(",").map((s: string) => s.trim()).filter(Boolean)
+      : [question.correctAnswer];
   } else if (question.type === "multiple_choice" && question.correctAnswer) {
     correctAnswers = question.correctAnswer.split(",").map((s: string) => s.trim());
   }
@@ -1025,8 +1031,28 @@ export function ExamDetail() {
     }
   }
 
-  function handleSaveDirectQuestion(data: SingleChoiceData) {
+  async function handleSaveDirectQuestion(data: SingleChoiceData) {
     if (editingQuestion) {
+      const exclusiveChoiceSetId = data.options.find((option) => option.exclusiveChoiceSetId)?.exclusiveChoiceSetId;
+      if (exclusiveChoiceSetId) {
+        const pairRows = sectionQuestions.filter((row) =>
+          Array.isArray(row.question.options) &&
+          (row.question.options as any[]).some((option) => option?.exclusiveChoiceSetId === exclusiveChoiceSetId),
+        );
+        try {
+          await Promise.all(pairRows.map((row) =>
+            apiRequest("PUT", `/api/questions/${row.question.id}`, mapDialogDataToApi(data)),
+          ));
+          queryClient.invalidateQueries({ queryKey: ["/api/questions"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/exam-sections", activeSection, "questions"] });
+          toast({ title: "Đã cập nhật cả cặp câu hỏi" });
+          setEditingQuestion(null);
+          setOpenDirectDialog(null);
+        } catch {
+          toast({ title: "Lỗi khi cập nhật cặp câu hỏi", variant: "destructive" });
+        }
+        return;
+      }
       updateQuestionMutation.mutate({ id: editingQuestion.id, payload: mapDialogDataToApi(data) });
     } else {
       createQuestionAndAddMutation.mutate(mapDialogDataToApi(data));

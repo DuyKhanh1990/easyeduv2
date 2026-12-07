@@ -59,6 +59,31 @@ function multipleChoiceIsCorrect(correctAnswer: string | null | undefined, given
   return correct.every(c => givenNorm.includes(c));
 }
 
+function getExclusiveChoiceSetId(question: Question): string | null {
+  if (!Array.isArray(question.options)) return null;
+  const option = (question.options as any[]).find((item) => item?.exclusiveChoiceSetId);
+  return option ? String(option.exclusiveChoiceSetId) : null;
+}
+
+function isSingleChoiceAnswerCorrect(
+  sq: SectionQuestionRow,
+  siblings: SectionQuestionRow[],
+  answers: Answers,
+): boolean {
+  const selected = String(answers[sq.id] ?? "").trim().toUpperCase();
+  if (!selected || !sq.question.correctAnswer) return false;
+  const setId = getExclusiveChoiceSetId(sq.question);
+  if (!setId) return selected === sq.question.correctAnswer.trim().toUpperCase();
+
+  const accepted = parseMultipleChoiceAnswers(sq.question.correctAnswer);
+  if (!accepted.includes(selected)) return false;
+  const currentIndex = siblings.findIndex((row) => row.id === sq.id);
+  return !siblings.slice(0, Math.max(0, currentIndex)).some((row) =>
+    getExclusiveChoiceSetId(row.question) === setId &&
+    String(answers[row.id] ?? "").trim().toUpperCase() === selected,
+  );
+}
+
 function renderSingleChoiceDropdown(
   content: string,
   selected: string,
@@ -68,8 +93,13 @@ function renderSingleChoiceDropdown(
   correctAnswer: string | null,
   showResult: boolean,
   questionId: string,
+  blockedOptionIds: string[],
+  answerIsCorrect: boolean,
 ) {
-  const isCorrect = Boolean(selected && correctAnswer && selected === correctAnswer);
+  const acceptedAnswers = parseMultipleChoiceAnswers(correctAnswer);
+  const isCorrect = showResult
+    ? answerIsCorrect
+    : Boolean(selected && acceptedAnswers.includes(selected.toUpperCase()));
   const showCorrectness = showResult && Boolean(correctAnswer);
   const select = (
     <Select value={selected || undefined} onValueChange={onChange} disabled={disabled}>
@@ -105,6 +135,7 @@ function renderSingleChoiceDropdown(
             <SelectItem
               key={id}
               value={id}
+              disabled={blockedOptionIds.includes(id)}
               className="items-start whitespace-normal py-2.5 focus:bg-primary/10 focus:text-foreground data-[state=checked]:bg-primary/10"
             >
               <div className="flex min-w-0 items-start gap-1.5">
@@ -445,14 +476,22 @@ interface QuestionCardProps {
   answers: Answers;
   onAnswer: (sqId: string, value: string | string[] | Record<string, string>) => void;
   showResult: boolean;
+  siblingRows?: SectionQuestionRow[];
 }
 
-function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: QuestionCardProps) {
+function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingRows = [] }: QuestionCardProps) {
   const q = sq.question;
   const answer = answers[sq.id];
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
   const isDropdownChoice = q.type === "single_choice" &&
     singleChoiceOptions.some((option: any) => option?.displayMode === "dropdown");
+  const exclusiveChoiceSetId = getExclusiveChoiceSetId(q);
+  const blockedOptionIds = exclusiveChoiceSetId
+    ? siblingRows
+        .filter((row) => row.id !== sq.id && getExclusiveChoiceSetId(row.question) === exclusiveChoiceSetId)
+        .map((row) => String(answers[row.id] ?? "").trim())
+        .filter(Boolean)
+    : [];
 
   function isCorrect(): boolean {
     if (q.type === "essay") return false;
@@ -466,7 +505,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
     }
     if (!q.correctAnswer) return false;
     if (q.type === "single_choice") {
-      return answer === q.correctAnswer;
+      return isSingleChoiceAnswerCorrect(sq, siblingRows, answers);
     }
     if (q.type === "multiple_choice") {
       return multipleChoiceIsCorrect(q.correctAnswer, (answer as string[]) || []);
@@ -523,6 +562,8 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                     q.correctAnswer,
                     showResult,
                     sq.id,
+                    blockedOptionIds,
+                    isCorrect(),
                   )
                 : q.type === "fill_blank"
                 ? renderFillBlankInteractive(
@@ -560,7 +601,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
         <div className="space-y-2 pl-9">
           {(q.options as any[]).map((opt: any) => {
             const isSelected = answer === opt.id;
-            const isCorrectOpt = showResult && q.correctAnswer === opt.id;
+            const isCorrectOpt = showResult && parseMultipleChoiceAnswers(q.correctAnswer).includes(String(opt.id).toUpperCase());
             const isWrongSelected = showResult && isSelected && !isCorrectOpt;
             const displayOption = formatChoiceOption(opt);
             return (
@@ -949,7 +990,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
         const scoreVal = parseFloat(String(q.score)) || 0;
         const a = currentAnswers[sq.id];
         if (!a) return;
-        if (q.type === "single_choice" && a === q.correctAnswer) totalEarned += scoreVal;
+        if (q.type === "single_choice" && isSingleChoiceAnswerCorrect(sq, allQs, currentAnswers)) totalEarned += scoreVal;
         else if (q.type === "multiple_choice") {
           if (multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || [])) totalEarned += scoreVal;
         } else if (q.type === "fill_blank") {
@@ -966,7 +1007,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
           const a = currentAnswers[sq.id];
           if (!a) return;
           let correct = false;
-          if (q.type === "single_choice") correct = a === q.correctAnswer;
+          if (q.type === "single_choice") correct = isSingleChoiceAnswerCorrect(sq, s.questions, currentAnswers);
           else if (q.type === "multiple_choice") {
             correct = multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || []);
           } else if (q.type === "fill_blank") {
@@ -1134,7 +1175,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
       total += scoreVal;
       const a = answers[sq.id];
       if (q.type === "single_choice") {
-        if (a === q.correctAnswer) earned += scoreVal;
+        if (isSingleChoiceAnswerCorrect(sq, allQuestions, answers)) earned += scoreVal;
       } else if (q.type === "multiple_choice") {
         if (multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || [])) earned += scoreVal;
       } else if (q.type === "fill_blank") {
@@ -1373,6 +1414,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                               answers={answers}
                               onAnswer={setAnswer}
                               showResult={false}
+                              siblingRows={activePart?.questions ?? []}
                             />
                           </div>
                         </div>
@@ -1397,6 +1439,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                             answers={answers}
                             onAnswer={setAnswer}
                             showResult={false}
+                            siblingRows={activePart?.questions ?? []}
                           />
                         </div>
                       </div>
@@ -1535,7 +1578,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               if (!a) return;
               let isCorrect = false;
               if (q.type === "single_choice") {
-                isCorrect = a === q.correctAnswer;
+                isCorrect = isSingleChoiceAnswerCorrect(sq, allQuestions, answers);
               } else if (q.type === "multiple_choice") {
                 isCorrect = multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || []);
               } else if (q.type === "fill_blank") {
@@ -1560,7 +1603,9 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               const q = sq.question;
               if (!q.correctAnswer && q.type !== "essay" && q.type !== "matching") return "—";
               if (q.type === "single_choice") {
-                return q.correctAnswer || "—";
+                return getExclusiveChoiceSetId(q)
+                  ? `${parseMultipleChoiceAnswers(q.correctAnswer).join(" / ")} (cặp)`
+                  : q.correctAnswer || "—";
               }
               if (q.type === "multiple_choice") {
                 return parseMultipleChoiceAnswers(q.correctAnswer).join(", ") || "—";
@@ -1737,6 +1782,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                                   answers={answers}
                                   onAnswer={() => {}}
                                   showResult={true}
+                                  siblingRows={activeResultSection.questions}
                                 />
                               </div>
                             ))}

@@ -69,6 +69,12 @@ function parseMultipleChoiceAnswers(raw: string | null | undefined): string[] {
   return trimmed.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
 }
 
+function getExclusiveChoiceSetId(options: unknown): string | null {
+  if (!Array.isArray(options)) return null;
+  const option = options.find((item: any) => item?.exclusiveChoiceSetId);
+  return option ? String(option.exclusiveChoiceSetId) : null;
+}
+
 // Parse fill-blank correct answers from options array or legacy string format
 function parseFillBlankAnswers(raw: string | null | undefined, options: unknown): string[] {
   if (Array.isArray(options) && options.length > 0 && (options[0] as any).answers) {
@@ -144,6 +150,7 @@ export async function computeExamScore(
     const sqs = bySectionId.get(section.id) ?? [];
     let partEarned = 0;
     let partCorrect = 0;
+    const exclusiveChoiceSelections = new Map<string, Set<string>>();
 
     for (const { sqId, q } of sqs) {
       const scoreVal = parseFloat(String(q.score)) || 0;
@@ -151,7 +158,21 @@ export async function computeExamScore(
       if (!a) continue;
 
       if (q.type === "single_choice") {
-        if (a === q.correctAnswer) { partEarned += scoreVal; partCorrect++; }
+        const exclusiveChoiceSetId = getExclusiveChoiceSetId(q.options);
+        if (exclusiveChoiceSetId) {
+          const selected = String(a).trim().toUpperCase();
+          const accepted = parseMultipleChoiceAnswers(q.correctAnswer);
+          const usedAnswers = exclusiveChoiceSelections.get(exclusiveChoiceSetId) ?? new Set<string>();
+          if (selected && accepted.includes(selected) && !usedAnswers.has(selected)) {
+            partEarned += scoreVal;
+            partCorrect++;
+          }
+          if (selected) usedAnswers.add(selected);
+          exclusiveChoiceSelections.set(exclusiveChoiceSetId, usedAnswers);
+        } else if (a === q.correctAnswer) {
+          partEarned += scoreVal;
+          partCorrect++;
+        }
       } else if (q.type === "multiple_choice") {
         const correct = parseMultipleChoiceAnswers(q.correctAnswer);
         const given = ((a as string[]) || []).map(s => String(s).trim().toUpperCase());

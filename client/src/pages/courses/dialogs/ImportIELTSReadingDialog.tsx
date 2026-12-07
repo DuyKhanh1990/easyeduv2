@@ -30,6 +30,7 @@ type IELTSQuestion = {
   options: any;
   displayMode?: "radio" | "dropdown";
   dropdownLabelMode?: "id" | "full";
+  exclusiveChoiceSetId?: string;
   correctAnswer: string | null;
   score: string;
   difficulty: string | null;
@@ -296,6 +297,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   ...(question.type === "single_choice" ? {
                     displayMode: question.displayMode ?? "radio",
                     dropdownLabelMode: question.dropdownLabelMode ?? "full",
+                    ...(question.exclusiveChoiceSetId
+                      ? { exclusiveChoiceSetId: question.exclusiveChoiceSetId }
+                      : {}),
                   } : {}),
                 }))
               : question.options,
@@ -601,7 +605,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 </div>
 
-                                {question.type === "single_choice" && (
+                                {question.type === "single_choice" && question.exclusiveChoiceSetId ? (
+                                  <p className="text-xs text-muted-foreground">
+                                    Kiểu trả lời: Dropdown — hai ô trong cặp không được chọn trùng chữ cái.
+                                  </p>
+                                ) : question.type === "single_choice" && (
                                   <div className="flex flex-wrap items-center gap-2">
                                     <Label className="text-xs">Hiển thị đáp án:</Label>
                                     <Button
@@ -628,20 +636,27 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 )}
 
-                                <Textarea
-                                  value={question.content}
-                                  onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
-                                  rows={2}
-                                  className="resize-y"
-                                  aria-label="Nội dung câu hỏi"
-                                />
-                                {question.type === "single_choice" && question.displayMode === "dropdown" && (
+                                {question.exclusiveChoiceSetId ? (
+                                  <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
+                                    Ô trả lời {firstQuestionNumber + questionIndex} — câu dẫn dùng chung nằm trong hướng dẫn nhóm.
+                                  </div>
+                                ) : (
+                                  <Textarea
+                                    value={question.content}
+                                    onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
+                                    rows={2}
+                                    className="resize-y"
+                                    aria-label="Nội dung câu hỏi"
+                                  />
+                                )}
+                                {question.type === "single_choice" && question.displayMode === "dropdown" && !question.exclusiveChoiceSetId && (
                                   <p className="text-xs text-muted-foreground">
                                     Dùng dấu [[select]] trong câu để đặt ô dropdown đúng vị trí; nếu không có dấu, ô sẽ xuất hiện sau câu.
                                   </p>
                                 )}
 
-                                {(question.type === "single_choice" || question.type === "multiple_choice") && Array.isArray(question.options) && (
+                                {(question.type === "single_choice" || question.type === "multiple_choice") &&
+                                  !question.exclusiveChoiceSetId && Array.isArray(question.options) && (
                                   <div className="grid gap-2 sm:grid-cols-2">
                                     {question.options.map((option: any, optionIndex: number) => (
                                       <div key={optionIndex} className="flex items-center gap-2">

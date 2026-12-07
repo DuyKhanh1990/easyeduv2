@@ -33,7 +33,13 @@ const DIFFICULTY_OPTIONS = [
   { value: "hard", label: "Khó" },
 ];
 
-type Option = { id: string; text: string };
+type Option = {
+  id: string;
+  text: string;
+  displayMode?: "radio" | "dropdown";
+  dropdownLabelMode?: "id" | "full";
+  exclusiveChoiceSetId?: string;
+};
 
 type FormState = {
   title: string;
@@ -70,7 +76,7 @@ export type SingleChoiceData = {
   title: string;
   content: string;
   media: { image_url: string; audio_url: string };
-  options: { id: string; text: string; displayMode?: "radio" | "dropdown" }[];
+  options: Option[];
   displayMode?: "radio" | "dropdown";
   correct_answer: string;
   score: number;
@@ -95,6 +101,7 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
   const [uploadingAudio, setUploadingAudio] = useState(false);
 
   const isEditing = !!initialData;
+  const isExclusiveChoicePair = form.options.some((option) => Boolean(option.exclusiveChoiceSetId));
 
   useEffect(() => {
     if (open) {
@@ -106,7 +113,7 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
           imageUrl: initialData.media?.image_url ?? "",
           audioUrl: initialData.media?.audio_url ?? "",
           options: initialData.options?.length
-            ? initialData.options.map(o => ({ id: o.id, text: o.text }))
+            ? initialData.options.map(o => ({ ...o }))
             : [{ id: "A", text: "" }, { id: "B", text: "" }, { id: "C", text: "" }],
           correctAnswer: initialData.correct_answer ?? "",
           score: String(initialData.score ?? 1),
@@ -147,8 +154,10 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
     setForm(prev => {
       if (prev.options.length <= 2) return prev;
       const options = prev.options.filter((_, i) => i !== index);
-      const correctAnswer =
-        prev.correctAnswer === prev.options[index].id ? "" : prev.correctAnswer;
+      const acceptedAnswers = prev.correctAnswer.split(",").map((answer) => answer.trim()).filter(Boolean);
+      const correctAnswer = acceptedAnswers
+        .filter((answer) => answer !== prev.options[index].id)
+        .join(",");
       return { ...prev, options, correctAnswer };
     });
   }
@@ -216,6 +225,16 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
       toast({ title: "Vui lòng chọn đáp án đúng", variant: "destructive" });
       return;
     }
+    if (isExclusiveChoicePair) {
+      const acceptedAnswers = form.correctAnswer.split(",").map((answer) => answer.trim()).filter(Boolean);
+      if (
+        acceptedAnswers.length !== 2 ||
+        acceptedAnswers.some((answer) => !form.options.some((option) => option.id === answer))
+      ) {
+        toast({ title: "Cặp câu cần đúng hai chữ cái có trong danh sách đáp án", variant: "destructive" });
+        return;
+      }
+    }
     const scoreNum = parseFloat(form.score);
     if (!form.score || isNaN(scoreNum) || scoreNum <= 0) {
       toast({ title: "Điểm câu hỏi phải lớn hơn 0", variant: "destructive" });
@@ -231,7 +250,7 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
         image_url: form.imageUrl,
         audio_url: form.audioUrl,
       },
-      options: form.options.map(o => ({ id: o.id, text: o.text.trim() })),
+      options: form.options.map(o => ({ ...o, id: o.id, text: o.text.trim() })),
       displayMode: form.displayMode,
       correct_answer: form.correctAnswer,
       score: scoreNum,
@@ -285,15 +304,17 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
           <div className="space-y-2">
             <Label className="text-sm font-medium">Cách chọn đáp án</Label>
             <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={form.displayMode === "radio" ? "default" : "outline"}
-                onClick={() => setField("displayMode", "radio")}
-                data-testid="choice-display-radio"
-              >
-                Hiện đáp án để tích chọn
-              </Button>
+              {!isExclusiveChoicePair && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={form.displayMode === "radio" ? "default" : "outline"}
+                  onClick={() => setField("displayMode", "radio")}
+                  data-testid="choice-display-radio"
+                >
+                  Hiện đáp án để tích chọn
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -305,7 +326,9 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Cả hai cách đều là câu trắc nghiệm một đáp án; chỉ thay đổi cách hiển thị khi làm bài.
+              {isExclusiveChoicePair
+                ? "Cặp câu này luôn dùng dropdown để hiển thị hai ô trả lời riêng."
+                : "Cả hai cách đều là câu trắc nghiệm một đáp án; chỉ thay đổi cách hiển thị khi làm bài."}
             </p>
           </div>
 
@@ -380,22 +403,37 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
           {/* Đáp án */}
           <div className="space-y-2">
             <Label className="text-sm font-medium">
-              Đáp án <span className="text-destructive">*</span>
+              {isExclusiveChoicePair ? "Các đáp án đúng của cặp câu" : "Đáp án"} <span className="text-destructive">*</span>
             </Label>
+            {isExclusiveChoicePair && (
+              <div className="space-y-1">
+                <Input
+                  value={form.correctAnswer}
+                  onChange={(e) => setField("correctAnswer", e.target.value.toUpperCase().replace(/\s+/g, ""))}
+                  placeholder="Ví dụ: A,C"
+                  aria-label="Các chữ cái đáp án đúng"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Hai ô trong cặp chấp nhận các chữ cái này theo bất kỳ thứ tự nào; mỗi chữ cái chỉ được chọn một lần.
+                </p>
+              </div>
+            )}
             <div className="space-y-2">
               {form.options.map((opt, idx) => (
                 <div key={opt.id} className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setField("correctAnswer", opt.id)}
-                    data-testid={`radio-answer-${opt.id}`}
-                    className="shrink-0"
-                  >
-                    {form.correctAnswer === opt.id
-                      ? <CheckCircle2 className="w-4 h-4 text-primary" />
-                      : <Circle className="w-4 h-4 text-muted-foreground" />
-                    }
-                  </button>
+                  {!isExclusiveChoicePair && (
+                    <button
+                      type="button"
+                      onClick={() => setField("correctAnswer", opt.id)}
+                      data-testid={`radio-answer-${opt.id}`}
+                      className="shrink-0"
+                    >
+                      {form.correctAnswer === opt.id
+                        ? <CheckCircle2 className="w-4 h-4 text-primary" />
+                        : <Circle className="w-4 h-4 text-muted-foreground" />
+                      }
+                    </button>
+                  )}
                   <span className="w-5 text-xs font-semibold text-muted-foreground shrink-0">{opt.id}</span>
                   <Input
                     data-testid={`input-option-${opt.id}`}
@@ -436,7 +474,11 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
           {form.correctAnswer && (
             <div className="rounded-md bg-primary/5 border border-primary/20 px-3 py-2 text-sm flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
-              <span>Đáp án đúng: <strong>{form.correctAnswer}</strong> — {form.options.find(o => o.id === form.correctAnswer)?.text}</span>
+              <span>
+                {isExclusiveChoicePair ? "Đáp án của cặp:" : "Đáp án đúng:"}{" "}
+                <strong>{form.correctAnswer}</strong>
+                {!isExclusiveChoicePair && <> — {form.options.find(o => o.id === form.correctAnswer)?.text}</>}
+              </span>
             </div>
           )}
 
