@@ -390,14 +390,14 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
   return (
     <div
       className={cn(
-        "border rounded-xl p-5 space-y-4 transition-all",
+        "p-5 space-y-4 transition-all",
         showResult
           ? isPending
-            ? "border-yellow-300 bg-yellow-50/50 dark:bg-yellow-950/20"
+            ? "border rounded-xl border-yellow-300 bg-yellow-50/50 dark:bg-yellow-950/20"
             : correct
-            ? "border-green-400 bg-green-50/50 dark:bg-green-950/20"
-            : "border-red-300 bg-red-50/50 dark:bg-red-950/20"
-          : "border-border bg-background"
+            ? "border rounded-xl border-green-400 bg-green-50/50 dark:bg-green-950/20"
+            : "border rounded-xl border-red-300 bg-red-50/50 dark:bg-red-950/20"
+          : "bg-transparent"
       )}
       data-testid={`question-card-${sq.id}`}
     >
