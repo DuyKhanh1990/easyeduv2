@@ -460,11 +460,13 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                 key={opt.id}
                 data-testid={`option-${sq.id}-${opt.id}`}
                 className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 rounded-lg border cursor-pointer transition-all select-none",
-                  isCorrectOpt ? "border-green-400 bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-300 font-medium"
-                  : isWrongSelected ? "border-red-400 bg-red-50 dark:bg-red-950/30 text-red-700"
-                  : isSelected ? "border-primary bg-primary/5 text-primary font-medium"
-                  : "border-border hover:border-primary/40 hover:bg-muted/30"
+                  "flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all select-none",
+                  showResult
+                    ? isCorrectOpt ? "border border-green-400 bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-300 font-medium"
+                      : isWrongSelected ? "border border-red-400 bg-red-50 dark:bg-red-950/30 text-red-700"
+                      : "border border-border"
+                    : isSelected ? "bg-primary/5 text-primary"
+                    : "hover:bg-muted/30"
                 )}
               >
                 <input
@@ -476,8 +478,8 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                   disabled={showResult}
                   className="accent-primary"
                 />
-                <span className="text-sm font-medium shrink-0 w-5">{opt.id}.</span>
-                <span className="text-sm">{opt.text}</span>
+                <span className={cn("text-sm shrink-0 w-5", isSelected ? "font-bold" : "font-medium")}>{opt.id}.</span>
+                <span className={cn("text-sm", isSelected && "font-bold")}>{opt.text}</span>
               </label>
             );
           })}
@@ -497,11 +499,13 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                 key={opt.id}
                 data-testid={`option-${sq.id}-${opt.id}`}
                 className={cn(
-                  "flex items-center gap-3 px-3 py-2.5 rounded-lg border cursor-pointer transition-all select-none",
-                  isCorrectOpt ? "border-green-400 bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-300 font-medium"
-                  : isWrongSelected ? "border-red-400 bg-red-50 dark:bg-red-950/30 text-red-700"
-                  : selected ? "border-primary bg-primary/5 text-primary font-medium"
-                  : "border-border hover:border-primary/40 hover:bg-muted/30"
+                  "flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all select-none",
+                  showResult
+                    ? isCorrectOpt ? "border border-green-400 bg-green-50 dark:bg-green-950/30 text-green-700 dark:text-green-300 font-medium"
+                      : isWrongSelected ? "border border-red-400 bg-red-50 dark:bg-red-950/30 text-red-700"
+                      : "border border-border"
+                    : selected ? "bg-primary/5 text-primary"
+                    : "hover:bg-muted/30"
                 )}
               >
                 <input
@@ -516,8 +520,8 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
                   disabled={showResult}
                   className="accent-primary"
                 />
-                <span className="text-sm font-medium shrink-0 w-5">{opt.id}.</span>
-                <span className="text-sm">{opt.text}</span>
+                <span className={cn("text-sm shrink-0 w-5", selected ? "font-bold" : "font-medium")}>{opt.id}.</span>
+                <span className={cn("text-sm", selected && "font-bold")}>{opt.text}</span>
               </label>
             );
           })}
