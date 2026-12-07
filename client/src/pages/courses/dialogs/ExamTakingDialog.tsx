@@ -1117,62 +1117,64 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
       {/* INTRO PHASE */}
       {phase === "intro" && (
-        <div className="flex-1 min-h-0 overflow-hidden p-3 sm:p-6 flex items-center justify-center">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6 flex items-center justify-center">
           {isLoading ? (
             <p className="text-muted-foreground text-sm mt-16">Đang tải bài kiểm tra...</p>
           ) : (
-            <div className="max-w-lg w-full max-h-full min-h-0 overflow-y-auto overscroll-contain bg-card border rounded-2xl p-5 sm:p-8 space-y-6 shadow-lg">
-              <div className="text-center space-y-2">
-                <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
-                  <BookOpenCheck className="w-7 h-7 text-primary" />
+            <div className="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 gap-6 bg-card border rounded-2xl p-5 sm:p-7 shadow-lg">
+              <div className="space-y-5">
+                <div className="text-center space-y-2">
+                  <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
+                    <BookOpenCheck className="w-7 h-7 text-primary" />
+                  </div>
+                  <h3 className="text-xl font-bold">{exam.name}</h3>
+                  {exam.description && (
+                    <p className="text-sm text-muted-foreground">{exam.description}</p>
+                  )}
                 </div>
-                <h3 className="text-xl font-bold">{exam.name}</h3>
-                {exam.description && (
-                  <p className="text-sm text-muted-foreground">{exam.description}</p>
-                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  {exam.timeLimitMinutes && (
+                    <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
+                      <p className="text-xs text-muted-foreground mb-0.5">Thời gian</p>
+                      <p className="text-lg font-bold text-primary">{exam.timeLimitMinutes} phút</p>
+                    </div>
+                  )}
+                  <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
+                    <p className="text-xs text-muted-foreground mb-0.5">Số câu hỏi</p>
+                    <p className="text-lg font-bold text-primary">{totalCount}</p>
+                  </div>
+                  {exam.passingScore && (
+                    <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
+                      <p className="text-xs text-muted-foreground mb-0.5">Điểm đạt</p>
+                      <p className="text-lg font-bold text-primary">{exam.passingScore}</p>
+                    </div>
+                  )}
+                  <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
+                    <p className="text-xs text-muted-foreground mb-0.5">Số phần</p>
+                    <p className="text-lg font-bold text-primary">{sections.length}</p>
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                {exam.timeLimitMinutes && (
-                  <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
-                    <p className="text-xs text-muted-foreground mb-0.5">Thời gian</p>
-                    <p className="text-lg font-bold text-primary">{exam.timeLimitMinutes} phút</p>
-                  </div>
+              <div className="space-y-2 md:border-l md:pl-6">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nội dung bài thi</p>
+                {sections.length > 0 ? sections.map((s, i) => {
+                  const meta = SECTION_TYPE_META[s.type] ?? SECTION_TYPE_META.reading;
+                  return (
+                    <div key={s.id} className="flex items-center gap-2 text-sm px-3 py-2 rounded-lg bg-muted/20">
+                      <meta.icon className={cn("w-4 h-4", meta.color)} />
+                      <span className="font-medium flex-1">Part {i + 1}: {s.name}</span>
+                      <span className="text-muted-foreground text-xs">{s.questions.length} câu</span>
+                    </div>
+                  );
+                }) : (
+                  <p className="text-sm text-muted-foreground">Chưa có phần thi.</p>
                 )}
-                <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
-                  <p className="text-xs text-muted-foreground mb-0.5">Số câu hỏi</p>
-                  <p className="text-lg font-bold text-primary">{totalCount}</p>
-                </div>
-                {exam.passingScore && (
-                  <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
-                    <p className="text-xs text-muted-foreground mb-0.5">Điểm đạt</p>
-                    <p className="text-lg font-bold text-primary">{exam.passingScore}</p>
-                  </div>
-                )}
-                <div className="px-4 py-3 rounded-xl border bg-muted/30 text-center">
-                  <p className="text-xs text-muted-foreground mb-0.5">Số phần</p>
-                  <p className="text-lg font-bold text-primary">{sections.length}</p>
-                </div>
               </div>
-
-              {sections.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nội dung bài thi</p>
-                  {sections.map((s, i) => {
-                    const meta = SECTION_TYPE_META[s.type] ?? SECTION_TYPE_META.reading;
-                    return (
-                      <div key={s.id} className="flex items-center gap-2 text-sm px-3 py-2 rounded-lg bg-muted/20">
-                        <meta.icon className={cn("w-4 h-4", meta.color)} />
-                        <span className="font-medium flex-1">Part {i + 1}: {s.name}</span>
-                        <span className="text-muted-foreground text-xs">{s.questions.length} câu</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
 
               <Button
-                className="w-full"
+                className="w-full md:col-span-2"
                 size="lg"
                 onClick={startExam}
                 disabled={totalCount === 0}
