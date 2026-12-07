@@ -253,10 +253,10 @@ function ExamQuestionCard({
                 <div
                   key={opt.id ?? i}
                   className={cn(
-                    "flex items-start gap-2.5 px-3 py-2 rounded-md border text-sm",
+                    "flex items-start gap-2.5 px-3 py-2 rounded-md text-sm",
                     isCorrect
-                      ? "border-green-300 bg-green-50 text-green-800"
-                      : "border-border bg-muted/20 text-foreground"
+                      ? "bg-green-50 text-green-800 font-semibold"
+                      : "bg-muted/20 text-foreground"
                   )}
                 >
                   <div className={cn(

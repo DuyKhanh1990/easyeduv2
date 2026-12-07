@@ -20,6 +20,7 @@ import {
   CheckSquare,
   BarChart2,
   Lightbulb,
+  X,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { getAuthHeaders } from "@/lib/queryClient";
@@ -333,10 +334,36 @@ export function MultipleChoiceDialog({ open, onClose, onSave, initialData }: Mul
               <input ref={audioInputRef} type="file" accept="audio/*" className="hidden" onChange={handleAudioUpload} />
             </div>
             {form.imageUrl && (
-              <img src={toMediaUrl(form.imageUrl)} alt="preview" className="mt-2 max-h-40 rounded-md border object-contain" />
+              <div className="relative mt-2 w-fit">
+                <img src={toMediaUrl(form.imageUrl)} alt="preview" className="max-h-40 rounded-md border object-contain" />
+                <button
+                  type="button"
+                  onClick={() => setField("imageUrl", "")}
+                  disabled={uploadingImage}
+                  aria-label="Gỡ ảnh khỏi câu hỏi"
+                  title="Gỡ ảnh khỏi câu hỏi"
+                  className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
+                  data-testid="btn-remove-question-image"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             )}
             {form.audioUrl && (
-              <audio src={toMediaUrl(form.audioUrl)} controls className="mt-2 w-full h-8" />
+              <div className="mt-2 flex items-center gap-2">
+                <audio src={toMediaUrl(form.audioUrl)} controls className="h-8 min-w-0 flex-1" />
+                <button
+                  type="button"
+                  onClick={() => setField("audioUrl", "")}
+                  disabled={uploadingAudio}
+                  aria-label="Gỡ audio khỏi câu hỏi"
+                  title="Gỡ audio khỏi câu hỏi"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
+                  data-testid="btn-remove-question-audio"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             )}
           </div>
 
