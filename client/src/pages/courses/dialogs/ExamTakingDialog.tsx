@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   BookOpenCheck, Headphones, Mic, PenLine,
   FileText, ExternalLink, X, Volume2,
@@ -70,35 +71,51 @@ function renderSingleChoiceDropdown(
 ) {
   const isCorrect = Boolean(selected && correctAnswer && selected === correctAnswer);
   const showCorrectness = showResult && Boolean(correctAnswer);
-  const labelMode = options[0]?.dropdownLabelMode;
   const select = (
-    <select
-      value={selected}
-      onChange={(event) => onChange(event.target.value)}
-      disabled={disabled}
-      aria-label="Chọn một đáp án"
-      data-testid={`single-choice-select-${questionId}`}
-      className={cn(
-        "inline-block min-w-[112px] max-w-[240px] rounded-md border bg-background px-2.5 py-1.5 text-sm align-middle focus:outline-none focus:ring-2 focus:ring-primary/30",
-        showCorrectness
-          ? isCorrect
-            ? "border-green-500 bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300"
-            : selected
-              ? "border-red-400 bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-300"
-              : "border-amber-400"
-          : "border-border",
-        disabled && "cursor-not-allowed opacity-90",
-      )}
-    >
-      <option value="">-- Chọn --</option>
-      {options.map((option: any, index: number) => (
-        <option key={option.id ?? index} value={String(option.id ?? index)}>
-          {labelMode === "id"
-            ? String(option.id ?? index + 1)
-            : `${String(option.id ?? index + 1)}. ${String(option.text ?? "")}`}
-        </option>
-      ))}
-    </select>
+    <Select value={selected || undefined} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger
+        aria-label="Chọn một đáp án"
+        data-testid={`single-choice-select-${questionId}`}
+        className={cn(
+          "inline-flex h-9 min-w-[112px] max-w-[240px] align-middle",
+          selected && !showCorrectness && "border-primary/40 bg-primary/10 font-semibold text-primary",
+          showCorrectness
+            ? isCorrect
+              ? "border-green-500 bg-green-50 font-semibold text-green-800 dark:bg-green-950/30 dark:text-green-300"
+              : selected
+                ? "border-red-400 bg-red-50 font-semibold text-red-800 dark:bg-red-950/30 dark:text-red-300"
+                : "border-amber-400"
+            : "border-border",
+          disabled && "cursor-not-allowed opacity-90",
+        )}
+      >
+        {selected
+          ? <SelectValue>{selected}</SelectValue>
+          : <SelectValue placeholder="-- Chọn --" />}
+      </SelectTrigger>
+      <SelectContent
+        align="start"
+        position="popper"
+        className="max-h-[min(70vh,400px)] w-[min(90vw,360px)]"
+      >
+        {options.map((option: any, index: number) => {
+          const id = String(option.id ?? index + 1);
+          const text = String(option.text ?? "").trim();
+          return (
+            <SelectItem
+              key={id}
+              value={id}
+              className="items-start whitespace-normal py-2.5 focus:bg-primary/10 focus:text-foreground data-[state=checked]:bg-primary/10"
+            >
+              <div className="flex min-w-0 items-start gap-1.5">
+                <span className="shrink-0 font-semibold">{id}{text ? "." : ""}</span>
+                {text && <span className="min-w-0 whitespace-normal break-words text-xs leading-relaxed text-muted-foreground">{text}</span>}
+              </div>
+            </SelectItem>
+          );
+        })}
+      </SelectContent>
+    </Select>
   );
   const parts = content.split(/(\[\[select\]\])/gi);
   const hasInlineSelect = parts.some((part) => /^\[\[select\]\]$/i.test(part));
