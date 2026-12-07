@@ -38,6 +38,7 @@ type Option = { id: string; text: string };
 type FormState = {
   title: string;
   content: string;
+  displayMode: "radio" | "dropdown";
   imageUrl: string;
   audioUrl: string;
   options: Option[];
@@ -50,6 +51,7 @@ type FormState = {
 const defaultForm = (): FormState => ({
   title: "",
   content: "",
+  displayMode: "radio",
   imageUrl: "",
   audioUrl: "",
   options: [
@@ -68,7 +70,8 @@ export type SingleChoiceData = {
   title: string;
   content: string;
   media: { image_url: string; audio_url: string };
-  options: { id: string; text: string }[];
+  options: { id: string; text: string; displayMode?: "radio" | "dropdown" }[];
+  displayMode?: "radio" | "dropdown";
   correct_answer: string;
   score: number;
   difficulty: string | null;
@@ -99,6 +102,7 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
         setForm({
           title: initialData.title ?? "",
           content: initialData.content ?? "",
+          displayMode: initialData.displayMode ?? initialData.options?.[0]?.displayMode ?? "radio",
           imageUrl: initialData.media?.image_url ?? "",
           audioUrl: initialData.media?.audio_url ?? "",
           options: initialData.options?.length
@@ -228,6 +232,7 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
         audio_url: form.audioUrl,
       },
       options: form.options.map(o => ({ id: o.id, text: o.text.trim() })),
+      displayMode: form.displayMode,
       correct_answer: form.correctAnswer,
       score: scoreNum,
       difficulty: form.difficulty || null,
@@ -275,6 +280,33 @@ export function SingleChoiceDialog({ open, onClose, onSave, initialData }: Singl
               value={form.content}
               onChange={e => setField("content", e.target.value)}
             />
+          </div>
+
+          <div className="space-y-2">
+            <Label className="text-sm font-medium">Cách chọn đáp án</Label>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={form.displayMode === "radio" ? "default" : "outline"}
+                onClick={() => setField("displayMode", "radio")}
+                data-testid="choice-display-radio"
+              >
+                Hiện đáp án để tích chọn
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={form.displayMode === "dropdown" ? "default" : "outline"}
+                onClick={() => setField("displayMode", "dropdown")}
+                data-testid="choice-display-dropdown"
+              >
+                Dropdown chọn một đáp án
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Cả hai cách đều là câu trắc nghiệm một đáp án; chỉ thay đổi cách hiển thị khi làm bài.
+            </p>
           </div>
 
           {/* Media */}

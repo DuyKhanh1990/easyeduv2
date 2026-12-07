@@ -137,6 +137,39 @@ function renderFillBlankContent(content: string) {
   );
 }
 
+function renderDropdownChoicePreview(content: string, options: any[], correctAnswer: string | null) {
+  const labelMode = options[0]?.dropdownLabelMode;
+  const select = (
+    <select
+      disabled
+      value={correctAnswer ?? ""}
+      aria-label="Bản xem trước dropdown"
+      className="mx-1 inline-block min-w-[90px] rounded-md border border-primary/30 bg-background px-2 py-1 text-xs align-middle"
+    >
+      <option value="">-- Chọn --</option>
+      {options.map((option: any, index: number) => (
+        <option key={option.id ?? index} value={String(option.id ?? index)}>
+          {labelMode === "id"
+            ? String(option.id ?? index + 1)
+            : `${String(option.id ?? index + 1)}. ${String(option.text ?? "")}`}
+        </option>
+      ))}
+    </select>
+  );
+  const parts = content.split(/(\[\[select\]\])/gi);
+  const hasInlineSelect = parts.some((part) => /^\[\[select\]\]$/i.test(part));
+  return (
+    <span className="whitespace-pre-wrap">
+      {parts.map((part, index) =>
+        /^\[\[select\]\]$/i.test(part)
+          ? <span key={index}>{select}</span>
+          : <span key={index}>{part}</span>
+      )}
+      {!hasInlineSelect && select}
+    </span>
+  );
+}
+
 function ExamQuestionCard({
   question, index, onRemove, onEdit, isRemoving,
 }: {
@@ -147,7 +180,11 @@ function ExamQuestionCard({
   isRemoving: boolean;
 }) {
   const options = Array.isArray(question.options) ? (question.options as any[]) : [];
-  const typeLabel = TYPE_LABEL_MAP[question.type] ?? question.type;
+  const isDropdownChoice = question.type === "single_choice" &&
+    options.some((option: any) => option?.displayMode === "dropdown");
+  const typeLabel = isDropdownChoice
+    ? "Trắc nghiệm · Dropdown"
+    : TYPE_LABEL_MAP[question.type] ?? question.type;
   const typeBadge = TYPE_BADGE_COLOR[question.type] ?? "bg-gray-50 text-gray-600 border-gray-200";
 
   let correctAnswers: string[] = [];
@@ -240,13 +277,15 @@ function ExamQuestionCard({
         <div className="text-sm text-foreground leading-relaxed">
           {question.type === "fill_blank"
             ? renderFillBlankContent(question.content)
+            : isDropdownChoice
+              ? renderDropdownChoicePreview(question.content, options, question.correctAnswer)
             : question.content
           }
         </div>
 
         {/* Options: single / multiple choice */}
         {(question.type === "single_choice" || question.type === "multiple_choice") && options.length > 0 && (
-          <div className="space-y-2 pt-1">
+          isDropdownChoice ? null : <div className="space-y-2 pt-1">
             {options.map((opt: { id: string; text: string; imageUrl?: string }, i: number) => {
               const isCorrect = correctAnswers.includes(opt.id);
               const isMultiple = question.type === "multiple_choice";
@@ -436,7 +475,10 @@ function mapDialogDataToApi(data: SingleChoiceData) {
     content: data.content,
     mediaImageUrl: data.media?.image_url || null,
     mediaAudioUrl: data.media?.audio_url || null,
-    options: data.options,
+    options: data.options.map((option) => ({
+      ...option,
+      displayMode: data.displayMode ?? option.displayMode ?? "radio",
+    })),
     correctAnswer: data.correct_answer,
     score: String(data.score),
     difficulty: data.difficulty || null,
@@ -445,6 +487,7 @@ function mapDialogDataToApi(data: SingleChoiceData) {
 }
 
 function questionToSingleChoiceData(q: Question): SingleChoiceData {
+  const options = Array.isArray(q.options) ? (q.options as any[]) : [];
   return {
     id: q.id,
     type: q.type as any,
@@ -454,7 +497,8 @@ function questionToSingleChoiceData(q: Question): SingleChoiceData {
       image_url: q.mediaImageUrl ?? "",
       audio_url: q.mediaAudioUrl ?? "",
     },
-    options: Array.isArray(q.options) ? (q.options as any[]) : [],
+    options,
+    displayMode: options[0]?.displayMode === "dropdown" ? "dropdown" : "radio",
     correct_answer: q.correctAnswer ?? "",
     score: Number(q.score) || 1,
     difficulty: q.difficulty ?? "",
@@ -468,6 +512,10 @@ function questionToFillBlankData(q: Question): FillBlankData {
     type: "fill_blank",
     title: q.title ?? "",
     content: q.content,
+    media: {
+      image_url: q.mediaImageUrl ?? "",
+      audio_url: q.mediaAudioUrl ?? "",
+    },
     options: Array.isArray(q.options) ? (q.options as any[]) : [],
     correct_answer: q.correctAnswer ?? "",
     score: Number(q.score) || 1,
@@ -505,12 +553,14 @@ function questionToMatchingData(q: Question): MatchingData {
   return {
     id: q.id,
     type: "matching",
+    title: q.title ?? "",
     content: q.content,
     options: Array.isArray(q.options) ? (q.options as any[]) : [],
     correctAnswer: q.correctAnswer ?? "",
     scorePerPair,
     shuffleB,
     score: Number(q.score) || 1,
+    difficulty: q.difficulty ?? "",
     explanation: q.explanation ?? "",
   };
 }

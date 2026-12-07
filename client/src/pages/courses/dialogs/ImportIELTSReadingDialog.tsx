@@ -28,6 +28,8 @@ type IELTSQuestion = {
   title: string | null;
   content: string;
   options: any;
+  displayMode?: "radio" | "dropdown";
+  dropdownLabelMode?: "id" | "full";
   correctAnswer: string | null;
   score: string;
   difficulty: string | null;
@@ -39,6 +41,7 @@ type IELTSQuestion = {
 type IELTSQuestionGroup = {
   title: string;
   instructions: string | null;
+  choiceBank?: { id: string; text: string }[];
   sourcePage: number | null;
   requiresVisualSupport: boolean;
   questions: IELTSQuestion[];
@@ -279,7 +282,24 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           : part.passageText,
         groups: part.groups.map((group) => ({
           ...group,
-          questions: group.questions.map((question) => ({ ...question })),
+          instructions: [
+            group.instructions?.trim(),
+            group.choiceBank?.length
+              ? group.choiceBank.map((choice) => `${choice.id}. ${choice.text}`).join("\n")
+              : "",
+          ].filter(Boolean).join("\n\n") || null,
+          questions: group.questions.map((question) => ({
+            ...question,
+            options: Array.isArray(question.options)
+              ? question.options.map((option: any) => ({
+                  ...option,
+                  ...(question.type === "single_choice" ? {
+                    displayMode: question.displayMode ?? "radio",
+                    dropdownLabelMode: question.dropdownLabelMode ?? "full",
+                  } : {}),
+                }))
+              : question.options,
+          })),
         })),
       }));
       const visualGroups = partsToSave.flatMap((part) => part.groups.filter((group) => group.requiresVisualSupport));
@@ -534,6 +554,30 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               )}
                             </div>
 
+                            {group.choiceBank && group.choiceBank.length > 0 && (
+                              <div className="space-y-2 rounded-md border border-violet-200 bg-violet-50/40 p-3">
+                                <div>
+                                  <Label className="text-xs font-medium">Đáp án dùng chung — sẽ hiển thị một lần</Label>
+                                  <p className="text-xs text-muted-foreground">Các câu trong nhóm sẽ chọn mã A, B, C… từ danh sách này.</p>
+                                </div>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  {group.choiceBank.map((choice, choiceIndex) => (
+                                    <div key={choiceIndex} className="flex items-center gap-2">
+                                      <Badge variant="secondary" className="w-8 justify-center">{choice.id}</Badge>
+                                      <Input
+                                        value={choice.text}
+                                        onChange={(event) => {
+                                          const choiceBank = [...(group.choiceBank ?? [])];
+                                          choiceBank[choiceIndex] = { ...choice, text: event.target.value };
+                                          updateGroup(currentPart.partNumber, groupIndex, { choiceBank });
+                                        }}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
                             {group.questions.map((question, questionIndex) => (
                               <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/10 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -557,6 +601,33 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 </div>
 
+                                {question.type === "single_choice" && (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Label className="text-xs">Hiển thị đáp án:</Label>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={(question.displayMode ?? "radio") === "radio" ? "default" : "outline"}
+                                      onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                        displayMode: "radio",
+                                      })}
+                                    >
+                                      Nút chọn
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={question.displayMode === "dropdown" ? "default" : "outline"}
+                                      onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                        displayMode: "dropdown",
+                                        dropdownLabelMode: group.choiceBank?.length ? "id" : "full",
+                                      })}
+                                    >
+                                      Dropdown
+                                    </Button>
+                                  </div>
+                                )}
+
                                 <Textarea
                                   value={question.content}
                                   onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
@@ -564,6 +635,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   className="resize-y"
                                   aria-label="Nội dung câu hỏi"
                                 />
+                                {question.type === "single_choice" && question.displayMode === "dropdown" && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Dùng dấu [[select]] trong câu để đặt ô dropdown đúng vị trí; nếu không có dấu, ô sẽ xuất hiện sau câu.
+                                  </p>
+                                )}
 
                                 {(question.type === "single_choice" || question.type === "multiple_choice") && Array.isArray(question.options) && (
                                   <div className="grid gap-2 sm:grid-cols-2">

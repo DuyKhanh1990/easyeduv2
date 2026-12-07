@@ -120,6 +120,8 @@ type AIImportedQuestion = {
   title: string | null;
   content: string;
   options: any;
+  displayMode?: "radio" | "dropdown";
+  dropdownLabelMode?: "id" | "full";
   correctAnswer: string | null;
   score: string;
   difficulty: string | null;
@@ -235,11 +237,18 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
       reviewNotes.push("AI đánh dấu câu này cần được kiểm tra.");
     }
 
+    const displayMode: AIImportedQuestion["displayMode"] =
+      raw.displayMode === "dropdown" ? "dropdown" : "radio";
+    const dropdownLabelMode: AIImportedQuestion["dropdownLabelMode"] =
+      raw.dropdownLabelMode === "id" ? "id" : "full";
+
     return [{
       type,
       title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 500) : null,
       content,
       options,
+      displayMode,
+      dropdownLabelMode,
       correctAnswer,
       score,
       difficulty,
@@ -258,6 +267,7 @@ type NormalizedIELTSReadingPart = {
   groups: Array<{
     title: string;
     instructions: string | null;
+    choiceBank: Array<{ id: string; text: string }>;
     sourcePage: number | null;
     requiresVisualSupport: boolean;
     questions: AIImportedQuestion[];
@@ -302,7 +312,38 @@ function normalizeIELTSReadingImport(raw: any): {
 
     const normalizedGroups = groups.flatMap((rawGroup: any) => {
       const rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
-      const questions = normalizeAIImportedQuestions(rawQuestions);
+      const questionRangeTitle = rawQuestions
+        .map((question: any) => typeof question?.title === "string" ? question.title.trim() : "")
+        .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–-]\s*\d+\.?$/i.test(title));
+      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank)
+        ? rawGroup.choiceBank
+        : rawQuestions.find((question: any) =>
+            question?.displayMode === "dropdown" && Array.isArray(question?.options),
+          )?.options;
+      const choiceBank = Array.isArray(rawChoiceBank)
+        ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
+          const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
+          if (!text) return [];
+          const fallbackId = String.fromCharCode(65 + index);
+          return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
+        })
+        : [];
+      const questions = normalizeAIImportedQuestions(rawQuestions).map((question) => {
+        const isNumberOnlyTitle = Boolean(question.title &&
+          /^(?:(?:questions?|câu)\s*)?\d+(?:\s*[–-]\s*\d+)?\.?$/i.test(question.title.trim()));
+        const normalizedQuestion = isNumberOnlyTitle ? { ...question, title: null } : question;
+        if (normalizedQuestion.type !== "single_choice") return normalizedQuestion;
+        const shouldUseDropdown = choiceBank.length > 0 || normalizedQuestion.displayMode === "dropdown";
+        return {
+          ...normalizedQuestion,
+          options: choiceBank.length > 0 ? choiceBank : normalizedQuestion.options,
+          displayMode: shouldUseDropdown ? "dropdown" as const : "radio" as const,
+          dropdownLabelMode: choiceBank.length > 0 ? "id" as const : normalizedQuestion.dropdownLabelMode,
+          reviewNotes: choiceBank.length > 0
+            ? normalizedQuestion.reviewNotes.filter((note) => note !== "Kiểm tra lại các phương án trả lời.")
+            : normalizedQuestion.reviewNotes,
+        };
+      });
       if (questions.length < rawQuestions.length) {
         warnings.push(`Một số câu trong Part ${partNumber} cần nhập lại vì AI chưa nhận ra đúng cấu trúc.`);
       }
@@ -335,12 +376,15 @@ function normalizeIELTSReadingImport(raw: any): {
 
       questionCount += questions.length;
       return [{
-        title: typeof rawGroup.title === "string" && rawGroup.title.trim()
+        title: typeof rawGroup.title === "string" && rawGroup.title.trim() && rawGroup.title.trim().toLowerCase() !== "câu hỏi"
           ? rawGroup.title.trim().slice(0, 255)
+          : questionRangeTitle
+            ? questionRangeTitle.slice(0, 255)
           : "Câu hỏi",
         instructions: typeof rawGroup.instructions === "string" && rawGroup.instructions.trim()
-          ? rawGroup.instructions.trim().slice(0, 10_000)
+          ? rawGroup.instructions.trim().slice(0, 5_000)
           : null,
+        choiceBank,
         sourcePage,
         requiresVisualSupport,
         questions,
@@ -407,7 +451,11 @@ Chỉ dùng các type có sẵn: single_choice, multiple_choice, fill_blank, ess
 - TRUE/FALSE/NOT GIVEN và câu chọn một đáp án: single_choice; tạo lựa chọn tương ứng, đúng theo đề.
 - Chọn nhiều đáp án: multiple_choice.
 - Điền từ / trả lời ngắn: fill_blank; một câu hỏi cho mỗi số câu, dùng {1} trong content và options [{ "id":"1", "score":1, "answers":[] }].
-- Matching: matching khi đề có các cặp trái/phải rõ ràng; nếu mỗi câu chỉ chọn một chữ cái từ danh sách, dùng single_choice.
+- Matching có danh sách lựa chọn chung (ví dụ chọn A–H để hoàn thành từng câu): vẫn là single_choice cho từng số câu, đặt displayMode="dropdown" và dropdownLabelMode="id". Đưa danh sách A–H vào choiceBank của nhóm để hiện một lần; options của từng câu giữ cùng id/text để chấm tự động.
+- Với dạng điền câu bằng chữ cái từ answer bank, không biến "Questions 20–24", hướng dẫn, hay các mục A–H thành câu hỏi riêng hoặc tiêu đề câu. Tiêu đề nhóm là "Questions 20–24"; instructions chỉ chứa hướng dẫn; choiceBank chứa từng mục A–H.
+- Mỗi số câu có đúng một ô [[select]] trong content, đặt tại vị trí chỗ trống tương ứng. Nếu một dòng chứa nhiều số, tách thành các câu single_choice riêng và giữ phần câu dẫn phù hợp cho từng số; không để lại một số trống khác như thể đó là câu hỏi đang được trả lời.
+- Nếu mỗi câu chọn một chữ từ bank, đó là single_choice, không phải matching hoặc fill_blank. Không tự đoán đáp án đúng.
+- Matching: dùng matching khi đề yêu cầu nối hai cột với quan hệ cặp rõ ràng.
 - Không tự tạo câu hỏi mới, không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng.
 - Không suy đoán đáp án. Chỉ điền correctAnswer/answers khi đáp án được ghi rõ trong file (ví dụ có answer key); nếu không thì null hoặc mảng answers rỗng.
 - Chép passageText nguyên văn, gồm các đoạn và chữ cái đoạn A/B/C nếu có; không đưa câu hỏi vào passageText.
@@ -425,12 +473,15 @@ Trả về CHỈ JSON object theo cấu trúc:
         {
           "title": "Questions 1–5",
           "instructions": "hướng dẫn chung",
+          "choiceBank": [{"id":"A","text":"nội dung phương án A"}],
           "sourcePage": 2,
           "requiresVisualSupport": false,
           "questions": [{
             "type": "single_choice",
             "title": null,
             "content": "câu hỏi nguyên văn",
+            "displayMode": "radio | dropdown",
+            "dropdownLabelMode": "full | id",
             "options": [{"id":"A","text":"..."},{"id":"B","text":"..."}],
             "correctAnswer": null,
             "score": 1,

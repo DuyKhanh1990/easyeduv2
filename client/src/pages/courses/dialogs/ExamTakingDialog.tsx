@@ -58,6 +58,63 @@ function multipleChoiceIsCorrect(correctAnswer: string | null | undefined, given
   return correct.every(c => givenNorm.includes(c));
 }
 
+function renderSingleChoiceDropdown(
+  content: string,
+  selected: string,
+  options: any[],
+  onChange: (value: string) => void,
+  disabled: boolean,
+  correctAnswer: string | null,
+  showResult: boolean,
+  questionId: string,
+) {
+  const isCorrect = Boolean(selected && correctAnswer && selected === correctAnswer);
+  const showCorrectness = showResult && Boolean(correctAnswer);
+  const labelMode = options[0]?.dropdownLabelMode;
+  const select = (
+    <select
+      value={selected}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={disabled}
+      aria-label="Chọn một đáp án"
+      data-testid={`single-choice-select-${questionId}`}
+      className={cn(
+        "inline-block min-w-[112px] max-w-[240px] rounded-md border bg-background px-2.5 py-1.5 text-sm align-middle focus:outline-none focus:ring-2 focus:ring-primary/30",
+        showCorrectness
+          ? isCorrect
+            ? "border-green-500 bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-300"
+            : selected
+              ? "border-red-400 bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-300"
+              : "border-amber-400"
+          : "border-border",
+        disabled && "cursor-not-allowed opacity-90",
+      )}
+    >
+      <option value="">-- Chọn --</option>
+      {options.map((option: any, index: number) => (
+        <option key={option.id ?? index} value={String(option.id ?? index)}>
+          {labelMode === "id"
+            ? String(option.id ?? index + 1)
+            : `${String(option.id ?? index + 1)}. ${String(option.text ?? "")}`}
+        </option>
+      ))}
+    </select>
+  );
+  const parts = content.split(/(\[\[select\]\])/gi);
+  const hasInlineSelect = parts.some((part) => /^\[\[select\]\]$/i.test(part));
+
+  return (
+    <span className="whitespace-pre-wrap">
+      {parts.map((part, index) =>
+        /^\[\[select\]\]$/i.test(part)
+          ? <span key={index} className="mx-1 inline-block">{select}</span>
+          : <span key={index}>{part}</span>
+      )}
+      {!hasInlineSelect && <span className="ml-2 inline-block">{select}</span>}
+    </span>
+  );
+}
+
 // fill_blank stores correctAnswer as "{1}: word1; {2}: word2" OR JSON array.
 // q.options (FillBlankItem[]) is the most reliable source when available.
 function parseFillBlankAnswers(raw: string | null | undefined, options?: unknown): string[] {
@@ -376,6 +433,9 @@ interface QuestionCardProps {
 function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: QuestionCardProps) {
   const q = sq.question;
   const answer = answers[sq.id];
+  const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
+  const isDropdownChoice = q.type === "single_choice" &&
+    singleChoiceOptions.some((option: any) => option?.displayMode === "dropdown");
 
   function isCorrect(): boolean {
     if (q.type === "essay") return false;
@@ -436,7 +496,18 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
           <div className="space-y-1">
             {q.title && <p className="text-xs font-semibold text-muted-foreground">{q.title}</p>}
             <div className="text-sm font-medium leading-relaxed">
-              {q.type === "fill_blank"
+              {isDropdownChoice
+                ? renderSingleChoiceDropdown(
+                    q.content,
+                    String(answer ?? ""),
+                    singleChoiceOptions,
+                    (value) => onAnswer(sq.id, value),
+                    showResult,
+                    q.correctAnswer,
+                    showResult,
+                    sq.id,
+                  )
+                : q.type === "fill_blank"
                 ? renderFillBlankInteractive(
                     q.content,
                     (answer as string) || "",
@@ -468,7 +539,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
         </div>
       )}
 
-      {(q.type === "single_choice") && Array.isArray(q.options) && (
+      {(q.type === "single_choice") && Array.isArray(q.options) && !isDropdownChoice && (
         <div className="space-y-2 pl-9">
           {(q.options as any[]).map((opt: any) => {
             const isSelected = answer === opt.id;
