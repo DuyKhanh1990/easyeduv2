@@ -198,9 +198,7 @@ export function registerEInvoiceRoutes(app: Express) {
         results.push({
           invoiceId: inv.id,
           success: false,
-          message: sendBlockReason === "already_draft"
-            ? "Hóa đơn đã gửi nháp trước đó, không thể gửi nháp lặp lại."
-            : "Hóa đơn đã gửi Đồng ý trước đó, không thể gửi lại.",
+          message: "Hóa đơn đã gửi Đồng ý trước đó, không thể gửi lại.",
         });
         continue;
       }
@@ -434,9 +432,7 @@ export function registerEInvoiceRoutes(app: Express) {
         results.push({
           scheduleId: sched.id,
           success: false,
-          message: sendBlockReason === "already_draft"
-            ? `Đợt ${sched.label} đã gửi nháp trước đó, không thể gửi nháp lặp lại.`
-            : `Đợt ${sched.label} đã gửi Đồng ý trước đó, không thể gửi lại.`,
+          message: `Đợt ${sched.label} đã gửi Đồng ý trước đó, không thể gửi lại.`,
         });
         continue;
       }

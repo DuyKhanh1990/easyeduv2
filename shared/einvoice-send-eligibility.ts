@@ -1,11 +1,10 @@
-export type EInvoiceSendBlockReason = "already_draft" | "already_published";
+export type EInvoiceSendBlockReason = "already_published";
 
 export function getEInvoiceSendBlockReason(
   status: string | null | undefined,
-  isPublish: boolean,
+  _isPublish: boolean,
 ): EInvoiceSendBlockReason | null {
   if (status === "published") return "already_published";
-  if (!isPublish && status === "draft") return "already_draft";
   return null;
 }
 
