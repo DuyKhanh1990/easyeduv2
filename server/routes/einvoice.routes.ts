@@ -15,6 +15,7 @@ import {
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { NO_VAT_RATE } from "@shared/invoice-vat";
 import { getUniformScheduleVatRate, splitGrossScheduleAmount } from "../lib/matbao-schedule-vat";
+import { getEInvoiceSendBlockReason } from "@shared/einvoice-send-eligibility";
 
 const signSchema = z.object({
   invoiceIds: z.array(z.string().uuid()).min(1),
@@ -192,6 +193,17 @@ export function registerEInvoiceRoutes(app: Express) {
 
     for (const r of invRows) {
       const inv = r.invoice;
+      const sendBlockReason = getEInvoiceSendBlockReason(inv.einvoiceStatus, isPublish);
+      if (sendBlockReason) {
+        results.push({
+          invoiceId: inv.id,
+          success: false,
+          message: sendBlockReason === "already_draft"
+            ? "Hóa đơn đã gửi nháp trước đó, không thể gửi nháp lặp lại."
+            : "Hóa đơn đã gửi Đồng ý trước đó, không thể gửi lại.",
+        });
+        continue;
+      }
       const studentName = r.studentName || inv.subjectName || "Khách lẻ";
       const items = itemsByInv.get(inv.id) ?? [];
 
@@ -417,6 +429,17 @@ export function registerEInvoiceRoutes(app: Express) {
     const results: Array<{ scheduleId: string; success: boolean; fkey?: string; message: string }> = [];
 
     for (const sched of schedRows) {
+      const sendBlockReason = getEInvoiceSendBlockReason(sched.einvoiceStatus, isPublish);
+      if (sendBlockReason) {
+        results.push({
+          scheduleId: sched.id,
+          success: false,
+          message: sendBlockReason === "already_draft"
+            ? `Đợt ${sched.label} đã gửi nháp trước đó, không thể gửi nháp lặp lại.`
+            : `Đợt ${sched.label} đã gửi Đồng ý trước đó, không thể gửi lại.`,
+        });
+        continue;
+      }
       const r = invById.get(sched.invoiceId);
       if (!r) {
         results.push({ scheduleId: sched.id, success: false, message: "Không tìm thấy hoá đơn gốc" });

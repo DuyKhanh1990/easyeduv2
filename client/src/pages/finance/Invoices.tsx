@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useLocation, useParams } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { useMyPermissions } from "@/hooks/use-my-permissions";
-import { buildSummaryQS, fetchAllInvoicesForExport, getPreviousInvoicePeriodParams, useInvoices, useInvoiceSummary } from "@/hooks/use-invoices";
+import { buildSummaryQS, fetchAllInvoicesForExport, getPreviousInvoicePeriodParams, useInvoices, useInvoiceSummary, type InvoiceListResponse } from "@/hooks/use-invoices";
 import { useInvoiceFilters, hasActiveFilters, DEFAULT_FILTERS } from "@/hooks/use-invoice-filters";
 import { useInvoiceColumns, ALL_COLUMNS } from "@/hooks/use-invoice-columns";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -84,6 +84,7 @@ import {
   INVOICE_PAID_DATE_EDIT_PERMISSION,
   INVOICE_STATUS_ACTION_PERMISSIONS,
 } from "@shared/invoice-visibility-permissions";
+import { canSendEInvoice } from "@shared/einvoice-send-eligibility";
 
 type TabKey = "all" | "unpaid" | "paid" | "confirmed" | "debt" | "history" | "print-template";
 type DebtCondition = "all" | "overdue" | "today" | "soon" | "upcoming" | "no-due-date";
@@ -2467,6 +2468,26 @@ export default function Invoices() {
   });
 
   const totalSelectedCount = selectedIds.size + selectedSchedules.size;
+  const cachedInvoiceRows = queryClient
+    .getQueriesData<InvoiceListResponse>({ queryKey: ["/api/finance/invoices"] })
+    .flatMap(([, response]) => response?.data ?? []);
+  const selectedInvoiceRows = Array.from(selectedIds).map(id =>
+    cachedInvoiceRows.find(invoice => invoice.id === id),
+  );
+  const selectedEInvoiceStatuses = [
+    ...selectedInvoiceRows.map(invoice => invoice?.einvoiceStatus),
+    ...Array.from(selectedSchedules.values()).map(schedule => {
+      const currentRow = filteredDisplayInvoices.find(invoice => invoice.scheduleId === schedule.id);
+      return currentRow ? currentRow.einvoiceStatus : schedule.einvoiceStatus;
+    }),
+  ];
+  const selectedEInvoiceStatusesAreLoaded = selectedInvoiceRows.every(invoice => invoice?.einvoiceStatus !== undefined)
+    && selectedEInvoiceStatuses.length === totalSelectedCount
+    && selectedEInvoiceStatuses.every(status => status !== undefined);
+  const canSendDraftToMatBao = selectedEInvoiceStatusesAreLoaded
+    && selectedEInvoiceStatuses.every(status => canSendEInvoice(status, false));
+  const canPublishToMatBao = selectedEInvoiceStatusesAreLoaded
+    && selectedEInvoiceStatuses.every(status => canSendEInvoice(status, true));
   const hasPaidAtFilter = !!(paidAtRange.from || paidAtRange.to);
   const hasAnyToolbarFilter = hasActiveFilters(filters) || hasPaidAtFilter;
   const summaryCards = [
@@ -4122,7 +4143,7 @@ export default function Invoices() {
             <Button
               variant="outline"
               className="border-amber-300 text-amber-700 hover:bg-amber-50"
-              disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError}
+              disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError || !canSendDraftToMatBao}
               onClick={() => signMutation.mutate({
                 invoiceIds: Array.from(selectedIds),
                 scheduleIds: Array.from(selectedSchedules.keys()),
@@ -4136,7 +4157,7 @@ export default function Invoices() {
             {!isUsbSigning && (
               <Button
                 className="bg-purple-600 hover:bg-purple-700"
-                disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError}
+                disabled={!signConfirmed || signMutation.isPending || isSignPreviewLoading || isSignPreviewError || !canPublishToMatBao}
                 onClick={() => signMutation.mutate({
                   invoiceIds: Array.from(selectedIds),
                   scheduleIds: Array.from(selectedSchedules.keys()),
