@@ -1,6 +1,31 @@
 import { db, eq, asc, sql } from "./base";
-import { examSections } from "./base";
+import { examSections, examSectionQuestions, examQuestionGroups, questions } from "./base";
 import type { ExamSection, InsertExamSection } from "./base";
+
+export type IELTSReadingQuestionInput = {
+  type: string;
+  title: string | null;
+  content: string;
+  mediaImageUrl?: string | null;
+  mediaAudioUrl?: string | null;
+  options: unknown;
+  correctAnswer: string | null;
+  score: string;
+  difficulty: string | null;
+  explanation: string | null;
+};
+
+export type IELTSReadingGroupInput = {
+  title: string;
+  instructions: string | null;
+  questions: IELTSReadingQuestionInput[];
+};
+
+export type IELTSReadingPartInput = {
+  partNumber: number;
+  passageText: string;
+  groups: IELTSReadingGroupInput[];
+};
 
 export async function migrateExamSectionsTable(): Promise<void> {
   // No-op: exam_sections and all columns are declared in shared/schema.ts
@@ -44,4 +69,127 @@ export async function getExamIdBySectionId(sectionId: string): Promise<string | 
     .from(examSections)
     .where(eq(examSections.id, sectionId));
   return row?.examId ?? null;
+}
+
+export async function importIELTSReadingParts(
+  examId: string,
+  parts: IELTSReadingPartInput[],
+  createdBy?: string | null,
+): Promise<{ sectionIds: string[]; questionCount: number }> {
+  return db.transaction(async (tx) => {
+    const existingSections = await tx
+      .select()
+      .from(examSections)
+      .where(eq(examSections.examId, examId))
+      .orderBy(asc(examSections.orderIndex), asc(examSections.createdAt));
+
+    let reusableEmptySection: ExamSection | undefined;
+    if (existingSections.length === 1) {
+      const onlySection = existingSections[0];
+      const [linkedQuestion] = await tx
+        .select({ id: examSectionQuestions.id })
+        .from(examSectionQuestions)
+        .where(eq(examSectionQuestions.sectionId, onlySection.id))
+        .limit(1);
+      if (
+        !linkedQuestion &&
+        !onlySection.readingPassageUrl &&
+        !onlySection.readingPassageName &&
+        !onlySection.readingPassageText &&
+        !onlySection.sessionAudioUrl &&
+        !onlySection.sessionAudioName
+      ) {
+        reusableEmptySection = onlySection;
+      }
+    }
+
+    let nextOrderIndex = existingSections.length
+      ? Math.max(...existingSections.map((section) => section.orderIndex)) + 1
+      : 0;
+    const sectionIds: string[] = [];
+    let questionCount = 0;
+
+    for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+      const part = parts[partIndex];
+      let sectionId: string;
+
+      if (partIndex === 0 && reusableEmptySection) {
+        const [updated] = await tx
+          .update(examSections)
+          .set({
+            name: `Part ${part.partNumber}`,
+            type: "reading",
+            readingPassageText: part.passageText,
+            readingPassageUrl: null,
+            readingPassageName: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(examSections.id, reusableEmptySection.id))
+          .returning({ id: examSections.id });
+        sectionId = updated.id;
+      } else {
+        const [created] = await tx
+          .insert(examSections)
+          .values({
+            examId,
+            name: `Part ${part.partNumber}`,
+            type: "reading",
+            orderIndex: nextOrderIndex++,
+            readingPassageText: part.passageText,
+          })
+          .returning({ id: examSections.id });
+        sectionId = created.id;
+      }
+
+      sectionIds.push(sectionId);
+      const flattenedQuestions = part.groups.flatMap((group) => group.questions);
+      const insertedQuestions = await tx
+        .insert(questions)
+        .values(flattenedQuestions.map((question) => ({
+          type: question.type,
+          title: question.title,
+          content: question.content,
+          mediaImageUrl: question.mediaImageUrl ?? null,
+          mediaAudioUrl: question.mediaAudioUrl ?? null,
+          options: question.options,
+          correctAnswer: question.correctAnswer,
+          score: question.score,
+          difficulty: question.difficulty,
+          explanation: question.explanation,
+          ...(createdBy ? { createdBy } : {}),
+        })))
+        .returning({ id: questions.id });
+
+      const links = await tx
+        .insert(examSectionQuestions)
+        .values(insertedQuestions.map((question, index) => ({
+          sectionId,
+          questionId: question.id,
+          orderIndex: index,
+        })))
+        .returning({ id: examSectionQuestions.id, questionId: examSectionQuestions.questionId });
+
+      let questionOffset = 0;
+      const questionLinkByQuestionId = new Map(links.map((link) => [link.questionId, link.id]));
+      for (const group of part.groups) {
+        const anchorQuestion = insertedQuestions[questionOffset];
+        const anchorSectionQuestionId = anchorQuestion
+          ? questionLinkByQuestionId.get(anchorQuestion.id)
+          : undefined;
+        if (anchorSectionQuestionId && group.title.trim()) {
+          await tx.insert(examQuestionGroups).values({
+            sectionId,
+            anchorSectionQuestionId,
+            title: group.title.slice(0, 255),
+            instructions: group.instructions,
+          });
+        }
+        questionOffset += group.questions.length;
+      }
+
+      questionCount += insertedQuestions.length;
+    }
+
+    return { sectionIds, questionCount };
+  });
 }

@@ -7,9 +7,51 @@ import {
   updateExamSection,
   deleteExamSection,
   getExamIdBySectionId,
+  importIELTSReadingParts,
 } from "../storage/exam-section.storage";
+import { getExam } from "../storage/exam.storage";
 import { insertExamSectionSchema } from "@shared/schema";
 import { examPreviewCache } from "../cache/exam-preview.cache";
+
+const ieltsImportedQuestionSchema = z.object({
+  type: z.enum(["single_choice", "multiple_choice", "fill_blank", "essay", "matching"]),
+  title: z.string().max(500).nullable().optional(),
+  content: z.string().trim().min(1).max(30_000),
+  mediaImageUrl: z.string().max(5_000).nullable().optional(),
+  mediaAudioUrl: z.string().max(5_000).nullable().optional(),
+  options: z.unknown().nullable().optional(),
+  correctAnswer: z.string().max(10_000).nullable().optional(),
+  score: z.union([z.string(), z.number()]).transform((value) => String(value)),
+  difficulty: z.enum(["easy", "medium", "hard"]).nullable().optional(),
+  explanation: z.string().max(10_000).nullable().optional(),
+  reviewNotes: z.array(z.string().max(1_000)).max(8).optional(),
+});
+
+const ieltsReadingImportSchema = z.object({
+  parts: z.array(z.object({
+    partNumber: z.number().int().min(1).max(3),
+    passageText: z.string().trim().min(100).max(100_000),
+    groups: z.array(z.object({
+      title: z.string().trim().min(1).max(255),
+      instructions: z.string().max(10_000).nullable().optional(),
+      sourcePage: z.number().int().positive().nullable().optional(),
+      requiresVisualSupport: z.boolean().optional(),
+      questions: z.array(ieltsImportedQuestionSchema).min(1).max(100),
+    })).min(1).max(30),
+  })).length(3).superRefine((parts, ctx) => {
+    const numbers = parts.map((part) => part.partNumber).sort();
+    if (numbers.some((number, index) => number !== index + 1)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Cần đủ Part 1, Part 2 và Part 3." });
+    }
+    const count = parts.reduce(
+      (total, part) => total + part.groups.reduce((groupTotal, group) => groupTotal + group.questions.length, 0),
+      0,
+    );
+    if (count > 100) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Mỗi lần nhập tối đa 100 câu hỏi." });
+    }
+  }),
+});
 
 export function registerExamSectionRoutes(app: Express): void {
   app.get("/api/exams/:examId/sections", async (req, res) => {
@@ -49,6 +91,49 @@ export function registerExamSectionRoutes(app: Express): void {
       if (err instanceof z.ZodError) return res.status(400).json(err.errors);
       console.error("PUT /api/exams/:examId/sections/:id error:", err);
       res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  app.post("/api/exams/:examId/import-ielts-reading", async (req, res) => {
+    try {
+      const exam = await getExam(req.params.examId);
+      if (!exam) return res.status(404).json({ message: "Không tìm thấy bài kiểm tra." });
+      if (exam.status !== "draft") {
+        return res.status(409).json({ message: "Chỉ có thể nhập đề khi bài kiểm tra đang ở trạng thái Nháp." });
+      }
+
+      const input = ieltsReadingImportSchema.parse(req.body);
+      const result = await importIELTSReadingParts(
+        req.params.examId,
+        input.parts.map((part) => ({
+          partNumber: part.partNumber,
+          passageText: part.passageText,
+          groups: part.groups.map((group) => ({
+            title: group.title,
+            instructions: group.instructions ?? null,
+            questions: group.questions.map((question) => ({
+              type: question.type,
+              title: question.title ?? null,
+              content: question.content,
+              mediaImageUrl: question.mediaImageUrl ?? null,
+              mediaAudioUrl: question.mediaAudioUrl ?? null,
+              options: question.options ?? null,
+              correctAnswer: question.correctAnswer ?? null,
+              score: question.score,
+              difficulty: question.difficulty ?? null,
+              explanation: question.explanation ?? null,
+            })),
+          })),
+        })),
+        (req.user as any)?.id ?? null,
+      );
+
+      examPreviewCache.invalidate(req.params.examId);
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message || "Dữ liệu đề Reading không hợp lệ." });
+      console.error("POST /api/exams/:examId/import-ielts-reading error:", err);
+      res.status(500).json({ message: "Không thể lưu đề Reading." });
     }
   });
 

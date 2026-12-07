@@ -441,7 +441,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult }: Questi
       </div>
 
       {q.mediaImageUrl && (
-        <img src={q.mediaImageUrl} alt="question media" className="max-h-48 rounded-lg object-contain border" />
+        <img src={q.mediaImageUrl} alt="question media" className="max-h-[32rem] max-w-full rounded-lg object-contain border" />
       )}
       {q.mediaAudioUrl && (
         <div className="bg-slate-800 rounded-lg px-3 py-2">

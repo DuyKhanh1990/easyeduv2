@@ -61,6 +61,7 @@ import { FillBlankDialog, type FillBlankData } from "./dialogs/FillBlankDialog";
 import { MatchingDialog, type MatchingData } from "./dialogs/MatchingDialog";
 import { EssayDialog, type EssayData } from "./dialogs/EssayDialog";
 import { ImportQuestionsDialog } from "./dialogs/ImportQuestionsDialog";
+import { ImportIELTSReadingDialog } from "./dialogs/ImportIELTSReadingDialog";
 import { PickFromBankDialog } from "./dialogs/PickFromBankDialog";
 import { AIGenerateQuestionsDialog, type GeneratedQuestion } from "./dialogs/AIGenerateQuestionsDialog";
 
@@ -527,6 +528,7 @@ export function ExamDetail() {
 
   const [showPickFromBank, setShowPickFromBank] = useState(false);
   const [showAIDialog, setShowAIDialog] = useState(false);
+  const [showIELTSImportDialog, setShowIELTSImportDialog] = useState(false);
   const [isAISaving, setIsAISaving] = useState(false);
   const [openDirectDialog, setOpenDirectDialog] = useState<string | null>(null);
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -563,6 +565,14 @@ export function ExamDetail() {
     queryKey: ["/api/exam-sections", activeSection, "questions"],
     enabled: !!activeSection,
   });
+
+  const handleIELTSReadingImported = useCallback((sectionIds: string[]) => {
+    queryClient.invalidateQueries({ queryKey: ["/api/exams", examId, "sections"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/exams", examId, "preview"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/exam-sections"] });
+    if (sectionIds[0]) setActiveSection(sectionIds[0]);
+    setShowIELTSImportDialog(false);
+  }, [examId]);
 
   const autoSessionCreatedRef = useRef(false);
 
@@ -1226,6 +1236,15 @@ export function ExamDetail() {
                       </DropdownMenuItem>
 
                       <DropdownMenuItem
+                        onClick={() => setShowIELTSImportDialog(true)}
+                        data-testid="menu-import-ielts-test"
+                        className="flex items-center gap-2 cursor-pointer text-violet-700 focus:text-violet-700"
+                      >
+                        <BookOpenCheck className="w-4 h-4 text-violet-500" />
+                        Import bài thi IELTS
+                      </DropdownMenuItem>
+
+                      <DropdownMenuItem
                         onClick={() => setShowAIDialog(true)}
                         data-testid="menu-ai-generate-section"
                         className="flex items-center gap-2 cursor-pointer text-purple-700 focus:text-purple-700"
@@ -1832,6 +1851,14 @@ export function ExamDetail() {
         open={showImportDialog}
         onClose={() => setShowImportDialog(false)}
         onQuestionsImported={handleQuestionsImported}
+      />
+
+      <ImportIELTSReadingDialog
+        open={showIELTSImportDialog}
+        examId={examId}
+        examStatus={exam?.status ?? "draft"}
+        onClose={() => setShowIELTSImportDialog(false)}
+        onImported={handleIELTSReadingImported}
       />
 
       {/* ── AI Generate Questions Dialog ── */}

@@ -1,0 +1,692 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { AlertCircle, BookOpen, FileText, Loader2, Sparkles, Upload, X } from "lucide-react";
+import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+const MAX_FILE_SIZE = 15 * 1024 * 1024;
+const IELTS_TABS = [
+  { value: "reading", label: "Reading" },
+  { value: "listening", label: "Listening" },
+  { value: "writing", label: "Writing" },
+  { value: "speaking", label: "Speaking" },
+] as const;
+
+type IELTSQuestion = {
+  type: string;
+  title: string | null;
+  content: string;
+  options: any;
+  correctAnswer: string | null;
+  score: string;
+  difficulty: string | null;
+  explanation: string | null;
+  reviewNotes: string[];
+  mediaImageUrl?: string | null;
+};
+
+type IELTSQuestionGroup = {
+  title: string;
+  instructions: string | null;
+  sourcePage: number | null;
+  requiresVisualSupport: boolean;
+  questions: IELTSQuestion[];
+};
+
+type IELTSPart = {
+  partNumber: 1 | 2 | 3;
+  passageTitle: string | null;
+  passageText: string;
+  groups: IELTSQuestionGroup[];
+};
+
+type Props = {
+  open: boolean;
+  examId: string;
+  examStatus: string;
+  onClose: () => void;
+  onImported: (sectionIds: string[]) => void;
+};
+
+function getErrorMessage(error: unknown, fallback: string) {
+  const raw = error instanceof Error ? error.message : "";
+  try {
+    const body = JSON.parse(raw.replace(/^\d+:\s*/, ""));
+    if (typeof body?.message === "string") return body.message;
+  } catch {}
+  return raw || fallback;
+}
+
+function getQuestionTypeLabel(type: string) {
+  return ({
+    single_choice: "Một đáp án",
+    multiple_choice: "Nhiều đáp án",
+    fill_blank: "Điền từ",
+    essay: "Tự luận",
+    matching: "Nối",
+  } as Record<string, string>)[type] ?? type;
+}
+
+async function renderPdfPage(file: File, pageNumber: number): Promise<File> {
+  const pdfDocument = await pdfjsLib.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+  }).promise;
+  try {
+    const page = await pdfDocument.getPage(pageNumber);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = Math.min(1.5, 1500 / baseViewport.width);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Không thể dựng ảnh trang PDF.");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page.render({ canvas, canvasContext: context, viewport }).promise;
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Không thể tạo ảnh trang PDF.")), "image/jpeg", 0.86);
+    });
+    return new File([blob], `ielts-reading-page-${pageNumber}.jpg`, { type: "image/jpeg" });
+  } finally {
+    await pdfDocument.destroy();
+  }
+}
+
+async function uploadImage(file: File): Promise<string> {
+  const formData = new FormData();
+  formData.append("files", file);
+  const response = await fetch("/api/upload", {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: formData,
+    credentials: "include",
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.files?.[0]?.url) {
+    throw new Error(data?.message || "Không thể lưu hình minh họa từ PDF.");
+  }
+  return data.files[0].url as string;
+}
+
+export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, onImported }: Props) {
+  const { toast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [activeTestTab, setActiveTestTab] = useState("reading");
+  const [activePartNumber, setActivePartNumber] = useState<1 | 2 | 3>(1);
+  const [file, setFile] = useState<File | null>(null);
+  const [parts, setParts] = useState<IELTSPart[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [pageCount, setPageCount] = useState(0);
+  const [questionCount, setQuestionCount] = useState(0);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const isBusy = isAnalyzing || isSaving;
+  const currentPart = useMemo(
+    () => parts.find((part) => part.partNumber === activePartNumber) ?? null,
+    [parts, activePartNumber],
+  );
+  const isDraft = examStatus === "draft";
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveTestTab("reading");
+    setActivePartNumber(1);
+    setFile(null);
+    setParts([]);
+    setWarnings([]);
+    setPageCount(0);
+    setQuestionCount(0);
+  }, [open]);
+
+  function handleClose() {
+    if (isBusy) return;
+    setFile(null);
+    setParts([]);
+    setWarnings([]);
+    setPageCount(0);
+    setQuestionCount(0);
+    onClose();
+  }
+
+  function updatePart(partNumber: number, patch: Partial<IELTSPart>) {
+    setParts((current) => current.map((part) => part.partNumber === partNumber ? { ...part, ...patch } : part));
+  }
+
+  function updateGroup(partNumber: number, groupIndex: number, patch: Partial<IELTSQuestionGroup>) {
+    setParts((current) => current.map((part) => {
+      if (part.partNumber !== partNumber) return part;
+      return {
+        ...part,
+        groups: part.groups.map((group, index) => index === groupIndex ? { ...group, ...patch } : group),
+      };
+    }));
+  }
+
+  function updateQuestion(partNumber: number, groupIndex: number, questionIndex: number, patch: Partial<IELTSQuestion>) {
+    setParts((current) => current.map((part) => {
+      if (part.partNumber !== partNumber) return part;
+      return {
+        ...part,
+        groups: part.groups.map((group, index) => index !== groupIndex ? group : {
+          ...group,
+          questions: group.questions.map((question, qIndex) => qIndex === questionIndex
+            ? { ...question, ...patch }
+            : question),
+        }),
+      };
+    }));
+  }
+
+  async function analyzeFile(nextFile: File) {
+    if (!/\.pdf$/i.test(nextFile.name)) {
+      toast({ title: "Tab Reading hiện chỉ nhận file PDF", variant: "destructive" });
+      return;
+    }
+    if (nextFile.size > MAX_FILE_SIZE) {
+      toast({ title: "File vượt quá giới hạn 15 MB", variant: "destructive" });
+      return;
+    }
+    setFile(nextFile);
+    setParts([]);
+    setWarnings([]);
+    setQuestionCount(0);
+    setIsAnalyzing(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", nextFile);
+      const response = await fetch("/api/ai/import-ielts-reading", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: formData,
+        credentials: "include",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.message || "Không thể nhận diện đề Reading.");
+      setParts(data.parts ?? []);
+      setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+      setQuestionCount(Number(data.questionCount) || 0);
+      setPageCount(Number(data.pageCount) || 0);
+      setActivePartNumber(1);
+      toast({
+        title: `Đã nhận diện ${data.parts?.length ?? 0} Part`,
+        description: `${Number(data.questionCount) || 0} câu hỏi được tách để bạn kiểm tra.`,
+      });
+    } catch (error) {
+      toast({ title: getErrorMessage(error, "Không thể nhận diện đề Reading."), variant: "destructive" });
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
+    const nextFile = event.target.files?.[0];
+    if (nextFile) void analyzeFile(nextFile);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setIsDragOver(false);
+    const nextFile = event.dataTransfer.files?.[0];
+    if (nextFile) void analyzeFile(nextFile);
+  }
+
+  function removeFile() {
+    if (isBusy) return;
+    setFile(null);
+    setParts([]);
+    setWarnings([]);
+    setQuestionCount(0);
+    setPageCount(0);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function saveImport() {
+    if (!file || !parts.length || !isDraft) return;
+    const incomplete = parts.some((part) =>
+      !part.passageText.trim() ||
+      !part.groups.length ||
+      part.groups.some((group) => !group.title.trim() || !group.questions.length),
+    );
+    if (incomplete) {
+      toast({ title: "Mỗi Part cần bài đọc và ít nhất một nhóm câu hỏi.", variant: "destructive" });
+      return;
+    }
+    if (parts.some((part) => part.groups.some((group) =>
+      group.questions.some((question) => !Number.isFinite(Number(question.score)) || Number(question.score) <= 0),
+    ))) {
+      toast({ title: "Điểm mỗi câu phải là số lớn hơn 0.", variant: "destructive" });
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const partsToSave: IELTSPart[] = parts.map((part) => ({
+        ...part,
+        passageText: part.passageTitle && !part.passageText.toLowerCase().startsWith(part.passageTitle.toLowerCase())
+          ? `${part.passageTitle}\n\n${part.passageText}`
+          : part.passageText,
+        groups: part.groups.map((group) => ({
+          ...group,
+          questions: group.questions.map((question) => ({ ...question })),
+        })),
+      }));
+      const visualGroups = partsToSave.flatMap((part) => part.groups.filter((group) => group.requiresVisualSupport));
+      const sourcePages = [...new Set(visualGroups.map((group) => group.sourcePage).filter((page): page is number => Number.isInteger(page) && page! > 0))];
+      if (sourcePages.length > 6) {
+        throw new Error("Đề có quá nhiều trang hình cần gắn. Hãy chia nhỏ file hoặc bỏ chọn một số nhóm hình.");
+      }
+      if (visualGroups.some((group) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)) {
+        throw new Error("Có nhóm đang trỏ đến số trang không tồn tại. Hãy sửa lại số trang PDF hoặc bỏ chọn gắn hình.");
+      }
+
+      const imageByPage = new Map<number, string>();
+      for (const sourcePage of sourcePages) {
+        if (pageCount > 0 && sourcePage > pageCount) continue;
+        const renderedPage = await renderPdfPage(file, sourcePage);
+        imageByPage.set(sourcePage, await uploadImage(renderedPage));
+      }
+      for (const part of partsToSave) {
+        for (const group of part.groups) {
+          if (!group.requiresVisualSupport) continue;
+          const imageUrl = group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
+          if (imageUrl) {
+            group.questions = group.questions.map((question) => ({ ...question, mediaImageUrl: imageUrl }));
+          }
+        }
+      }
+
+      const response = await apiRequest("POST", `/api/exams/${examId}/import-ielts-reading`, { parts: partsToSave });
+      const result = await response.json();
+      onImported(result.sectionIds ?? []);
+      toast({ title: `Đã nhập 3 Part và ${result.questionCount ?? questionCount} câu hỏi vào bài thi.` });
+      handleClose();
+    } catch (error) {
+      toast({ title: getErrorMessage(error, "Không thể lưu đề Reading."), variant: "destructive" });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1200px] flex-col overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-6 py-4">
+          <DialogTitle className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-violet-600" />
+            Import bài thi IELTS
+          </DialogTitle>
+          <DialogDescription>
+            Nhận diện đề hoàn chỉnh, tạo Session theo từng Part và cho phép rà soát trước khi lưu.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+          <Tabs value={activeTestTab} onValueChange={setActiveTestTab} className="flex min-h-full flex-col">
+            <TabsList className="grid h-auto w-full shrink-0 grid-cols-4">
+              {IELTS_TABS.map((tab) => (
+                <TabsTrigger key={tab.value} value={tab.value} className="py-2.5">
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+
+            <TabsContent value="reading" className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
+              {!isDraft && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  Bài kiểm tra đang được công bố. Hãy chuyển về Nháp trước khi nhập để tránh thay đổi bài thi đang mở.
+                </div>
+              )}
+
+              {warnings.length > 0 && (
+                <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  {warnings.map((warning, index) => (
+                    <p key={index} className="flex gap-2">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{warning}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {parts.length === 0 ? (
+                <div className="space-y-4">
+                  <div className="rounded-lg border border-violet-200 bg-violet-50/70 p-4 text-sm dark:bg-violet-950/20">
+                    <p className="font-semibold text-violet-900 dark:text-violet-200">Nhập đề Reading hoàn chỉnh</p>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      AI sẽ tách ba bài đọc, các nhóm hướng dẫn và câu hỏi. Hình cần thiết trong đề sẽ được gắn vào câu tương ứng.
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Nội dung hiện có không bị xóa: nếu chỉ có một Session trống, Part 1 dùng lại Session đó; nếu không, ba Part sẽ được thêm vào sau.
+                    </p>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      PDF được gửi đến Gemini đang cấu hình để xử lý, không lưu file gốc. Đáp án không có trong PDF sẽ để trống để bạn rà soát.
+                    </p>
+                  </div>
+
+                  {file ? (
+                    <div className="flex items-center gap-3 rounded-md border bg-background p-3">
+                      <FileText className="h-5 w-5 shrink-0 text-violet-600" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{file.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {(file.size / 1024).toFixed(1)} KB {isAnalyzing ? "· Đang phân tích 3 Part..." : ""}
+                        </p>
+                      </div>
+                      {isAnalyzing ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-violet-600" />
+                      ) : (
+                        <Button variant="ghost" size="icon" onClick={removeFile} disabled={isBusy} aria-label="Xóa file PDF">
+                          <X className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      onDrop={handleDrop}
+                      onDragOver={(event) => { event.preventDefault(); setIsDragOver(true); }}
+                      onDragLeave={() => setIsDragOver(false)}
+                      onClick={() => isDraft && fileInputRef.current?.click()}
+                      className={`flex min-h-48 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 text-center ${
+                        isDragOver ? "border-violet-500 bg-violet-50" : "border-border hover:border-violet-400 hover:bg-muted/30"
+                      } ${!isDraft ? "cursor-not-allowed opacity-50" : ""}`}
+                    >
+                      <Upload className="h-8 w-8 text-muted-foreground" />
+                      <p className="text-sm font-medium">Kéo thả PDF Reading vào đây hoặc chọn file</p>
+                      <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini</p>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="hidden"
+                        onChange={handleFileInput}
+                        disabled={!isDraft || isBusy}
+                      />
+                    </div>
+                  )}
+
+                  {file && !parts.length && !isAnalyzing && (
+                    <Button type="button" variant="outline" onClick={() => void analyzeFile(file)} disabled={!isDraft || isBusy}>
+                      <Sparkles className="mr-2 h-4 w-4" />
+                      Phân tích lại
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="secondary">{file?.name}</Badge>
+                      <Badge variant="outline">{parts.length} Part</Badge>
+                      <Badge variant="outline">{questionCount} câu hỏi</Badge>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
+                      Chọn file khác
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {parts.map((part) => {
+                      const count = part.groups.reduce((total, group) => total + group.questions.length, 0);
+                      return (
+                        <Button
+                          key={part.partNumber}
+                          type="button"
+                          variant={activePartNumber === part.partNumber ? "default" : "outline"}
+                          size="sm"
+                          onClick={() => setActivePartNumber(part.partNumber)}
+                        >
+                          Part {part.partNumber} · {count} câu
+                        </Button>
+                      );
+                    })}
+                  </div>
+
+                  {currentPart && (
+                    <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                      <section className="flex min-h-0 flex-col gap-2">
+                        <div className="flex items-center gap-2">
+                          <BookOpen className="h-4 w-4 text-orange-600" />
+                          <Label htmlFor={`passage-${currentPart.partNumber}`} className="font-semibold">
+                            Bài đọc Part {currentPart.partNumber}
+                          </Label>
+                        </div>
+                        {currentPart.passageTitle && (
+                          <Input
+                            value={currentPart.passageTitle}
+                            onChange={(event) => updatePart(currentPart.partNumber, { passageTitle: event.target.value })}
+                            placeholder="Tiêu đề bài đọc"
+                            aria-label={`Tiêu đề bài đọc Part ${currentPart.partNumber}`}
+                          />
+                        )}
+                        <Textarea
+                          id={`passage-${currentPart.partNumber}`}
+                          value={currentPart.passageText}
+                          onChange={(event) => updatePart(currentPart.partNumber, { passageText: event.target.value })}
+                          className="min-h-[320px] flex-1 resize-y whitespace-pre-wrap text-sm leading-6"
+                        />
+                      </section>
+
+                      <section className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+                        <h3 className="text-sm font-semibold">Nhóm và câu hỏi</h3>
+                        {currentPart.groups.map((group, groupIndex) => {
+                          const firstQuestionNumber = currentPart.groups
+                            .slice(0, groupIndex)
+                            .reduce((count, previousGroup) => count + previousGroup.questions.length, 0) + 1;
+                          return (
+                          <div key={groupIndex} className="space-y-3 rounded-lg border bg-background p-3">
+                            <div className="grid gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+                              <div className="space-y-1">
+                                <Label className="text-xs">Tiêu đề nhóm</Label>
+                                <Input
+                                  value={group.title}
+                                  onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, { title: event.target.value })}
+                                  maxLength={255}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <Label className="text-xs">Hướng dẫn chung</Label>
+                                <Textarea
+                                  value={group.instructions ?? ""}
+                                  onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, { instructions: event.target.value })}
+                                  rows={2}
+                                  className="resize-y"
+                                />
+                              </div>
+                            </div>
+
+                            <div className={`space-y-2 rounded-md border p-3 ${
+                              group.requiresVisualSupport ? "border-blue-200 bg-blue-50/60" : "bg-muted/10"
+                            }`}>
+                              <div className="flex items-center gap-2">
+                                <Checkbox
+                                  checked={group.requiresVisualSupport}
+                                  onCheckedChange={(checked) => updateGroup(currentPart.partNumber, groupIndex, { requiresVisualSupport: checked === true })}
+                                />
+                                <Label className="text-xs font-medium">Nhóm này cần hình hoặc sơ đồ từ PDF</Label>
+                              </div>
+                              {group.requiresVisualSupport && (
+                                <div className="flex items-center gap-2">
+                                  <Label className="shrink-0 text-xs">Trang PDF</Label>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={pageCount || undefined}
+                                    value={group.sourcePage ?? ""}
+                                    onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
+                                      sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
+                                    })}
+                                    className="h-8 w-24"
+                                  />
+                                  <span className="text-xs text-muted-foreground">Ảnh trang này sẽ đính kèm vào câu hỏi.</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {group.questions.map((question, questionIndex) => (
+                              <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/10 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <Badge variant="outline">{getQuestionTypeLabel(question.type)}</Badge>
+                                    <span className="text-xs text-muted-foreground">
+                                      Câu {firstQuestionNumber + questionIndex}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <Label className="text-xs">Điểm</Label>
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      max="999.99"
+                                      step="0.01"
+                                      value={question.score}
+                                      onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { score: event.target.value })}
+                                      className="h-8 w-20"
+                                    />
+                                  </div>
+                                </div>
+
+                                <Textarea
+                                  value={question.content}
+                                  onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
+                                  rows={2}
+                                  className="resize-y"
+                                  aria-label="Nội dung câu hỏi"
+                                />
+
+                                {(question.type === "single_choice" || question.type === "multiple_choice") && Array.isArray(question.options) && (
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    {question.options.map((option: any, optionIndex: number) => (
+                                      <div key={optionIndex} className="flex items-center gap-2">
+                                        <Badge variant="secondary" className="w-8 justify-center">{option.id}</Badge>
+                                        <Input
+                                          value={option.text ?? ""}
+                                          onChange={(event) => {
+                                            const options = [...question.options];
+                                            options[optionIndex] = { ...option, text: event.target.value };
+                                            updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                          }}
+                                        />
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {question.type === "fill_blank" && Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
+                                  <div key={blankIndex} className="flex items-center gap-2">
+                                    <Badge variant="secondary" className="w-8 justify-center">{blank.id}</Badge>
+                                    <Input
+                                      value={(blank.answers ?? []).join(" | ")}
+                                      onChange={(event) => {
+                                        const options = [...question.options];
+                                        options[blankIndex] = {
+                                          ...blank,
+                                          answers: event.target.value.split("|").map((answer: string) => answer.trim()).filter(Boolean),
+                                        };
+                                        updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                      }}
+                                      placeholder="Đáp án được chấp nhận, dùng | để phân cách"
+                                    />
+                                  </div>
+                                ))}
+
+                                {question.type === "matching" && Array.isArray(question.options) && question.options.map((pair: any, pairIndex: number) => (
+                                  <div key={pairIndex} className="grid gap-2 sm:grid-cols-2">
+                                    <Input
+                                      value={pair.left?.text ?? ""}
+                                      onChange={(event) => {
+                                        const options = [...question.options];
+                                        options[pairIndex] = { ...pair, left: { ...pair.left, text: event.target.value } };
+                                        updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                      }}
+                                      placeholder="Vế trái"
+                                    />
+                                    <Input
+                                      value={pair.right?.text ?? ""}
+                                      onChange={(event) => {
+                                        const options = [...question.options];
+                                        options[pairIndex] = { ...pair, right: { ...pair.right, text: event.target.value } };
+                                        updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                      }}
+                                      placeholder="Vế phải"
+                                    />
+                                  </div>
+                                ))}
+
+                                {question.type !== "essay" && (
+                                  <div className="space-y-1">
+                                    <Label className="text-xs">Đáp án đúng (để trống nếu tài liệu không có)</Label>
+                                    <Input
+                                      value={question.correctAnswer ?? ""}
+                                      onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                        correctAnswer: event.target.value || null,
+                                      })}
+                                      placeholder="Rà soát hoặc nhập đáp án"
+                                    />
+                                  </div>
+                                )}
+
+                                {question.reviewNotes?.length > 0 && (
+                                  <div className="space-y-1 text-xs text-amber-800">
+                                    {question.reviewNotes.map((note, noteIndex) => (
+                                      <p key={noteIndex} className="flex gap-1.5">
+                                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{note}
+                                      </p>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          );
+                        })}
+                      </section>
+                    </div>
+                  )}
+                </div>
+              )}
+            </TabsContent>
+
+            {IELTS_TABS.filter((tab) => tab.value !== "reading").map((tab) => (
+              <TabsContent key={tab.value} value={tab.value} className="mt-4">
+                <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center">
+                  <BookOpen className="h-8 w-8 text-muted-foreground" />
+                  <div>
+                    <p className="font-medium">Import IELTS {tab.label}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">Luồng nhận diện phần này sẽ được bổ sung sau Reading.</p>
+                  </div>
+                </div>
+              </TabsContent>
+            ))}
+          </Tabs>
+        </div>
+
+        <DialogFooter className="shrink-0 border-t px-6 py-4">
+          <Button type="button" variant="outline" onClick={handleClose} disabled={isBusy}>
+            Hủy
+          </Button>
+          {parts.length > 0 && activeTestTab === "reading" && (
+            <Button type="button" onClick={() => void saveImport()} disabled={!isDraft || isBusy}>
+              {isSaving ? (
+                <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
+              ) : (
+                <>Lưu 3 Part vào bài kiểm tra</>
+              )}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
