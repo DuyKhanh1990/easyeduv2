@@ -1362,6 +1362,11 @@ export function registerAIRoutes(app: Express) {
           status: error?.status,
           code: error?.code,
         });
+        if (Number(error?.status) === 503) {
+          return res.status(503).json({
+            message: "Gemini đang trả lỗi 503 nên file chưa được phân tích. Hãy thử lại sau; nếu vẫn lặp lại, kiểm tra tình trạng dịch vụ hoặc cấu hình Gemini trong Tài khoản AI.",
+          });
+        }
         return res.status(500).json({
           message: "Không thể tách đề Reading lúc này. Hãy thử lại hoặc kiểm tra cấu hình Gemini.",
         });
