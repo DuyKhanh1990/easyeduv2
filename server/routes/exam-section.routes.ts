@@ -56,6 +56,52 @@ const ieltsImportSchema = z.object({
           message: `Bài đọc phần ${part.partNumber} cần có ít nhất 100 ký tự.`,
         });
       }
+      part.groups.forEach((group, groupIndex) => {
+        if (part.sectionType !== "reading") return;
+        const range = group.title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
+        if (!range) return;
+        const start = Number(range[1]);
+        const end = Number(range[2]);
+        const expectedCount = end - start + 1;
+        if (expectedCount < 1) return;
+
+        const actualCount = group.questions.reduce((total, question) => {
+          if (question.type === "fill_blank" || question.type === "matching") {
+            return total + (Array.isArray(question.options) ? question.options.length : 0);
+          }
+          return total + 1;
+        }, 0);
+        if (actualCount !== expectedCount) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, "groups", groupIndex, "questions"],
+            message: `${group.title} cần ${expectedCount} ô trả lời nhưng nhận được ${actualCount}.`,
+          });
+        }
+
+        if (!group.questions.every((question) => question.type === "fill_blank")) return;
+        const slotIds = group.questions.flatMap((question) =>
+          Array.isArray(question.options)
+            ? question.options.map((option: any) => String(option?.id ?? "").trim())
+            : [],
+        );
+        const contentIds = group.questions.flatMap((question) =>
+          [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1]),
+        );
+        const expectedIds = Array.from({ length: expectedCount }, (_, offset) => String(start + offset));
+        const idsMatch = (ids: string[]) =>
+          ids.length === expectedIds.length &&
+          new Set(ids).size === expectedIds.length &&
+          expectedIds.every((id) => ids.includes(id));
+        if ((slotIds.every((id) => /^\d+$/.test(id)) && !idsMatch(slotIds)) ||
+          (contentIds.length > 0 && !idsMatch(contentIds))) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, "groups", groupIndex, "questions"],
+            message: `${group.title} có số ô không khớp phạm vi câu hỏi.`,
+          });
+        }
+      });
     });
     const count = parts.reduce(
       (total, part) => total + part.groups.reduce((groupTotal, group) => groupTotal + group.questions.length, 0),

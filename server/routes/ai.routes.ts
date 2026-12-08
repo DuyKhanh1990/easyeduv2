@@ -9,6 +9,7 @@ import { examSections, examSectionQuestions, questions, examSubmissions } from "
 import { eq, and, asc } from "drizzle-orm";
 import { updateExamSubmission } from "../storage/exam-submission.storage";
 import { isIELTSImportSkill, type IELTSImportSkill } from "@shared/ielts-import";
+import { repairReadingFillBlankQuestions } from "../lib/ielts-reading-repair";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -464,7 +465,7 @@ function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
   return 1;
 }
 
-function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill): {
+function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceText: string): {
   parts: NormalizedIELTSPart[];
   warnings: string[];
   questionCount: number;
@@ -504,7 +505,7 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill): {
     }
 
     const normalizedGroups = groups.flatMap((rawGroup: any, groupIndex: number) => {
-      const rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
+      let rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
       const questionRangeTitle = rawQuestions
         .map((question: any) => typeof question?.title === "string" ? question.title.trim() : "")
         .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–—-]\s*\d+\.?$/i.test(title));
@@ -518,13 +519,36 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill): {
       const isTwoAnswerSlotGroup = answerSlotStart !== null &&
         answerSlotEnd === answerSlotStart + 1 &&
         /\b(?:choose|select)\s+(?:two|2)\b/i.test(instructionsText);
-      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
-        ? rawGroup.choiceBank
-        : rawQuestions.find((question: any) =>
-            (question?.displayMode === "dropdown" ||
-              (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
-            Array.isArray(question?.options),
-          )?.options;
+      if (
+        sectionType === "reading" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        rawQuestions.every((question: any) => question?.type === "fill_blank")
+      ) {
+        const repair = repairReadingFillBlankQuestions(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          sourceText,
+        );
+        if (repair.repaired) {
+          rawQuestions = repair.questions;
+          warnings.push(
+            `Đã chuẩn hóa ô điền từ Questions ${answerSlotStart}–${answerSlotEnd} theo số câu trong PDF; hãy kiểm tra lại nội dung.`,
+          );
+        }
+      }
+      const hasChoiceQuestions = rawQuestions.some((question: any) =>
+        question?.type === "single_choice" || question?.type === "multiple_choice",
+      );
+      const rawChoiceBank = hasChoiceQuestions
+        ? Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
+          ? rawGroup.choiceBank
+          : rawQuestions.find((question: any) =>
+              (question?.displayMode === "dropdown" ||
+                (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
+              Array.isArray(question?.options),
+            )?.options
+        : [];
       const choiceBank = Array.isArray(rawChoiceBank)
         ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
           const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
@@ -875,6 +899,7 @@ async function callAIWithDocument(
   systemPrompt: string,
   userMessage: string,
   media: Array<{ mimeType: string; data: string }>,
+  temperature?: number,
 ): Promise<string> {
   if (provider === "gemini") {
     const customApiKey = await getDecryptedApiKey("gemini");
@@ -890,7 +915,7 @@ async function callAIWithDocument(
       config: {
         systemInstruction: systemPrompt,
         maxOutputTokens: 24_000,
-        temperature: 0.1,
+        temperature: temperature ?? 0.1,
       },
       contents: [{
         role: "user",
@@ -912,6 +937,7 @@ async function callAIWithDocument(
   const response = await openai.chat.completions.create({
     model: "gpt-4.1",
     max_completion_tokens: 24_000,
+    ...(temperature === undefined ? {} : { temperature }),
     messages: [
       { role: "system", content: systemPrompt },
       {
@@ -1639,6 +1665,7 @@ export function registerAIRoutes(app: Express) {
             systemPrompt,
             userMessage,
             [],
+            selectedSkill === "reading" ? 0 : undefined,
           );
           warnings.push("Đề được đọc bằng phần văn bản trích xuất; cần rà soát hình, sơ đồ và bố cục PDF.");
         } else {
@@ -1649,6 +1676,7 @@ export function registerAIRoutes(app: Express) {
               systemPrompt,
               userMessage,
               [{ mimeType: "application/pdf", data: file.buffer.toString("base64") }],
+              selectedSkill === "reading" ? 0 : undefined,
             );
           } catch (geminiError: any) {
             if (Number(geminiError?.status) !== 503) throw geminiError;
@@ -1674,6 +1702,7 @@ export function registerAIRoutes(app: Express) {
                 systemPrompt,
                 userMessage,
                 [],
+                selectedSkill === "reading" ? 0 : undefined,
               );
               providerUsed = "openai";
               warnings.push("Gemini không khả dụng; đề được xử lý bằng OpenAI từ phần văn bản trích xuất. Hãy rà soát hình, sơ đồ và bố cục PDF.");
@@ -1696,7 +1725,7 @@ export function registerAIRoutes(app: Express) {
         failureStage = "parse_ai_response";
         const parsed = parseAIObject(rawOutput);
         failureStage = "validate_ai_structure";
-        const normalized = normalizeIELTSImport(parsed, selectedSkill);
+        const normalized = normalizeIELTSImport(parsed, selectedSkill, extractedText);
         const pageWarnings = normalized.parts.flatMap((part) =>
           part.groups
             .filter((group) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)
