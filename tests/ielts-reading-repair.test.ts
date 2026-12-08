@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { repairReadingFillBlankQuestions } from "../server/lib/ielts-reading-repair";
+
+describe("repairReadingFillBlankQuestions", () => {
+  it("restores summary blanks from the printed PDF text and exact range", () => {
+    const sourceText = [
+      "Questions 10 - 13 Complete the summary below.",
+      "Choose ONE WORD from the passage for each answer.",
+      "Write your answers in boxes 10-13 on your answer sheet.",
+      "Another theory shows that yawning is used for 10................... individuals into a tighter social unit.",
+      "Alternatively, yawning can help increase alertness of group members in case 11 ................... is close.",
+      "The group needs some 12 ................... and a simple 13................... system.",
+      "Questions 14 - 16 True False Not Given",
+    ].join(" ");
+    const result = repairReadingFillBlankQuestions([{
+      type: "fill_blank",
+      content: "wrong {10}{11} numbers {11}{13} {12}{15} {13}{17}",
+      options: [{ id: "10" }, { id: "11" }, { id: "12" }, { id: "13" }],
+    }], { start: 10, end: 13 }, sourceText);
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions[0].content).toContain("used for {10} individuals");
+    expect(result.questions[0].content).toContain("case {11} is close");
+    expect(result.questions[0].content).toContain("some {12}");
+    expect(result.questions[0].content).toContain("simple {13} system");
+    expect(result.questions[0].options).toHaveLength(4);
+    expect((result.questions[0].options as Array<{ id: string }>).map((option) => option.id))
+      .toEqual(["10", "11", "12", "13"]);
+  });
+
+  it("keeps only one numbered blank per clearly numbered diagram item", () => {
+    const result = repairReadingFillBlankQuestions([
+      { type: "fill_blank", content: "Downflow Reed Bed System\n17. {17} {18} as a substrate", options: [{ id: "17" }, { id: "18" }] },
+      { type: "fill_blank", content: "18. {18} {20}", options: [{ id: "18" }, { id: "20" }] },
+      { type: "fill_blank", content: "19. {19} {22} for drainage", options: [{ id: "19" }, { id: "22" }] },
+    ], { start: 17, end: 19 }, "");
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions.map((question) => question.content)).toEqual([
+      "Downflow Reed Bed System\n17. {17} as a substrate",
+      "18. {18}",
+      "19. {19} for drainage",
+    ]);
+    expect(result.questions.map((question) => (question.options as Array<{ id: string }>)[0].id))
+      .toEqual(["17", "18", "19"]);
+  });
+
+  it("does not rewrite groups whose source range is not clear", () => {
+    const questions = [{
+      type: "fill_blank",
+      content: "Ambiguous {17} {19}",
+      options: [{ id: "17" }, { id: "19" }],
+    }];
+    const result = repairReadingFillBlankQuestions(questions, { start: 17, end: 19 }, "");
+
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
+  });
+});
