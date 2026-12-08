@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { AlertCircle, BookOpen, FileText, Loader2, Sparkles, Upload, X } from "lucide-react";
+import { AlertCircle, BookOpen, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -166,9 +166,11 @@ async function uploadImage(file: File): Promise<string> {
 export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, onImported }: Props) {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const groupImageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [activeTestTab, setActiveTestTab] = useState("reading");
   const [activePartNumber, setActivePartNumber] = useState<1 | 2 | 3>(1);
   const [file, setFile] = useState<File | null>(null);
+  const [groupImages, setGroupImages] = useState<Record<string, File>>({});
   const [parts, setParts] = useState<IELTSPart[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
@@ -200,12 +202,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   );
   const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings])];
   const isDraft = examStatus === "draft";
+  const getGroupImageKey = (partNumber: number, groupIndex: number) => `${partNumber}-${groupIndex}`;
 
   useEffect(() => {
     if (!open) return;
     setActiveTestTab("reading");
     setActivePartNumber(1);
     setFile(null);
+    setGroupImages({});
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -216,6 +220,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   function handleClose() {
     if (isBusy) return;
     setFile(null);
+    setGroupImages({});
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -264,6 +269,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }
     setFile(nextFile);
     setParts([]);
+    setGroupImages({});
     setWarnings([]);
     setQuestionCount(0);
     setPageCount(0);
@@ -299,6 +305,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
     const nextFile = event.target.files?.[0];
+    event.target.value = "";
     if (nextFile) void analyzeFile(nextFile);
   }
 
@@ -312,12 +319,40 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   function removeFile() {
     if (isBusy) return;
     setFile(null);
+    setGroupImages({});
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
     setPageCount(0);
     setProviderUsed(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleGroupImageInput(partNumber: number, groupIndex: number, event: ChangeEvent<HTMLInputElement>) {
+    const selectedImage = event.target.files?.[0];
+    event.target.value = "";
+    if (!selectedImage) return;
+    if (!selectedImage.type.startsWith("image/")) {
+      toast({ title: "Chỉ chấp nhận file hình ảnh.", variant: "destructive" });
+      return;
+    }
+    if (selectedImage.size > MAX_FILE_SIZE) {
+      toast({ title: "Hình ảnh vượt quá giới hạn 15 MB.", variant: "destructive" });
+      return;
+    }
+    setGroupImages((current) => ({
+      ...current,
+      [getGroupImageKey(partNumber, groupIndex)]: selectedImage,
+    }));
+  }
+
+  function removeGroupImage(partNumber: number, groupIndex: number) {
+    const key = getGroupImageKey(partNumber, groupIndex);
+    setGroupImages((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   }
 
   async function saveImport() {
@@ -381,12 +416,19 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           })),
         })),
       }));
-      const visualGroups = partsToSave.flatMap((part) => part.groups.filter((group) => group.requiresVisualSupport));
-      const sourcePages = [...new Set(visualGroups.map((group) => group.sourcePage).filter((page): page is number => Number.isInteger(page) && page! > 0))];
+      const visualGroups = partsToSave.flatMap((part) => part.groups
+        .map((group, groupIndex) => ({ part, group, groupIndex }))
+        .filter(({ group }) => group.requiresVisualSupport));
+      const fallbackVisualGroups = visualGroups.filter(({ part, groupIndex }) =>
+        !groupImages[getGroupImageKey(part.partNumber, groupIndex)],
+      );
+      const sourcePages = [...new Set(fallbackVisualGroups
+        .map(({ group }) => group.sourcePage)
+        .filter((page): page is number => Number.isInteger(page) && page! > 0))];
       if (sourcePages.length > 6) {
         throw new Error("Đề có quá nhiều trang hình cần gắn. Hãy chia nhỏ file hoặc bỏ chọn một số nhóm hình.");
       }
-      if (visualGroups.some((group) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)) {
+      if (fallbackVisualGroups.some(({ group }) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)) {
         throw new Error("Có nhóm đang trỏ đến số trang không tồn tại. Hãy sửa lại số trang PDF hoặc bỏ chọn gắn hình.");
       }
 
@@ -397,9 +439,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         imageByPage.set(sourcePage, await uploadImage(renderedPage));
       }
       for (const part of partsToSave) {
-        for (const group of part.groups) {
+        for (let groupIndex = 0; groupIndex < part.groups.length; groupIndex += 1) {
+          const group = part.groups[groupIndex];
           if (!group.requiresVisualSupport) continue;
-          const imageUrl = group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
+          const selectedImage = groupImages[getGroupImageKey(part.partNumber, groupIndex)];
+          const imageUrl = selectedImage
+            ? await uploadImage(selectedImage)
+            : group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
           if (imageUrl) {
             group.questions = group.questions.map((question) => ({ ...question, mediaImageUrl: imageUrl }));
           }
@@ -420,63 +466,87 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
-      <DialogContent className="flex h-[92vh] w-[96vw] max-w-none flex-col overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b px-6 py-4">
+      <DialogContent className="ielts-import-dialog !fixed !inset-0 !left-0 !top-0 !h-[100dvh] !w-screen !max-w-none !translate-x-0 !translate-y-0 flex flex-col overflow-hidden rounded-none p-0">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          className="hidden"
+          onChange={handleFileInput}
+          disabled={!isDraft || isBusy}
+        />
+        <style>{`
+          @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap');
+          .ielts-import-dialog, .ielts-import-dialog * {
+            font-family: Roboto, sans-serif !important;
+            font-size: 13px !important;
+          }
+        `}</style>
+        <DialogHeader className="shrink-0 gap-1 border-b px-4 py-2.5 sm:px-6">
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-violet-600" />
+            <Sparkles className="h-4 w-4 shrink-0 text-violet-600" />
             Import bài thi IELTS
           </DialogTitle>
           <DialogDescription>
-            Nhận diện đề hoàn chỉnh, tạo Session theo từng Part và cho phép rà soát trước khi lưu.
+            Nhận diện đề hoàn chỉnh, tạo Session theo từng Part và rà soát trước khi lưu.
           </DialogDescription>
-        </DialogHeader>
 
-        {parts.length > 0 && activeTestTab === "reading" && (
-          <div className="sticky top-0 z-20 shrink-0 space-y-2 border-b bg-background px-5 py-3 sm:px-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{file?.name}</Badge>
+          {parts.length > 0 && activeTestTab === "reading" && (
+            <div className="flex flex-col gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="secondary" className="max-w-[min(44vw,520px)] truncate">{file?.name}</Badge>
                 <Badge variant="outline">{parts.length} Part</Badge>
                 <Badge variant="outline">{questionCount} câu hỏi</Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
-              </div>
-              <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
-                Chọn file khác
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => file && void analyzeFile(file)}
-                disabled={!file || isBusy}
-              >
-                Phân tích lại
-              </Button>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {parts.map((part) => {
-                const count = part.groups.reduce(
-                  (total, group) => total + group.questions.reduce(
-                    (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
-                    0,
-                  ),
-                  0,
-                );
-                return (
+                <div className="ml-auto flex flex-wrap gap-1.5">
                   <Button
-                    key={part.partNumber}
                     type="button"
-                    variant={activePartNumber === part.partNumber ? "default" : "outline"}
+                    variant="outline"
                     size="sm"
-                    onClick={() => setActivePartNumber(part.partNumber)}
+                    className="h-7 px-2"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={!isDraft || isBusy}
                   >
-                    Part {part.partNumber} · {count} câu
+                    Chọn file
                   </Button>
-                );
-              })}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2"
+                    onClick={() => file && void analyzeFile(file)}
+                    disabled={!file || isBusy}
+                  >
+                    Phân tích lại
+                  </Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {parts.map((part) => {
+                  const count = part.groups.reduce(
+                    (total, group) => total + group.questions.reduce(
+                      (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+                      0,
+                    ),
+                    0,
+                  );
+                  return (
+                    <Button
+                      key={part.partNumber}
+                      type="button"
+                      variant={activePartNumber === part.partNumber ? "default" : "outline"}
+                      size="sm"
+                      className="h-7 px-2.5"
+                      onClick={() => setActivePartNumber(part.partNumber)}
+                    >
+                      Part {part.partNumber} · {count} câu
+                    </Button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
           <Tabs value={activeTestTab} onValueChange={setActiveTestTab} className="flex min-h-full flex-col">
@@ -551,14 +621,6 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <Upload className="h-8 w-8 text-muted-foreground" />
                       <p className="text-sm font-medium">Kéo thả PDF Reading vào đây hoặc chọn file</p>
                       <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini hoặc OpenAI (OpenAI cần PDF có lớp văn bản)</p>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        className="hidden"
-                        onChange={handleFileInput}
-                        disabled={!isDraft || isBusy}
-                      />
                     </div>
                   )}
 
@@ -600,6 +662,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                         <h3 className="text-sm font-semibold">Nhóm và câu hỏi</h3>
                         {currentPart.groups.map((group, groupIndex) => {
                           const firstQuestionNumber = getGroupFirstQuestionNumber(currentPart, groupIndex);
+                          const groupImageKey = getGroupImageKey(currentPart.partNumber, groupIndex);
+                          const groupImage = groupImages[groupImageKey];
                           return (
                           <div key={groupIndex} className="space-y-3 rounded-lg border bg-background p-3">
                             <div className="grid gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
@@ -633,19 +697,61 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 <Label className="text-xs font-medium">Nhóm này cần hình hoặc sơ đồ từ PDF</Label>
                               </div>
                               {group.requiresVisualSupport && (
-                                <div className="flex items-center gap-2">
-                                  <Label className="shrink-0 text-xs">Trang PDF</Label>
-                                  <Input
-                                    type="number"
-                                    min={1}
-                                    max={pageCount || undefined}
-                                    value={group.sourcePage ?? ""}
-                                    onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
-                                      sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
-                                    })}
-                                    className="h-8 w-24"
-                                  />
-                                  <span className="text-xs text-muted-foreground">Ảnh trang này sẽ đính kèm vào câu hỏi.</span>
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Label className="shrink-0 text-xs">Trang PDF</Label>
+                                    <Input
+                                      type="number"
+                                      min={1}
+                                      max={pageCount || undefined}
+                                      value={group.sourcePage ?? ""}
+                                      onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
+                                        sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
+                                      })}
+                                      className="h-8 w-24"
+                                    />
+                                    <span className="text-xs text-muted-foreground">Ảnh trang PDF dùng khi chưa chọn hình riêng.</span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      ref={(element) => { groupImageInputRefs.current[groupImageKey] = element; }}
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(event) => handleGroupImageInput(currentPart.partNumber, groupIndex, event)}
+                                      disabled={isBusy}
+                                    />
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-8"
+                                      onClick={() => groupImageInputRefs.current[groupImageKey]?.click()}
+                                      disabled={isBusy}
+                                    >
+                                      <ImagePlus className="mr-1.5 h-3.5 w-3.5" />
+                                      {groupImage ? "Thay hình riêng" : "Chọn hình riêng"}
+                                    </Button>
+                                    {groupImage && (
+                                      <>
+                                        <span className="max-w-full truncate text-xs text-muted-foreground sm:max-w-[240px]" title={groupImage.name}>
+                                          {groupImage.name}
+                                        </span>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-8 px-2"
+                                          onClick={() => removeGroupImage(currentPart.partNumber, groupIndex)}
+                                          disabled={isBusy}
+                                          aria-label="Bỏ hình riêng, dùng ảnh trang PDF"
+                                        >
+                                          <X className="mr-1 h-3.5 w-3.5" />
+                                          Bỏ hình
+                                        </Button>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                             </div>
