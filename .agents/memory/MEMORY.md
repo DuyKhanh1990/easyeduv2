@@ -176,3 +176,4 @@
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
 - [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công, chuyển quỹ hai phía đồng bộ và bản in chứng từ đơn sắc.
 - [IELTS Reading import mapping](ielts-reading-import-mapping.md) — map shared letter banks to per-number dropdowns, continuous summaries to grouped blanks, and validate slots against the printed range.
+- [PDF.js worker in Vite](pdfjs-vite-worker.md) — the Replit Vite preview may fail PDF.js dynamic fake-worker loading; bundle with `?worker` and set `workerPort`.

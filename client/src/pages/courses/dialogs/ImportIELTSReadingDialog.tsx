@@ -320,6 +320,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   }, [open]);
 
   useEffect(() => () => {
+    pdfPreviewGenerationRef.current += 1;
     renderedPdfPagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
     renderedPdfPagesRef.current.clear();
     pendingPdfPageRendersRef.current.clear();
