@@ -159,6 +159,36 @@ function parseAIQuestionList(raw: string): any[] {
   }
 }
 
+function getFillBlankAcceptedAnswers(
+  correctAnswer: string | null,
+  blankId: string,
+  blankIndex: number,
+  blankCount: number,
+): string[] {
+  if (!correctAnswer?.trim()) return [];
+  const trimmed = correctAnswer.trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      const value = parsed[blankIndex];
+      return value == null ? [] : (Array.isArray(value) ? value : [value]).map(String).filter(Boolean);
+    }
+    if (parsed && typeof parsed === "object") {
+      const value = parsed[blankId] ?? parsed[String(blankIndex + 1)];
+      return value == null ? [] : (Array.isArray(value) ? value : [value]).map(String).filter(Boolean);
+    }
+  } catch {}
+
+  const keyedAnswers = [...trimmed.matchAll(/(?:^|[;\n])\s*\{?(\d+)\}?\s*[:.)-]\s*([^;\n]+)/g)];
+  if (keyedAnswers.length) {
+    const match = keyedAnswers.find((entry) =>
+      entry[1] === blankId || entry[1] === String(blankIndex + 1),
+    );
+    return match?.[2]?.trim() ? [match[2].trim()] : [];
+  }
+  return blankCount === 1 ? [trimmed] : [];
+}
+
 function normalizeAIImportedQuestions(
   rawQuestions: any[],
   fallbackRange?: { start: number; end: number },
@@ -248,6 +278,12 @@ function normalizeAIImportedQuestions(
           answers: [],
         });
       }
+      options = options.map((blank: any, blankIndex: number) => ({
+        ...blank,
+        answers: blank.answers.length
+          ? blank.answers
+          : getFillBlankAcceptedAnswers(correctAnswer, String(blank.id), blankIndex, options.length),
+      }));
       let markerIndex = 0;
       content = content.replace(/\{\d+\}|\[\[\s*select(?:\s*:\s*(\d+)\s*)?\]\]|\.{3,}|_{3,}/gi, (marker: string, explicitId: string | undefined) => {
         const markerNumber = marker.match(/^\{(\d+)\}$/)?.[1];
@@ -418,7 +454,12 @@ function normalizeIELTSReadingImport(raw: any): {
           return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
         })
         : [];
-      const normalizedQuestions = normalizeAIImportedQuestions(rawQuestions);
+      const normalizedQuestions = normalizeAIImportedQuestions(
+        rawQuestions,
+        answerSlotStart !== null && answerSlotEnd !== null
+          ? { start: answerSlotStart, end: answerSlotEnd }
+          : undefined,
+      );
       let questions = normalizedQuestions.map((question) => {
         const isNumberOnlyTitle = Boolean(question.title &&
           /^(?:(?:questions?|câu)\s*)?\d+(?:\s*[–-]\s*\d+)?\.?$/i.test(question.title.trim()));
@@ -514,7 +555,7 @@ function normalizeIELTSReadingImport(raw: any): {
           Array.isArray(question.options) &&
           question.options.some((blank: any) => !blank.answers?.length)
         ) {
-          unansweredCount += 1;
+          unansweredCount += question.options.filter((blank: any) => !blank.answers?.length).length;
         }
       }
 
