@@ -102,6 +102,79 @@ function parseAIObject(raw: string): Record<string, any> {
   throw new Error("AI không trả về JSON chấm bài hợp lệ");
 }
 
+const IELTS_IMPORT_STAGE_LABELS: Record<string, string> = {
+  validate_file: "Kiểm tra file PDF",
+  ai_configuration: "Kiểm tra cấu hình AI",
+  pdf_text_extraction: "Đọc văn bản PDF",
+  ai_request_gemini: "Gửi file đến Gemini",
+  ai_request_openai: "Gửi nội dung đến OpenAI",
+  parse_ai_response: "Đọc phản hồi AI",
+  validate_ai_structure: "Kiểm tra cấu trúc câu hỏi",
+};
+
+function getIELTSImportFailure(error: any, stage: string, provider: string | null) {
+  const status = Number(error?.status) || null;
+  const rawErrorCode = typeof error?.code === "string" ? error.code : "";
+  const errorCode = /^[A-Za-z0-9_-]{1,48}$/.test(rawErrorCode) ? rawErrorCode : "";
+  const stageLabel = IELTS_IMPORT_STAGE_LABELS[stage] ?? "Phân tích đề IELTS";
+  const providerLabel = provider === "openai" ? "OpenAI" : provider === "gemini" ? "Gemini" : "AI";
+
+  if (stage === "parse_ai_response") {
+    const isTruncated = error instanceof SyntaxError && /unexpected end/i.test(error.message);
+    return {
+      stage: stageLabel,
+      code: isTruncated ? "AI_RESPONSE_TRUNCATED" : "AI_RESPONSE_INVALID_JSON",
+      message: isTruncated
+        ? "AI đã trả về phản hồi bị thiếu hoặc bị cắt giữa chừng, nên hệ thống chưa tách được câu hỏi. Hãy thử lại hoặc chia PDF thành file nhỏ hơn."
+        : "AI đã phản hồi nhưng nội dung không đúng định dạng dữ liệu cần thiết. Hãy thử phân tích lại file.",
+    };
+  }
+
+  if (status === 401 || status === 403) {
+    return {
+      stage: stageLabel,
+      code: "AI_AUTHORIZATION_FAILED",
+      message: `${providerLabel} từ chối yêu cầu. Hãy kiểm tra quyền truy cập hoặc cấu hình tài khoản AI.`,
+    };
+  }
+  if (status === 429) {
+    return {
+      stage: stageLabel,
+      code: "AI_RATE_LIMITED",
+      message: `${providerLabel} đang giới hạn số yêu cầu. Hãy chờ một lúc rồi thử lại.`,
+    };
+  }
+  if (status === 503) {
+    return {
+      stage: stageLabel,
+      code: "AI_SERVICE_UNAVAILABLE",
+      message: `${providerLabel} hiện không khả dụng. Hãy thử lại sau.`,
+    };
+  }
+  if (/timeout|timed.?out|ETIMEDOUT|ECONNRESET/i.test(`${errorCode} ${String(error?.message ?? "")}`)) {
+    return {
+      stage: stageLabel,
+      code: "AI_REQUEST_TIMEOUT",
+      message: `Yêu cầu đến ${providerLabel} bị gián đoạn hoặc quá thời gian chờ. Hãy thử lại.`,
+    };
+  }
+  if (stage.startsWith("ai_request_") && error instanceof SyntaxError) {
+    return {
+      stage: stageLabel,
+      code: "AI_PROVIDER_RESPONSE_UNREADABLE",
+      message: `${providerLabel} trả về phản hồi hệ thống không đọc được. Hãy thử lại sau.`,
+    };
+  }
+
+  return {
+    stage: stageLabel,
+    code: status ? `AI_HTTP_${status}` : errorCode || "IELTS_IMPORT_FAILED",
+    message: stage.startsWith("ai_request_")
+      ? `Không hoàn tất được yêu cầu gửi đến ${providerLabel}. Hãy thử lại; nếu tiếp tục lỗi, kiểm tra cấu hình AI.`
+      : `Đã xảy ra lỗi ở bước “${stageLabel}”. Hãy thử lại; nếu lỗi lặp lại, gửi mã chẩn đoán cho quản trị viên.`,
+  };
+}
+
 const IMPORT_QUESTION_TYPES = new Set([
   "single_choice",
   "multiple_choice",
@@ -1394,6 +1467,8 @@ export function registerAIRoutes(app: Express) {
         });
       }
 
+      let failureStage = "validate_file";
+      let providerUsed: "gemini" | "openai" | null = null;
       try {
         const file = req.file;
         if (!file) return res.status(400).json({ message: "Vui lòng chọn file PDF." });
@@ -1401,16 +1476,19 @@ export function registerAIRoutes(app: Express) {
           return res.status(415).json({ message: "Luồng nhập IELTS chung hiện chỉ hỗ trợ PDF." });
         }
 
+        failureStage = "ai_configuration";
         const provider = await getConfiguredVisionProvider();
         if (!provider) {
           return res.status(503).json({
             message: "Cần cấu hình Gemini hoặc OpenAI trong Tài khoản AI để phân tích PDF.",
           });
         }
+        providerUsed = provider;
 
         let extractedText = "";
         const warnings: string[] = [];
         let pageCount = 0;
+        failureStage = "pdf_text_extraction";
         try {
           const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
           const pdf = await pdfjs.getDocument({
@@ -1446,7 +1524,6 @@ export function registerAIRoutes(app: Express) {
             ? `Văn bản PDF trích xuất theo từng trang (dùng để chép nội dung nguồn và kiểm tra số trang):\n${extractedText}`
             : "PDF không có lớp văn bản đọc được; hãy đọc nội dung trực tiếp từ các trang PDF."
         }`;
-        let providerUsed = provider;
         let rawOutput = "";
 
         if (provider === "openai") {
@@ -1455,6 +1532,7 @@ export function registerAIRoutes(app: Express) {
               message: "PDF này không có lớp văn bản để OpenAI đọc. Với PDF scan, hãy cấu hình Gemini hoặc dùng PDF có thể chọn/copy văn bản.",
             });
           }
+          failureStage = "ai_request_openai";
           rawOutput = await callAIWithDocument(
             "openai",
             IELTS_READING_IMPORT_SYSTEM_PROMPT,
@@ -1464,6 +1542,7 @@ export function registerAIRoutes(app: Express) {
           warnings.push("Đề được đọc bằng phần văn bản trích xuất; cần rà soát hình, sơ đồ và bố cục PDF.");
         } else {
           try {
+            failureStage = "ai_request_gemini";
             rawOutput = await callAIWithDocument(
               "gemini",
               IELTS_READING_IMPORT_SYSTEM_PROMPT,
@@ -1488,6 +1567,7 @@ export function registerAIRoutes(app: Express) {
 
             console.warn("[IELTS Reading Import] Gemini returned 503; using configured OpenAI fallback with extracted PDF text.");
             try {
+              failureStage = "ai_request_openai";
               rawOutput = await callAIWithDocument(
                 "openai",
                 IELTS_READING_IMPORT_SYSTEM_PROMPT,
@@ -1497,18 +1577,24 @@ export function registerAIRoutes(app: Express) {
               providerUsed = "openai";
               warnings.push("Gemini không khả dụng; đề được xử lý bằng OpenAI từ phần văn bản trích xuất. Hãy rà soát hình, sơ đồ và bố cục PDF.");
             } catch (fallbackError: any) {
+              const failure = getIELTSImportFailure(fallbackError, "ai_request_openai", "openai");
               console.error("[IELTS Reading Import] OpenAI fallback error:", {
+                stage: "ai_request_openai",
                 name: fallbackError?.name || "unknown",
                 status: fallbackError?.status,
                 code: fallbackError?.code,
+                diagnosticCode: failure.code,
               });
               return res.status(Number(fallbackError?.status) === 503 ? 503 : 502).json({
-                message: "Gemini trả lỗi 503 và OpenAI dự phòng cũng không xử lý được file. Hãy kiểm tra cấu hình OpenAI trong Tài khoản AI.",
+                message: failure.message,
+                diagnostic: failure,
               });
             }
           }
         }
+        failureStage = "parse_ai_response";
         const parsed = parseAIObject(rawOutput);
+        failureStage = "validate_ai_structure";
         const normalized = normalizeIELTSImport(parsed);
         const pageWarnings = normalized.parts.flatMap((part) =>
           part.groups
@@ -1523,20 +1609,28 @@ export function registerAIRoutes(app: Express) {
         });
       } catch (error: any) {
         if (error instanceof Error && /AI chưa|Cấu trúc|Không có câu hỏi|Đề có hơn/.test(error.message)) {
-          return res.status(422).json({ message: error.message });
+          const diagnostic = {
+            stage: IELTS_IMPORT_STAGE_LABELS[failureStage] ?? "Kiểm tra cấu trúc câu hỏi",
+            code: "AI_RESULT_STRUCTURE_INVALID",
+          };
+          console.warn("[IELTS Import] Result validation failed:", diagnostic);
+          return res.status(422).json({ message: error.message, diagnostic });
         }
+        const failure = getIELTSImportFailure(error, failureStage, providerUsed);
         console.error("[IELTS Import] Error:", {
+          stage: failureStage,
+          provider: providerUsed,
           name: error?.name || "unknown",
           status: error?.status,
           code: error?.code,
+          diagnosticCode: failure.code,
         });
         if (Number(error?.status) === 503) {
-          return res.status(503).json({
-            message: "Nhà cung cấp AI đang trả lỗi 503 nên file chưa được phân tích. Hãy kiểm tra cấu hình AI trong Tài khoản AI rồi thử lại.",
-          });
+          return res.status(503).json({ message: failure.message, diagnostic: failure });
         }
-        return res.status(500).json({
-          message: "Không thể hoàn tất phân tích đề IELTS. Hãy thử lại hoặc kiểm tra cấu hình AI.",
+        return res.status(Number(error?.status) === 429 ? 429 : 500).json({
+          message: failure.message,
+          diagnostic: failure,
         });
       }
     });

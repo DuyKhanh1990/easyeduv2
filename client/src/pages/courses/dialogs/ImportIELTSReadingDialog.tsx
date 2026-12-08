@@ -195,6 +195,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [providerUsed, setProviderUsed] = useState<"gemini" | "openai" | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<{ stage?: string; code?: string; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const isBusy = isAnalyzing || isSaving;
@@ -386,6 +387,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setPageCount(0);
     setQuestionCount(0);
     setProviderUsed(null);
+    setAnalysisError(null);
     onClose();
   }
 
@@ -437,6 +439,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setQuestionCount(0);
     setPageCount(0);
     setProviderUsed(null);
+    setAnalysisError(null);
     setIsAnalyzing(true);
     try {
       const formData = new FormData();
@@ -447,8 +450,17 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         body: formData,
         credentials: "include",
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data?.message || "Không thể nhận diện đề IELTS.");
+      const data = await response.json().catch(() => ({
+        message: `Máy chủ trả lỗi HTTP ${response.status} nhưng không gửi được thông tin chẩn đoán.`,
+      }));
+      if (!response.ok) {
+        const requestError = new Error(data?.message || "Không thể nhận diện đề IELTS.") as Error & {
+          diagnostic?: { stage?: string; code?: string };
+        };
+        requestError.diagnostic = data?.diagnostic;
+        throw requestError;
+      }
+      setAnalysisError(null);
       const detectedParts = Array.isArray(data.parts) ? data.parts as IELTSPart[] : [];
       setParts(detectedParts);
       const previewPages = [...new Set(detectedParts.flatMap((part) => part.groups
@@ -480,7 +492,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         description: `${Number(data.questionCount) || 0} câu hỏi được tách bằng ${data.provider === "openai" ? "OpenAI" : "Gemini"} để bạn kiểm tra.`,
       });
     } catch (error) {
-      toast({ title: getErrorMessage(error, "Không thể nhận diện đề IELTS."), variant: "destructive" });
+      const message = getErrorMessage(error, "Không thể nhận diện đề IELTS.");
+      const diagnostic = (error as Error & {
+        diagnostic?: { stage?: string; code?: string };
+      })?.diagnostic;
+      setAnalysisError({ message, stage: diagnostic?.stage, code: diagnostic?.code });
+      toast({ title: "Không thể phân tích đề IELTS", description: message, variant: "destructive" });
     } finally {
       setIsAnalyzing(false);
     }
@@ -511,6 +528,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setQuestionCount(0);
     setPageCount(0);
     setProviderUsed(null);
+    setAnalysisError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -886,6 +904,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <Upload className="h-8 w-8 text-muted-foreground" />
                       <p className="text-sm font-medium">Kéo thả PDF đề IELTS vào đây hoặc chọn file</p>
                       <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini hoặc OpenAI (OpenAI cần PDF có lớp văn bản)</p>
+                    </div>
+                  )}
+
+                  {analysisError && (
+                    <div role="alert" className="flex gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-semibold">
+                          Phân tích chưa hoàn tất{analysisError.stage ? ` · ${analysisError.stage}` : ""}
+                        </p>
+                        <p className="text-xs leading-relaxed">{analysisError.message}</p>
+                        {analysisError.code && (
+                          <p className="text-xs text-red-700">Mã chẩn đoán: {analysisError.code}</p>
+                        )}
+                      </div>
                     </div>
                   )}
 
