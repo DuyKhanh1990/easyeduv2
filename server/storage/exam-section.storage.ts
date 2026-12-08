@@ -2,7 +2,7 @@ import { db, eq, asc, sql } from "./base";
 import { examSections, examSectionQuestions, examQuestionGroups, questions } from "./base";
 import type { ExamSection, InsertExamSection } from "./base";
 
-export type IELTSReadingQuestionInput = {
+export type IELTSImportQuestionInput = {
   type: string;
   title: string | null;
   content: string;
@@ -15,16 +15,21 @@ export type IELTSReadingQuestionInput = {
   explanation: string | null;
 };
 
-export type IELTSReadingGroupInput = {
+export type IELTSImportGroupInput = {
   title: string;
   instructions: string | null;
-  questions: IELTSReadingQuestionInput[];
+  questions: IELTSImportQuestionInput[];
 };
 
-export type IELTSReadingPartInput = {
+export type IELTSImportPartInput = {
   partNumber: number;
+  sectionType: "reading" | "listening" | "writing";
   passageText: string;
-  groups: IELTSReadingGroupInput[];
+  readingPassageUrl?: string | null;
+  readingPassageName?: string | null;
+  sessionAudioUrl?: string | null;
+  sessionAudioName?: string | null;
+  groups: IELTSImportGroupInput[];
 };
 
 export async function migrateExamSectionsTable(): Promise<void> {
@@ -71,9 +76,9 @@ export async function getExamIdBySectionId(sectionId: string): Promise<string | 
   return row?.examId ?? null;
 }
 
-export async function importIELTSReadingParts(
+export async function importIELTSParts(
   examId: string,
-  parts: IELTSReadingPartInput[],
+  parts: IELTSImportPartInput[],
   createdBy?: string | null,
 ): Promise<{ sectionIds: string[]; questionCount: number }> {
   return db.transaction(async (tx) => {
@@ -118,10 +123,12 @@ export async function importIELTSReadingParts(
           .update(examSections)
           .set({
             name: `Part ${part.partNumber}`,
-            type: "reading",
-            readingPassageText: part.passageText,
-            readingPassageUrl: null,
-            readingPassageName: null,
+            type: part.sectionType,
+            readingPassageText: part.passageText || null,
+            readingPassageUrl: part.readingPassageUrl ?? null,
+            readingPassageName: part.readingPassageName ?? null,
+            sessionAudioUrl: part.sessionAudioUrl ?? null,
+            sessionAudioName: part.sessionAudioName ?? null,
             updatedAt: new Date(),
           })
           .where(eq(examSections.id, reusableEmptySection.id))
@@ -133,9 +140,13 @@ export async function importIELTSReadingParts(
           .values({
             examId,
             name: `Part ${part.partNumber}`,
-            type: "reading",
+            type: part.sectionType,
             orderIndex: nextOrderIndex++,
-            readingPassageText: part.passageText,
+            readingPassageText: part.passageText || null,
+            readingPassageUrl: part.readingPassageUrl ?? null,
+            readingPassageName: part.readingPassageName ?? null,
+            sessionAudioUrl: part.sessionAudioUrl ?? null,
+            sessionAudioName: part.sessionAudioName ?? null,
           })
           .returning({ id: examSections.id });
         sectionId = created.id;

@@ -10,18 +10,13 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
-const IELTS_TABS = [
-  { value: "reading", label: "Reading" },
-  { value: "listening", label: "Listening" },
-  { value: "writing", label: "Writing" },
-  { value: "speaking", label: "Speaking" },
-] as const;
+const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024;
+type IELTSSectionType = "reading" | "listening" | "writing";
 
 type IELTSQuestion = {
   type: string;
@@ -49,9 +44,12 @@ type IELTSQuestionGroup = {
 };
 
 type IELTSPart = {
-  partNumber: 1 | 2 | 3;
+  partNumber: number;
+  sectionType: IELTSSectionType;
   passageTitle: string | null;
   passageText: string;
+  readingPassageUrl?: string | null;
+  readingPassageName?: string | null;
   groups: IELTSQuestionGroup[];
 };
 
@@ -114,7 +112,13 @@ function getGroupFirstQuestionNumber(part: IELTSPart, groupIndex: number): numbe
   const currentRange = getQuestionRangeFromTitle(part.groups[groupIndex]?.title ?? "");
   if (currentRange) return currentRange.start;
 
-  const partStartNumber = [1, 14, 27][part.partNumber - 1];
+  const readingStarts = [1, 14, 27];
+  const listeningStarts = [1, 11, 21, 31];
+  const partStartNumber = part.sectionType === "reading"
+    ? readingStarts[part.partNumber - 1] ?? 1
+    : part.sectionType === "listening"
+      ? listeningStarts[part.partNumber - 1] ?? 1
+      : 1;
   return part.groups.slice(0, groupIndex).reduce((nextNumber, group) => {
     const previousRange = getQuestionRangeFromTitle(group.title);
     return previousRange
@@ -141,13 +145,13 @@ async function renderPdfPage(file: File, pageNumber: number): Promise<File> {
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Không thể tạo ảnh trang PDF.")), "image/jpeg", 0.86);
     });
-    return new File([blob], `ielts-reading-page-${pageNumber}.jpg`, { type: "image/jpeg" });
+    return new File([blob], `ielts-source-page-${pageNumber}.jpg`, { type: "image/jpeg" });
   } finally {
     await pdfDocument.destroy();
   }
 }
 
-async function uploadImage(file: File): Promise<string> {
+async function uploadAttachment(file: File): Promise<string> {
   const formData = new FormData();
   formData.append("files", file);
   const response = await fetch("/api/upload", {
@@ -158,7 +162,7 @@ async function uploadImage(file: File): Promise<string> {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.files?.[0]?.url) {
-    throw new Error(data?.message || "Không thể lưu hình minh họa từ PDF.");
+    throw new Error(data?.message || "Không thể lưu tệp đính kèm.");
   }
   return data.files[0].url as string;
 }
@@ -167,10 +171,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const groupImageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-  const [activeTestTab, setActiveTestTab] = useState("reading");
-  const [activePartNumber, setActivePartNumber] = useState<1 | 2 | 3>(1);
+  const partAudioInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const [activePartNumber, setActivePartNumber] = useState(1);
   const [file, setFile] = useState<File | null>(null);
   const [groupImages, setGroupImages] = useState<Record<string, File>>({});
+  const [partAudioFiles, setPartAudioFiles] = useState<Record<number, File>>({});
   const [parts, setParts] = useState<IELTSPart[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
@@ -200,16 +205,24 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     })),
     [parts],
   );
-  const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings])];
+  const audioAttachmentWarnings = parts
+    .filter((part) => part.sectionType === "listening" && !partAudioFiles[part.partNumber])
+    .map((part) => `Part ${part.partNumber} là Listening nhưng chưa có audio; bạn có thể đính kèm tại đây hoặc bổ sung sau trong phần chỉnh sửa Session.`);
+  const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings, ...audioAttachmentWarnings])];
   const isDraft = examStatus === "draft";
   const getGroupImageKey = (partNumber: number, groupIndex: number) => `${partNumber}-${groupIndex}`;
+  const sectionTypeLabel = (type: IELTSSectionType) => ({
+    reading: "Reading",
+    listening: "Listening",
+    writing: "Writing",
+  }[type]);
 
   useEffect(() => {
     if (!open) return;
-    setActiveTestTab("reading");
     setActivePartNumber(1);
     setFile(null);
     setGroupImages({});
+    setPartAudioFiles({});
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -221,6 +234,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
+    setPartAudioFiles({});
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -260,7 +274,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   async function analyzeFile(nextFile: File) {
     if (!/\.pdf$/i.test(nextFile.name)) {
-      toast({ title: "Tab Reading hiện chỉ nhận file PDF", variant: "destructive" });
+      toast({ title: "Luồng nhập IELTS hiện chỉ nhận file PDF.", variant: "destructive" });
       return;
     }
     if (nextFile.size > MAX_FILE_SIZE) {
@@ -270,6 +284,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setFile(nextFile);
     setParts([]);
     setGroupImages({});
+    setPartAudioFiles({});
     setWarnings([]);
     setQuestionCount(0);
     setPageCount(0);
@@ -285,19 +300,19 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         credentials: "include",
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data?.message || "Không thể nhận diện đề Reading.");
+      if (!response.ok) throw new Error(data?.message || "Không thể nhận diện đề IELTS.");
       setParts(data.parts ?? []);
       setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       setQuestionCount(Number(data.questionCount) || 0);
       setPageCount(Number(data.pageCount) || 0);
       setProviderUsed(data.provider === "openai" ? "openai" : data.provider === "gemini" ? "gemini" : null);
-      setActivePartNumber(1);
+      setActivePartNumber(data.parts?.[0]?.partNumber ?? 1);
       toast({
-        title: `Đã nhận diện ${data.parts?.length ?? 0} Part`,
+        title: `Đã nhận diện ${data.parts?.length ?? 0} phần IELTS`,
         description: `${Number(data.questionCount) || 0} câu hỏi được tách bằng ${data.provider === "openai" ? "OpenAI" : "Gemini"} để bạn kiểm tra.`,
       });
     } catch (error) {
-      toast({ title: getErrorMessage(error, "Không thể nhận diện đề Reading."), variant: "destructive" });
+      toast({ title: getErrorMessage(error, "Không thể nhận diện đề IELTS."), variant: "destructive" });
     } finally {
       setIsAnalyzing(false);
     }
@@ -320,6 +335,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
+    setPartAudioFiles({});
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
@@ -346,6 +362,30 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }));
   }
 
+  function handlePartAudioInput(partNumber: number, event: ChangeEvent<HTMLInputElement>) {
+    const selectedAudio = event.target.files?.[0];
+    event.target.value = "";
+    if (!selectedAudio) return;
+    const allowedExtension = /\.(mp3|wav|ogg|aac|m4a|flac|mp4|m4b)$/i.test(selectedAudio.name);
+    if (!selectedAudio.type.startsWith("audio/") && !allowedExtension) {
+      toast({ title: "Hãy chọn file âm thanh cho phần Listening.", variant: "destructive" });
+      return;
+    }
+    if (selectedAudio.size > MAX_AUDIO_FILE_SIZE) {
+      toast({ title: "File âm thanh vượt quá giới hạn 100 MB.", variant: "destructive" });
+      return;
+    }
+    setPartAudioFiles((current) => ({ ...current, [partNumber]: selectedAudio }));
+  }
+
+  function removePartAudio(partNumber: number) {
+    setPartAudioFiles((current) => {
+      const next = { ...current };
+      delete next[partNumber];
+      return next;
+    });
+  }
+
   function removeGroupImage(partNumber: number, groupIndex: number) {
     const key = getGroupImageKey(partNumber, groupIndex);
     setGroupImages((current) => {
@@ -358,12 +398,16 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   async function saveImport() {
     if (!file || !parts.length || !isDraft) return;
     const incomplete = parts.some((part) =>
-      !part.passageText.trim() ||
+      (part.sectionType === "reading" && !part.passageText.trim()) ||
       !part.groups.length ||
       part.groups.some((group) => !group.title.trim() || !group.questions.length),
     );
     if (incomplete) {
-      toast({ title: "Mỗi Part cần bài đọc và ít nhất một nhóm câu hỏi.", variant: "destructive" });
+      toast({
+        title: "Kiểm tra nội dung các phần IELTS.",
+        description: "Reading cần bài đọc; mỗi phần cần ít nhất một nhóm câu hỏi.",
+        variant: "destructive",
+      });
       return;
     }
     if (slotValidationWarnings.length > 0) {
@@ -383,10 +427,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
     setIsSaving(true);
     try {
-      const partsToSave: IELTSPart[] = parts.map((part) => ({
+      const partsToSave = parts.map((part) => ({
         ...part,
-        passageText: part.passageTitle && !part.passageText.toLowerCase().startsWith(part.passageTitle.toLowerCase())
-          ? `${part.passageTitle}\n\n${part.passageText}`
+        passageText: part.passageTitle &&
+          !part.passageText.toLowerCase().startsWith(part.passageTitle.toLowerCase())
+          ? `${part.passageTitle}${part.passageText ? `\n\n${part.passageText}` : ""}`
           : part.passageText,
         groups: part.groups.map((group) => ({
           ...group,
@@ -433,10 +478,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       }
 
       const imageByPage = new Map<number, string>();
+      const writingSourceImageByPart = new Map<number, { url: string; name: string }>();
       for (const sourcePage of sourcePages) {
         if (pageCount > 0 && sourcePage > pageCount) continue;
         const renderedPage = await renderPdfPage(file, sourcePage);
-        imageByPage.set(sourcePage, await uploadImage(renderedPage));
+        imageByPage.set(sourcePage, await uploadAttachment(renderedPage));
       }
       for (const part of partsToSave) {
         for (let groupIndex = 0; groupIndex < part.groups.length; groupIndex += 1) {
@@ -444,21 +490,45 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           if (!group.requiresVisualSupport) continue;
           const selectedImage = groupImages[getGroupImageKey(part.partNumber, groupIndex)];
           const imageUrl = selectedImage
-            ? await uploadImage(selectedImage)
+            ? await uploadAttachment(selectedImage)
             : group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
           if (imageUrl) {
+            if (part.sectionType === "writing" && !writingSourceImageByPart.has(part.partNumber)) {
+              writingSourceImageByPart.set(part.partNumber, {
+                url: imageUrl,
+                name: selectedImage?.name ?? `writing-source-page-${group.sourcePage ?? "image"}.jpg`,
+              });
+              continue;
+            }
             group.questions = group.questions.map((question) => ({ ...question, mediaImageUrl: imageUrl }));
           }
         }
       }
 
-      const response = await apiRequest("POST", `/api/exams/${examId}/import-ielts-reading`, { parts: partsToSave });
+      const partsWithAudio = await Promise.all(partsToSave.map(async (part) => {
+        const audioFile = partAudioFiles[part.partNumber];
+        const writingSourceImage = writingSourceImageByPart.get(part.partNumber);
+        if (!audioFile && !writingSourceImage) return part;
+        return {
+          ...part,
+          ...(audioFile ? {
+            sessionAudioUrl: await uploadAttachment(audioFile),
+            sessionAudioName: audioFile.name,
+          } : {}),
+          ...(writingSourceImage ? {
+            readingPassageUrl: writingSourceImage.url,
+            readingPassageName: writingSourceImage.name,
+          } : {}),
+        };
+      }));
+
+      const response = await apiRequest("POST", `/api/exams/${examId}/import-ielts-reading`, { parts: partsWithAudio });
       const result = await response.json();
       onImported(result.sectionIds ?? []);
-      toast({ title: `Đã nhập 3 Part và ${result.questionCount ?? questionCount} câu hỏi vào bài thi.` });
+      toast({ title: `Đã nhập ${parts.length} phần và ${result.questionCount ?? questionCount} câu hỏi vào bài thi.` });
       handleClose();
     } catch (error) {
-      toast({ title: getErrorMessage(error, "Không thể lưu đề Reading."), variant: "destructive" });
+      toast({ title: getErrorMessage(error, "Không thể lưu đề IELTS."), variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
@@ -488,14 +558,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             Import bài thi IELTS
           </DialogTitle>
           <DialogDescription>
-            Nhận diện đề hoàn chỉnh, tạo Session theo từng Part và rà soát trước khi lưu.
+            Tải file đề lên để AI nhận diện loại bài, các phần và câu hỏi; rà soát trước khi lưu.
           </DialogDescription>
 
-          {parts.length > 0 && activeTestTab === "reading" && (
+          {parts.length > 0 && (
             <div className="flex flex-col gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary" className="max-w-[min(44vw,520px)] truncate">{file?.name}</Badge>
-                <Badge variant="outline">{parts.length} Part</Badge>
+                <Badge variant="outline">{parts.length} phần</Badge>
                 <Badge variant="outline">{questionCount} câu hỏi</Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
                 <div className="ml-auto flex flex-wrap gap-1.5">
@@ -539,7 +609,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       className="h-7 px-2.5"
                       onClick={() => setActivePartNumber(part.partNumber)}
                     >
-                      Part {part.partNumber} · {count} câu
+                      Part {part.partNumber} · {sectionTypeLabel(part.sectionType)} · {count} câu
                     </Button>
                   );
                 })}
@@ -549,16 +619,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-          <Tabs value={activeTestTab} onValueChange={setActiveTestTab} className="flex min-h-full flex-col">
-            <TabsList className="grid h-auto w-full shrink-0 grid-cols-4">
-              {IELTS_TABS.map((tab) => (
-                <TabsTrigger key={tab.value} value={tab.value} className="py-2.5">
-                  {tab.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-
-            <TabsContent value="reading" className="mt-4 flex min-h-0 flex-1 flex-col gap-4">
+          <div className="flex min-h-full flex-col gap-4">
               {!isDraft && (
                 <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                   Bài kiểm tra đang được công bố. Hãy chuyển về Nháp trước khi nhập để tránh thay đổi bài thi đang mở.
@@ -579,12 +640,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               {parts.length === 0 ? (
                 <div className="space-y-4">
                   <div className="rounded-lg border border-violet-200 bg-violet-50/70 p-4 text-sm dark:bg-violet-950/20">
-                    <p className="font-semibold text-violet-900 dark:text-violet-200">Nhập đề Reading hoàn chỉnh</p>
+                    <p className="font-semibold text-violet-900 dark:text-violet-200">Nhập file đề IELTS</p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      AI sẽ tách ba bài đọc, các nhóm hướng dẫn và câu hỏi. Hình cần thiết trong đề sẽ được gắn vào câu tương ứng.
+                      AI tự nhận diện Reading, Listening hoặc Writing, rồi tách phần, nhóm hướng dẫn và câu hỏi phù hợp. Bạn có thể chỉnh loại phần nếu cần và đính kèm audio cho từng phần Listening.
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Nội dung hiện có không bị xóa: nếu chỉ có một Session trống, Part 1 dùng lại Session đó; nếu không, ba Part sẽ được thêm vào sau.
+                      Nội dung hiện có không bị xóa: nếu chỉ có một Session trống, phần đầu dùng lại Session đó; nếu không, các phần mới được thêm vào sau.
                     </p>
                     <p className="mt-2 text-xs text-muted-foreground">
                       Hệ thống ưu tiên Gemini; OpenAI đã cấu hình có thể xử lý phần văn bản trích xuất khi cần. File PDF gốc không được lưu; PDF scan không có lớp chữ cần Gemini.
@@ -597,7 +658,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{file.name}</p>
                         <p className="text-xs text-muted-foreground">
-                          {(file.size / 1024).toFixed(1)} KB {isAnalyzing ? "· Đang phân tích 3 Part..." : ""}
+                          {(file.size / 1024).toFixed(1)} KB {isAnalyzing ? "· Đang phân tích đề..." : ""}
                         </p>
                       </div>
                       {isAnalyzing ? (
@@ -619,7 +680,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       } ${!isDraft ? "cursor-not-allowed opacity-50" : ""}`}
                     >
                       <Upload className="h-8 w-8 text-muted-foreground" />
-                      <p className="text-sm font-medium">Kéo thả PDF Reading vào đây hoặc chọn file</p>
+                      <p className="text-sm font-medium">Kéo thả PDF đề IELTS vào đây hoặc chọn file</p>
                       <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini hoặc OpenAI (OpenAI cần PDF có lớp văn bản)</p>
                     </div>
                   )}
@@ -636,26 +697,106 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   {currentPart && (
                     <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                       <section className="flex min-h-0 flex-col gap-2">
-                        <div className="flex items-center gap-2">
-                          <BookOpen className="h-4 w-4 text-orange-600" />
-                          <Label htmlFor={`passage-${currentPart.partNumber}`} className="font-semibold">
-                            Bài đọc Part {currentPart.partNumber}
-                          </Label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <BookOpen className={`h-4 w-4 ${currentPart.sectionType === "writing" ? "text-purple-600" : "text-orange-600"}`} />
+                            <Label
+                              htmlFor={currentPart.sectionType === "listening" ? undefined : `passage-${currentPart.partNumber}`}
+                              className="font-semibold"
+                            >
+                              {currentPart.sectionType === "reading"
+                                ? `Bài đọc Part ${currentPart.partNumber}`
+                                : currentPart.sectionType === "writing"
+                                  ? `Đề bài / tư liệu Part ${currentPart.partNumber}`
+                                  : `File nghe Part ${currentPart.partNumber}`}
+                            </Label>
+                          </div>
+                          <select
+                            value={currentPart.sectionType}
+                            onChange={(event) => updatePart(currentPart.partNumber, {
+                              sectionType: event.target.value as IELTSSectionType,
+                            })}
+                            disabled={isBusy}
+                            aria-label={`Loại bài Part ${currentPart.partNumber}`}
+                            className="h-8 rounded-md border bg-background px-2 text-xs"
+                          >
+                            <option value="reading">Reading</option>
+                            <option value="listening">Listening</option>
+                            <option value="writing">Writing</option>
+                          </select>
                         </div>
-                        {currentPart.passageTitle && (
-                          <Input
-                            value={currentPart.passageTitle}
-                            onChange={(event) => updatePart(currentPart.partNumber, { passageTitle: event.target.value })}
-                            placeholder="Tiêu đề bài đọc"
-                            aria-label={`Tiêu đề bài đọc Part ${currentPart.partNumber}`}
-                          />
+                        {currentPart.sectionType === "listening" ? (
+                          <div className="flex min-h-[320px] flex-1 flex-col gap-3 rounded-lg border border-dashed bg-muted/20 p-4">
+                            <input
+                              ref={(element) => { partAudioInputRefs.current[currentPart.partNumber] = element; }}
+                              type="file"
+                              accept="audio/*,.mp3,.wav,.ogg,.aac,.m4a,.flac,.mp4,.m4b"
+                              className="hidden"
+                              onChange={(event) => handlePartAudioInput(currentPart.partNumber, event)}
+                              disabled={isBusy}
+                            />
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              PDF đề không nhất thiết có file nghe. Nếu có audio riêng cho phần này, bạn có thể đính kèm tại đây.
+                            </p>
+                            {partAudioFiles[currentPart.partNumber] ? (
+                              <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background p-3">
+                                <FileText className="h-4 w-4 shrink-0 text-purple-600" />
+                                <span className="min-w-0 flex-1 truncate text-xs font-medium" title={partAudioFiles[currentPart.partNumber].name}>
+                                  {partAudioFiles[currentPart.partNumber].name}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => partAudioInputRefs.current[currentPart.partNumber]?.click()}
+                                  disabled={isBusy}
+                                >
+                                  Thay file
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => removePartAudio(currentPart.partNumber)}
+                                  disabled={isBusy}
+                                >
+                                  <X className="mr-1 h-3.5 w-3.5" />Bỏ file
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="w-fit"
+                                onClick={() => partAudioInputRefs.current[currentPart.partNumber]?.click()}
+                                disabled={isBusy}
+                              >
+                                <Upload className="mr-2 h-4 w-4" />Đính kèm audio
+                              </Button>
+                            )}
+                            <p className="text-xs text-muted-foreground">MP3, WAV, OGG, M4A · tối đa 100 MB</p>
+                          </div>
+                        ) : (
+                          <>
+                            {currentPart.passageTitle && (
+                              <Input
+                                value={currentPart.passageTitle}
+                                onChange={(event) => updatePart(currentPart.partNumber, { passageTitle: event.target.value })}
+                                placeholder={currentPart.sectionType === "writing" ? "Tiêu đề tư liệu" : "Tiêu đề bài đọc"}
+                                aria-label={`Tiêu đề phần ${currentPart.partNumber}`}
+                              />
+                            )}
+                            <Textarea
+                              id={`passage-${currentPart.partNumber}`}
+                              value={currentPart.passageText}
+                              onChange={(event) => updatePart(currentPart.partNumber, { passageText: event.target.value })}
+                              placeholder={currentPart.sectionType === "writing"
+                                ? "Nội dung đề bài, biểu đồ hoặc tư liệu nguồn sẽ hiển thị ở bên trái..."
+                                : "Nội dung bài đọc..."}
+                              className="min-h-[320px] flex-1 resize-y whitespace-pre-wrap text-sm leading-6"
+                            />
+                          </>
                         )}
-                        <Textarea
-                          id={`passage-${currentPart.partNumber}`}
-                          value={currentPart.passageText}
-                          onChange={(event) => updatePart(currentPart.partNumber, { passageText: event.target.value })}
-                          className="min-h-[320px] flex-1 resize-y whitespace-pre-wrap text-sm leading-6"
-                        />
                       </section>
 
                       <section className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
@@ -710,7 +851,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       })}
                                       className="h-8 w-24"
                                     />
-                                    <span className="text-xs text-muted-foreground">Ảnh trang PDF dùng khi chưa chọn hình riêng.</span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {currentPart.sectionType === "writing"
+                                        ? "Hình nguồn của nhóm Writing đầu tiên sẽ hiển thị bên trái; hình ở nhóm sau gắn vào câu."
+                                        : "Ảnh trang PDF dùng khi chưa chọn hình riêng."}
+                                    </span>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-2">
                                     <input
@@ -958,27 +1103,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   )}
                 </div>
               )}
-            </TabsContent>
-
-            {IELTS_TABS.filter((tab) => tab.value !== "reading").map((tab) => (
-              <TabsContent key={tab.value} value={tab.value} className="mt-4">
-                <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center">
-                  <BookOpen className="h-8 w-8 text-muted-foreground" />
-                  <div>
-                    <p className="font-medium">Import IELTS {tab.label}</p>
-                    <p className="mt-1 text-sm text-muted-foreground">Luồng nhận diện phần này sẽ được bổ sung sau Reading.</p>
-                  </div>
-                </div>
-              </TabsContent>
-            ))}
-          </Tabs>
+          </div>
         </div>
 
         <DialogFooter className="shrink-0 border-t px-6 py-4">
           <Button type="button" variant="outline" onClick={handleClose} disabled={isBusy}>
             Hủy
           </Button>
-          {parts.length > 0 && activeTestTab === "reading" && (
+          {parts.length > 0 && (
             <Button
               type="button"
               onClick={() => void saveImport()}
@@ -987,7 +1119,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
               ) : (
-                <>Lưu 3 Part vào bài kiểm tra</>
+                <>Lưu {parts.length} phần vào bài kiểm tra</>
               )}
             </Button>
           )}

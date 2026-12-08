@@ -44,6 +44,10 @@ function isVideoFile(name: string) {
   return /\.(mp4|webm|ogg|mov|avi|mkv)$/i.test(name);
 }
 
+function isImageFile(name: string) {
+  return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name);
+}
+
 function renderFillBlankContent(content: string) {
   const parts = content.split(/(\{\d+\})/g);
   return (
@@ -187,6 +191,7 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
   const hasAudio = !!(audioUrl);
   const isVideo = !!passageUrl && isVideoFile(passageName || passageUrl || "");
   const isPdf = !!passageUrl && /\.pdf$/i.test(passageName || passageUrl || "");
+  const isImage = !!passageUrl && isImageFile(passageName || passageUrl || "");
 
   let globalQuestionIndex = 0;
   const sectionStartIndexes: number[] = [];
@@ -314,15 +319,16 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                   </p>
                 )}
               </div>
-              <div className="flex-1 overflow-y-auto p-5">
-                {passageText ? (
+              <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+                {passageText && (
                   <div
                     className="text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
                     data-testid="preview-reading-passage-text"
                   >
                     {passageText}
                   </div>
-                ) : isVideo ? (
+                )}
+                {passageUrl && (isVideo ? (
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
                       <Video className="w-4 h-4 text-blue-500" />
@@ -350,6 +356,10 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                     </div>
                     <iframe src={passageUrl!} className="flex-1 w-full border rounded min-h-[500px]" title="PDF" />
                   </div>
+                ) : isImage ? (
+                  <div className="flex min-h-0 flex-1 items-start justify-center overflow-auto">
+                    <img src={passageUrl} alt={passageName || "Tư liệu đề"} className="max-w-full object-contain" />
+                  </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center h-full gap-4 py-10">
                     <FileText className="w-12 h-12 text-orange-400" />
@@ -362,7 +372,7 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                       <ExternalLink className="w-4 h-4" />Tải xuống để đọc
                     </a>
                   </div>
-                )}
+                ))}
               </div>
             </div>
 

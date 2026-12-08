@@ -7,7 +7,7 @@ import {
   updateExamSection,
   deleteExamSection,
   getExamIdBySectionId,
-  importIELTSReadingParts,
+  importIELTSParts,
 } from "../storage/exam-section.storage";
 import { getExam } from "../storage/exam.storage";
 import { insertExamSectionSchema } from "@shared/schema";
@@ -27,10 +27,15 @@ const ieltsImportedQuestionSchema = z.object({
   reviewNotes: z.array(z.string().max(1_000)).max(8).optional(),
 });
 
-const ieltsReadingImportSchema = z.object({
+const ieltsImportSchema = z.object({
   parts: z.array(z.object({
-    partNumber: z.number().int().min(1).max(3),
-    passageText: z.string().trim().min(100).max(100_000),
+    partNumber: z.number().int().min(1).max(4),
+    sectionType: z.enum(["reading", "listening", "writing"]).default("reading"),
+    passageText: z.string().max(100_000).optional().default(""),
+    readingPassageUrl: z.string().max(5_000).nullable().optional(),
+    readingPassageName: z.string().max(255).nullable().optional(),
+    sessionAudioUrl: z.string().max(5_000).nullable().optional(),
+    sessionAudioName: z.string().max(255).nullable().optional(),
     groups: z.array(z.object({
       title: z.string().trim().min(1).max(255),
       instructions: z.string().max(10_000).nullable().optional(),
@@ -38,11 +43,20 @@ const ieltsReadingImportSchema = z.object({
       requiresVisualSupport: z.boolean().optional(),
       questions: z.array(ieltsImportedQuestionSchema).min(1).max(100),
     })).min(1).max(30),
-  })).length(3).superRefine((parts, ctx) => {
-    const numbers = parts.map((part) => part.partNumber).sort();
-    if (numbers.some((number, index) => number !== index + 1)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Cần đủ Part 1, Part 2 và Part 3." });
+  })).min(1).max(4).superRefine((parts, ctx) => {
+    const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+    if (sorted.some((part, index) => part.partNumber !== index + 1)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Số thứ tự các phần phải liên tục từ 1." });
     }
+    parts.forEach((part, index) => {
+      if (part.sectionType === "reading" && part.passageText.trim().length < 100) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index, "passageText"],
+          message: `Bài đọc phần ${part.partNumber} cần có ít nhất 100 ký tự.`,
+        });
+      }
+    });
     const count = parts.reduce(
       (total, part) => total + part.groups.reduce((groupTotal, group) => groupTotal + group.questions.length, 0),
       0,
@@ -102,12 +116,17 @@ export function registerExamSectionRoutes(app: Express): void {
         return res.status(409).json({ message: "Chỉ có thể nhập đề khi bài kiểm tra đang ở trạng thái Nháp." });
       }
 
-      const input = ieltsReadingImportSchema.parse(req.body);
-      const result = await importIELTSReadingParts(
+      const input = ieltsImportSchema.parse(req.body);
+      const result = await importIELTSParts(
         req.params.examId,
         input.parts.map((part) => ({
           partNumber: part.partNumber,
+          sectionType: part.sectionType,
           passageText: part.passageText,
+          readingPassageUrl: part.readingPassageUrl ?? null,
+          readingPassageName: part.readingPassageName ?? null,
+          sessionAudioUrl: part.sessionAudioUrl ?? null,
+          sessionAudioName: part.sessionAudioName ?? null,
           groups: part.groups.map((group) => ({
             title: group.title,
             instructions: group.instructions ?? null,
@@ -131,9 +150,9 @@ export function registerExamSectionRoutes(app: Express): void {
       examPreviewCache.invalidate(req.params.examId);
       res.status(201).json(result);
     } catch (err) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message || "Dữ liệu đề Reading không hợp lệ." });
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message || "Dữ liệu đề IELTS không hợp lệ." });
       console.error("POST /api/exams/:examId/import-ielts-reading error:", err);
-      res.status(500).json({ message: "Không thể lưu đề Reading." });
+      res.status(500).json({ message: "Không thể lưu đề IELTS." });
     }
   });
 
