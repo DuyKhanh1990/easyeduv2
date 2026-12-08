@@ -159,9 +159,33 @@ function parseAIQuestionList(raw: string): any[] {
   }
 }
 
-function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[] {
+function normalizeAIImportedQuestions(
+  rawQuestions: any[],
+  fallbackRange?: { start: number; end: number },
+): AIImportedQuestion[] {
+  let nextFallbackNumber = fallbackRange?.start ?? 1;
+  const fallbackSlots = rawQuestions.map((raw) => {
+    const start = nextFallbackNumber;
+    let count = 1;
+    if (raw?.type === "fill_blank") {
+      const content = typeof raw.content === "string" ? raw.content : "";
+      const markerCount = [...content.matchAll(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]|\.{3,}|_{3,}/gi)].length;
+      const detectedCount = Math.max(
+        Array.isArray(raw.options) ? raw.options.length : 0,
+        markerCount,
+      );
+      count = detectedCount ||
+        (rawQuestions.length === 1 && fallbackRange
+          ? fallbackRange.end - fallbackRange.start + 1
+          : 1);
+    }
+    nextFallbackNumber += count;
+    return { start, count };
+  });
+
   return rawQuestions.flatMap((raw, index) => {
     if (!raw || typeof raw !== "object") return [];
+    const fallback = fallbackSlots[index] ?? { start: index + 1, count: 1 };
     const reviewNotes = Array.isArray(raw.reviewNotes)
       ? raw.reviewNotes.filter((note: unknown) => typeof note === "string").slice(0, 8)
       : [];
@@ -209,12 +233,31 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
           }];
         })
         : [];
+      const blankMarkers = [...content.matchAll(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]|\.{3,}|_{3,}/gi)];
+      const requiredBlankCount = Math.max(
+        options.length,
+        blankMarkers.length || fallback.count,
+      );
+      while (options.length < requiredBlankCount) {
+        const marker = blankMarkers[options.length]?.[0] ?? "";
+        const explicitId = marker.match(/^\{(\d+)\}$/)?.[1]
+          ?? marker.match(/^\[\[\s*select\s*:\s*(\d+)\s*\]\]$/i)?.[1];
+        options.push({
+          id: explicitId || String(fallback.start + options.length),
+          score: 1,
+          answers: [],
+        });
+      }
       let markerIndex = 0;
-      content = content.replace(/\[\[\s*select(?:\s*:\s*(\d+)\s*)?\]\]/gi, (_marker: string, explicitId: string | undefined) => {
-        const blankId = explicitId || options[markerIndex]?.id || markerIndex + 1;
+      content = content.replace(/\{\d+\}|\[\[\s*select(?:\s*:\s*(\d+)\s*)?\]\]|\.{3,}|_{3,}/gi, (marker: string, explicitId: string | undefined) => {
+        const markerNumber = marker.match(/^\{(\d+)\}$/)?.[1];
+        const blankId = markerNumber || explicitId || options[markerIndex]?.id || fallback.start + markerIndex;
         markerIndex += 1;
-        return `{${blankId}}`;
+        return /^\{\d+\}$/.test(marker) ? marker : `{${blankId}}`;
       });
+      if (markerIndex === 0 && options.length > 0) {
+        content = `${content} ${options.map((blank: any) => `{${blank.id}}`).join(" ")}`;
+      }
       if (!options.length || options.some((blank: any) => !blank.answers.length)) {
         reviewNotes.push("Kiểm tra vị trí chỗ trống và các đáp án được chấp nhận.");
       }
