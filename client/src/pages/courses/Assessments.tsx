@@ -852,10 +852,10 @@ export default function Assessments() {
 
             <div className="flex-1 overflow-auto p-3 md:p-5">
               {examsLoading ? (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-label="Đang tải bài kiểm tra">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Đang tải bài kiểm tra">
                   {Array.from({ length: 8 }).map((_, idx) => (
                     <div key={idx} className="h-[238px] animate-pulse overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                      <div className="h-24 bg-gradient-to-br from-sky-100 via-indigo-50 to-teal-50" />
+                      <div className="h-20 bg-gradient-to-br from-sky-100 via-indigo-50 to-teal-50" />
                       <div className="space-y-3 p-4"><div className="h-3 w-20 rounded bg-slate-100" /><div className="h-4 w-3/4 rounded bg-slate-100" /><div className="h-3 w-1/2 rounded bg-slate-100" /><div className="mt-6 h-8 rounded-lg bg-slate-50" /></div>
                     </div>
                   ))}
@@ -897,7 +897,7 @@ export default function Assessments() {
                     />
                     <span>Chọn tất cả bài kiểm tra trên trang</span>
                   </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   {filteredExams.slice((examsPage - 1) * examsPageSize, examsPage * examsPageSize).map((exam, idx) => {
                     const stat = examStatsMap.get(exam.id);
                     return (
@@ -910,7 +910,7 @@ export default function Assessments() {
                         )}
                       >
                         <div className={cn(
-                          "relative flex h-[96px] items-start justify-between overflow-hidden px-4 pt-3",
+                          "relative flex h-[84px] flex-col justify-between overflow-hidden px-4 py-2.5",
                           idx % 4 === 0 ? "bg-gradient-to-br from-sky-100 via-indigo-50 to-cyan-50" :
                           idx % 4 === 1 ? "bg-gradient-to-br from-teal-100 via-emerald-50 to-sky-50" :
                           idx % 4 === 2 ? "bg-gradient-to-br from-indigo-100 via-blue-50 to-violet-50" :
@@ -923,22 +923,22 @@ export default function Assessments() {
                           </div>
                           <div className="absolute right-9 top-3 h-4 w-4 rounded-full bg-white/70 shadow-sm" />
                           <div className="absolute right-28 top-12 h-2 w-2 rounded-full bg-white/80" />
-                          <input
-                            type="checkbox"
-                            className="relative z-10 h-4 w-4 cursor-pointer rounded border-slate-300 bg-white/90 accent-sky-600"
-                            aria-label={`Chọn ${exam.name}`}
-                            checked={selectedExamIds.has(exam.id)}
-                            onChange={e => {
-                              setSelectedExamIds(prev => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(exam.id);
-                                else next.delete(exam.id);
-                                return next;
-                              });
-                            }}
-                          />
-                          {(assessCan.edit("list") || assessCan.delete("list")) && (
-                            <div className="relative z-10">
+                          <div className="relative z-10 flex w-full items-center justify-between">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 cursor-pointer rounded border-slate-300 bg-white/90 accent-sky-600"
+                              aria-label={`Chọn ${exam.name}`}
+                              checked={selectedExamIds.has(exam.id)}
+                              onChange={e => {
+                                setSelectedExamIds(prev => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(exam.id);
+                                  else next.delete(exam.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                            {(assessCan.edit("list") || assessCan.delete("list")) && (
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button
@@ -987,25 +987,25 @@ export default function Assessments() {
                                   )}
                                 </DropdownMenuContent>
                               </DropdownMenu>
+                            )}
+                          </div>
+                          <div className="relative z-10 min-w-0 pr-1">
+                            <h3 className="truncate text-[13px] font-bold leading-4 tracking-[-0.01em] text-slate-800 dark:text-foreground">{exam.name}</h3>
+                            <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+                              {exam.code ? <p className="truncate font-mono text-[10px] leading-3 text-slate-600">{exam.code}</p> : <span />}
+                              <Badge
+                                variant={exam.status === "published" ? "default" : "secondary"}
+                                className={cn(
+                                  "h-5 shrink-0 rounded-full border-0 px-2 text-[10px] font-semibold shadow-sm",
+                                  exam.status === "published" ? "bg-sky-600 text-white" : "bg-emerald-100 text-emerald-800"
+                                )}
+                              >
+                                {exam.status === "published" ? "Công bố" : "Nháp"}
+                              </Badge>
                             </div>
-                          )}
-                          <div className="absolute bottom-2 left-4">
-                            <Badge
-                              variant={exam.status === "published" ? "default" : "secondary"}
-                              className={cn(
-                                "h-5 rounded-full border-0 px-2 text-[10px] font-semibold shadow-sm",
-                                exam.status === "published" ? "bg-sky-600 text-white" : "bg-emerald-100 text-emerald-800"
-                              )}
-                            >
-                              {exam.status === "published" ? "Công bố" : "Nháp"}
-                            </Badge>
                           </div>
                         </div>
                         <div className="flex flex-1 flex-col p-4">
-                          <div className="min-w-0">
-                            <h3 className="truncate text-sm font-bold tracking-[-0.01em] text-slate-800 dark:text-foreground">{exam.name}</h3>
-                            {exam.code && <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{exam.code}</p>}
-                          </div>
                           <div className="mt-3 flex flex-wrap gap-2">
                             <div className="inline-flex items-center gap-1.5 rounded-lg bg-sky-50 px-2 py-1.5 text-[11px] font-semibold text-sky-800">
                               <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
