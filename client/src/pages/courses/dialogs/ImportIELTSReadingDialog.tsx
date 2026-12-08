@@ -411,7 +411,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
-      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1200px] flex-col overflow-hidden p-0">
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-none flex-col overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b px-6 py-4">
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-violet-600" />
@@ -670,13 +670,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 ? `${questionStartNumber}–${questionStartNumber + questionSlotCount - 1}`
                                 : String(questionStartNumber);
                               return (
-                              <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/10 p-3">
+                              <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/30 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
+                                    <Badge className="h-7 min-w-7 justify-center rounded-full border-blue-200 bg-blue-100 px-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                                      {questionNumberLabel}
+                                    </Badge>
                                     <Badge variant="outline">{getQuestionTypeLabel(question.type)}</Badge>
-                                    <span className="text-xs text-muted-foreground">
-                                      Câu {questionNumberLabel}
-                                    </span>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <Label className="text-xs">Điểm</Label>
