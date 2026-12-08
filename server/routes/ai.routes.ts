@@ -379,11 +379,8 @@ type NormalizedIELTSReadingPart = {
 };
 
 function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
-  if (
-    (question.type === "fill_blank" || question.type === "matching") &&
-    Array.isArray(question.options)
-  ) {
-    return question.options.length;
+  if (question.type === "fill_blank" || question.type === "matching") {
+    return Array.isArray(question.options) ? question.options.length : 0;
   }
   return 1;
 }

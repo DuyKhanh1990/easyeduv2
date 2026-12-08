@@ -83,8 +83,8 @@ function getQuestionTypeLabel(type: string) {
 }
 
 function getIELTSQuestionSlotCount(question: IELTSQuestion): number {
-  if ((question.type === "fill_blank" || question.type === "matching") && Array.isArray(question.options)) {
-    return question.options.length;
+  if (question.type === "fill_blank" || question.type === "matching") {
+    return Array.isArray(question.options) ? question.options.length : 0;
   }
   return 1;
 }
@@ -170,6 +170,22 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     () => parts.find((part) => part.partNumber === activePartNumber) ?? null,
     [parts, activePartNumber],
   );
+  const slotValidationWarnings = useMemo(
+    () => parts.flatMap((part) => part.groups.flatMap((group) => {
+      const range = getQuestionRangeFromTitle(group.title);
+      if (!range) return [];
+      const expected = range.end - range.start + 1;
+      const actual = group.questions.reduce(
+        (count, question) => count + getIELTSQuestionSlotCount(question),
+        0,
+      );
+      return actual === expected
+        ? []
+        : [`Nhóm ${group.title} ở Part ${part.partNumber} có ${actual} ô trả lời, nhưng phạm vi yêu cầu ${expected}; cần kiểm tra trước khi lưu.`];
+    })),
+    [parts],
+  );
+  const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings])];
   const isDraft = examStatus === "draft";
 
   useEffect(() => {
@@ -302,6 +318,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       toast({ title: "Mỗi Part cần bài đọc và ít nhất một nhóm câu hỏi.", variant: "destructive" });
       return;
     }
+    if (slotValidationWarnings.length > 0) {
+      toast({
+        title: "Số ô trả lời chưa khớp phạm vi câu",
+        description: slotValidationWarnings[0],
+        variant: "destructive",
+      });
+      return;
+    }
     if (parts.some((part) => part.groups.some((group) =>
       group.questions.some((question) => !Number.isFinite(Number(question.score)) || Number(question.score) <= 0),
     ))) {
@@ -408,9 +432,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 </div>
               )}
 
-              {warnings.length > 0 && (
+              {displayWarnings.length > 0 && (
                 <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  {warnings.map((warning, index) => (
+                  {displayWarnings.map((warning, index) => (
                     <p key={index} className="flex gap-2">
                       <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{warning}</span>
@@ -493,6 +517,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </div>
                     <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
                       Chọn file khác
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => file && void analyzeFile(file)}
+                      disabled={!file || isBusy}
+                    >
+                      Phân tích lại
                     </Button>
                   </div>
 
@@ -817,7 +849,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             Hủy
           </Button>
           {parts.length > 0 && activeTestTab === "reading" && (
-            <Button type="button" onClick={() => void saveImport()} disabled={!isDraft || isBusy}>
+            <Button
+              type="button"
+              onClick={() => void saveImport()}
+              disabled={!isDraft || isBusy || slotValidationWarnings.length > 0}
+            >
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
               ) : (
