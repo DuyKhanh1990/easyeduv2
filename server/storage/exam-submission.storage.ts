@@ -111,6 +111,22 @@ function calcFillBlankEarned(q: { score: unknown; correctAnswer?: string | null;
   return allOk ? scoreVal : 0;
 }
 
+function getFillBlankCorrectCount(q: { correctAnswer?: string | null; options?: unknown }, a: unknown): number {
+  const given = ((a as string) || "").split("|||");
+  if (Array.isArray(q.options) && q.options.length > 0 && (q.options[0] as any).answers !== undefined) {
+    const blanks = [...(q.options as { id: string; answers: string[]; score: number }[])]
+      .sort((left, right) => Number(left.id) - Number(right.id));
+    return blanks.filter((blank, index) => {
+      const value = (given[index] || "").trim().toLowerCase();
+      return value !== "" && blank.answers.some((answer) => answer.trim().toLowerCase() === value);
+    }).length;
+  }
+  const correct = parseFillBlankAnswers(q.correctAnswer, q.options);
+  return correct.filter((answer, index) =>
+    answer.trim().toLowerCase() === (given[index] || "").trim().toLowerCase(),
+  ).length;
+}
+
 export type BackendScoringResult = {
   score: string;
   partScores: Array<{ partName: string; correct: number; total: number; score: number }>;
@@ -150,10 +166,14 @@ export async function computeExamScore(
     const sqs = bySectionId.get(section.id) ?? [];
     let partEarned = 0;
     let partCorrect = 0;
+    let partTotal = 0;
     const exclusiveChoiceSelections = new Map<string, Set<string>>();
 
     for (const { sqId, q } of sqs) {
       const scoreVal = parseFloat(String(q.score)) || 0;
+      partTotal += q.type === "fill_blank" && Array.isArray(q.options) && q.options.length > 0
+        ? q.options.length
+        : 1;
       const a = answers[sqId];
       if (!a) continue;
 
@@ -182,7 +202,7 @@ export async function computeExamScore(
       } else if (q.type === "fill_blank") {
         const earned = calcFillBlankEarned(q, a);
         partEarned += earned;
-        if (earned > 0) partCorrect++;
+        partCorrect += getFillBlankCorrectCount(q, a);
       }
     }
 
@@ -190,7 +210,7 @@ export async function computeExamScore(
     partScores.push({
       partName: `Part ${idx + 1}: ${section.name}`,
       correct: partCorrect,
-      total: sqs.length,
+      total: partTotal,
       score: partEarned,
     });
   }

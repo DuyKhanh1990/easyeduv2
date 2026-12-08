@@ -65,6 +65,176 @@ function getExclusiveChoiceSetId(question: Question): string | null {
   return option ? String(option.exclusiveChoiceSetId) : null;
 }
 
+function getQuestionGroupRange(sq: SectionQuestionRow): { start: number; end: number } | null {
+  const title = sq.questionGroupBefore?.title ?? "";
+  const match = title.match(/questions?\s+(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  return start > 0 && end >= start ? { start, end } : null;
+}
+
+function getFillBlankQuestionNumbers(sq: SectionQuestionRow, fallbackIndex: number): number[] {
+  const options = Array.isArray(sq.question.options) ? sq.question.options : [];
+  if (!options.length) return [];
+
+  const groupRange = getQuestionGroupRange(sq);
+  if (groupRange) {
+    return Array.from(
+      { length: Math.min(options.length, groupRange.end - groupRange.start + 1) },
+      (_, index) => groupRange.start + index,
+    );
+  }
+
+  const contentNumbers = [...sq.question.content.matchAll(/\{(\d+)\}/g)]
+    .map((match) => Number(match[1]))
+    .filter((number) => Number.isInteger(number) && number > 0);
+  if (
+    contentNumbers.length === options.length &&
+    contentNumbers.some((number, index) => number !== index + 1)
+  ) {
+    return [...new Set(contentNumbers)].sort((a, b) => a - b);
+  }
+
+  const optionNumbers = options
+    .map((blank: any) => Number(blank?.id))
+    .filter((number: number) => Number.isInteger(number) && number > 0);
+  if (optionNumbers.length) {
+    const sorted = [...new Set(optionNumbers)].sort((a, b) => a - b);
+    const isLocalSequence = sorted.length === options.length &&
+      sorted.every((number, index) => number === index + 1);
+    if (isLocalSequence && fallbackIndex > 0) {
+      return sorted.map((_, index) => fallbackIndex + index + 1);
+    }
+    return sorted;
+  }
+
+  return options.map((_, index) => fallbackIndex + index + 1);
+}
+
+function getQuestionNumberRange(
+  sq: SectionQuestionRow,
+  fallbackIndex: number,
+  siblings: SectionQuestionRow[] = [],
+): { start: number; end: number } {
+  const question = sq.question;
+  if (question.type === "fill_blank" && Array.isArray(question.options)) {
+    const blankNumbers = getFillBlankQuestionNumbers(sq, fallbackIndex);
+    if (blankNumbers.length) {
+      return { start: Math.min(...blankNumbers), end: Math.max(...blankNumbers) };
+    }
+  }
+
+  const choiceSetId = getExclusiveChoiceSetId(question);
+  const choiceSetRange = choiceSetId?.match(/answers-(\d+)-(\d+)$/i);
+  if (choiceSetRange) {
+    const rangeStart = Number(choiceSetRange[1]);
+    const rangeEnd = Number(choiceSetRange[2]);
+    const setRows = siblings.filter((row) => getExclusiveChoiceSetId(row.question) === choiceSetId);
+    const rowIndex = Math.max(0, setRows.findIndex((row) => row.id === sq.id));
+    return { start: Math.min(rangeEnd, rangeStart + rowIndex), end: Math.min(rangeEnd, rangeStart + rowIndex) };
+  }
+
+  const leadingNumber = question.content.match(/^\s*(\d{1,3})(?:[.)])?\s+/);
+  if (leadingNumber) {
+    const number = Number(leadingNumber[1]);
+    return { start: number, end: number };
+  }
+
+  if (question.type === "single_choice" && question.content.includes("[[select]]")) {
+    const inlineNumber = question.content.match(/\b(\d{1,3})\s*\[\[select\]\]/i);
+    if (inlineNumber) {
+      const number = Number(inlineNumber[1]);
+      return { start: number, end: number };
+    }
+  }
+
+  return { start: fallbackIndex + 1, end: fallbackIndex + 1 };
+}
+
+function getQuestionSlotNumbers(
+  sq: SectionQuestionRow,
+  fallbackIndex: number,
+  siblings: SectionQuestionRow[] = [],
+): number[] {
+  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+    const questionNumbers = getFillBlankQuestionNumbers(sq, fallbackIndex);
+    if (questionNumbers.length) return questionNumbers;
+  }
+  return [getQuestionNumberRange(sq, fallbackIndex, siblings).start];
+}
+
+function getQuestionRowFallbackIndex(
+  rows: SectionQuestionRow[],
+  rowIndex: number,
+  sectionStartIndex: number,
+): number {
+  return rows.slice(0, rowIndex).reduce(
+    (offset, row) => offset + getQuestionSlotNumbers(row, offset, rows).length,
+    sectionStartIndex,
+  );
+}
+
+function getAnsweredSlotCount(sq: SectionQuestionRow, answer: Answers[string]): number {
+  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+    const blankCount = sq.question.options.length;
+    const values = String(answer ?? "").split("|||");
+    return Array.from({ length: blankCount }, (_, index) => values[index]?.trim())
+      .filter(Boolean).length;
+  }
+  if (!answer) return 0;
+  if (Array.isArray(answer)) return answer.length > 0 ? 1 : 0;
+  if (typeof answer === "object") return Object.keys(answer).length > 0 ? 1 : 0;
+  return String(answer).trim() ? 1 : 0;
+}
+
+function isQuestionSlotAnswered(
+  sq: SectionQuestionRow,
+  questionNumber: number,
+  answer: Answers[string],
+  fallbackIndex: number,
+  siblings: SectionQuestionRow[],
+): boolean {
+  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+    const blankIndex = getQuestionSlotNumbers(sq, fallbackIndex, siblings).indexOf(questionNumber);
+    return blankIndex >= 0 && Boolean(String(answer ?? "").split("|||")[blankIndex]?.trim());
+  }
+  return getAnsweredSlotCount(sq, answer) > 0;
+}
+
+function getQuestionDisplayContent(sq: SectionQuestionRow, questionNumber: number): string {
+  const content = sq.question.content;
+  const leadingNumber = content.match(/^\s*(\d{1,3})(?:[.)])?\s+/);
+  if (leadingNumber && Number(leadingNumber[1]) === questionNumber) {
+    return content.slice(leadingNumber[0].length);
+  }
+
+  if (sq.question.type === "single_choice" && content.includes("[[select]]")) {
+    return content.replace(new RegExp(`\\b${questionNumber}\\s*(?=\\[\\[select\\]\\])`, "i"), "");
+  }
+
+  return content;
+}
+
+function getQuestionRangeForRows(
+  rows: SectionQuestionRow[],
+  fallbackStartIndex: number,
+): { start: number; end: number } | null {
+  if (!rows.length) return null;
+  const ranges = rows.map((row, index) =>
+    getQuestionNumberRange(row, getQuestionRowFallbackIndex(rows, index, fallbackStartIndex), rows),
+  );
+  return {
+    start: Math.min(...ranges.map((range) => range.start)),
+    end: Math.max(...ranges.map((range) => range.end)),
+  };
+}
+
+function formatQuestionRange(range: { start: number; end: number } | null): string {
+  if (!range) return "";
+  return range.start === range.end ? String(range.start) : `${range.start}–${range.end}`;
+}
+
 function isSingleChoiceAnswerCorrect(
   sq: SectionQuestionRow,
   siblings: SectionQuestionRow[],
@@ -384,13 +554,7 @@ function renderFillBlankInteractive(
           const blankVal = values[blankIdx] || "";
           const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
           return (
-            <span key={i} className="mx-1 inline-flex items-center gap-1.5 align-middle">
-              <span
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-foreground"
-                aria-hidden="true"
-              >
-                {questionNumber}
-              </span>
+            <span key={i} className="mx-1 inline-flex items-center align-middle">
               <input
                 type="text"
                 value={blankVal}
@@ -402,6 +566,7 @@ function renderFillBlankInteractive(
                   onChange(newVals.join("|||"));
                 }}
                 disabled={result !== null}
+                data-question-number={questionNumber}
                 className={cn(
                   "inline-block min-w-[80px] max-w-[180px] border-b-2 px-2 py-0.5 text-sm rounded-sm focus:outline-none",
                   result === null
@@ -496,6 +661,8 @@ interface QuestionCardProps {
 
 function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingRows = [] }: QuestionCardProps) {
   const q = sq.question;
+  const questionRange = getQuestionNumberRange(sq, globalIndex, siblingRows);
+  const displayContent = getQuestionDisplayContent(sq, questionRange.start);
   const answer = answers[sq.id];
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
   const isDropdownChoice = q.type === "single_choice" &&
@@ -562,14 +729,14 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
                 : correct ? "bg-green-500 text-white" : "bg-red-400 text-white"
               : "bg-primary text-primary-foreground"
           )}>
-            {globalIndex + 1}
+            {questionRange.start}
           </span>
           <div className="space-y-1">
             {q.title && <p className="text-xs font-semibold text-muted-foreground">{q.title}</p>}
             <div className="text-sm font-medium leading-relaxed">
               {isDropdownChoice
                 ? renderSingleChoiceDropdown(
-                    q.content,
+                    displayContent,
                     String(answer ?? ""),
                     singleChoiceOptions,
                     (value) => onAnswer(sq.id, value),
@@ -588,7 +755,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
                     fillBlankCorrectness,
                     q.options,
                   )
-                : q.content}
+                : displayContent}
             </div>
           </div>
         </div>
@@ -1017,9 +1184,12 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
       const partScores = currentSections.map((s, idx) => {
         let partEarned = 0;
         let partCorrect = 0;
-        s.questions.forEach(sq => {
+        let partTotal = 0;
+        s.questions.forEach((sq, rowIndex) => {
           const q = sq.question;
           const scoreVal = parseFloat(String(q.score)) || 0;
+          const rowFallbackIndex = getQuestionRowFallbackIndex(s.questions, rowIndex, sectionStartIndexes[idx] ?? 0);
+          partTotal += getQuestionSlotNumbers(sq, rowFallbackIndex, s.questions).length;
           const a = currentAnswers[sq.id];
           if (!a) return;
           let correct = false;
@@ -1029,7 +1199,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
           } else if (q.type === "fill_blank") {
             const earned = calcFillBlankEarned(q, a);
             partEarned += earned;
-            if (earned > 0) partCorrect++;
+            partCorrect += getFillBlankCorrectness(q, a).filter(Boolean).length;
             return;
           }
           if (correct) { partEarned += scoreVal; partCorrect++; }
@@ -1037,7 +1207,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
         return {
           partName: `Part ${idx + 1}: ${s.name}`,
           correct: partCorrect,
-          total: s.questions.length,
+          total: partTotal,
           score: partEarned,
         };
       });
@@ -1151,14 +1321,6 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
     setAnswers(prev => ({ ...prev, [sqId]: value }));
   }
 
-  function isAnswered(sq: SectionQuestionRow): boolean {
-    const a = answers[sq.id];
-    if (!a) return false;
-    if (Array.isArray(a)) return a.length > 0;
-    if (typeof a === "object") return Object.keys(a).length > 0;
-    return String(a).trim().length > 0;
-  }
-
   function scrollToQuestion(sqId: string) {
     questionRefs.current[sqId]?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -1167,10 +1329,17 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
   const sectionStartIndexes: number[] = [];
   sections.forEach(s => {
     sectionStartIndexes.push(globalQuestionIndex);
-    globalQuestionIndex += s.questions.length;
+    globalQuestionIndex += s.questions.reduce(
+      (count, row, index) =>
+        count + getQuestionSlotNumbers(row, globalQuestionIndex + count, s.questions).length,
+      0,
+    );
   });
   const activeStartIndex = sectionStartIndexes[activePartIdx] ?? 0;
   const activePart = sections[activePartIdx] ?? null;
+  const activePartQuestionRange = activePart
+    ? getQuestionRangeForRows(activePart.questions, activeStartIndex)
+    : null;
   const passageUrl = activePart?.readingPassageUrl || null;
   const passageName = activePart?.readingPassageName || null;
   const passageText = activePart?.readingPassageText?.trim() || "";
@@ -1179,8 +1348,11 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
   const hasPassage = !!passageUrl || !!passageText;
   const hasAudio = !!(audioUrl && audioName);
 
-  const answeredCount = allQuestions.filter(isAnswered).length;
-  const totalCount = allQuestions.length;
+  const answeredCount = allQuestions.reduce((count, sq) => count + getAnsweredSlotCount(sq, answers[sq.id]), 0);
+  const totalCount = allQuestions.reduce(
+    (count, sq, index) => count + getQuestionSlotNumbers(sq, index, allQuestions).length,
+    0,
+  );
 
   function calcScore() {
     let earned = 0;
@@ -1336,11 +1508,16 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nội dung bài thi</p>
                 {sections.length > 0 ? sections.map((s, i) => {
                   const meta = SECTION_TYPE_META[s.type] ?? SECTION_TYPE_META.reading;
+                  const sectionQuestionCount = s.questions.reduce(
+                    (count, row, index) =>
+                      count + getQuestionSlotNumbers(row, getQuestionRowFallbackIndex(s.questions, index, sectionStartIndexes[i] ?? 0), s.questions).length,
+                    0,
+                  );
                   return (
                     <div key={s.id} className="flex items-center gap-2 text-sm px-3 py-2 rounded-lg bg-muted/20">
                       <meta.icon className={cn("w-4 h-4", meta.color)} />
                       <span className="font-medium flex-1">Part {i + 1}: {s.name}</span>
-                      <span className="text-muted-foreground text-xs">{s.questions.length} câu</span>
+                      <span className="text-muted-foreground text-xs">{sectionQuestionCount} câu</span>
                     </div>
                   );
                 }) : (
@@ -1380,7 +1557,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                     </div>
                     {activePart.questions.length > 0 && (
                       <span className="text-xs text-muted-foreground ml-auto">
-                        Câu {activeStartIndex + 1}–{activeStartIndex + activePart.questions.length}
+                        Câu {formatQuestionRange(activePartQuestionRange)}
                       </span>
                     )}
                   </>
@@ -1426,7 +1603,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                           <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
                             <QuestionCard
                               sq={sq}
-                              globalIndex={activeStartIndex + idx}
+                                globalIndex={getQuestionRowFallbackIndex(activePart.questions, idx, activeStartIndex)}
                               answers={answers}
                               onAnswer={setAnswer}
                               showResult={false}
@@ -1451,7 +1628,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                         <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
                           <QuestionCard
                             sq={sq}
-                            globalIndex={activeStartIndex + idx}
+                            globalIndex={getQuestionRowFallbackIndex(activePart.questions, idx, activeStartIndex)}
                             answers={answers}
                             onAnswer={setAnswer}
                             showResult={false}
@@ -1530,17 +1707,34 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                       <span className="truncate">Part {sIdx + 1}: {section.name}</span>
                     </button>
                     <div className="flex flex-wrap gap-1 pl-1">
-                      {section.questions.map((sq, qi) => {
-                        const answered = isAnswered(sq);
+                      {section.questions.flatMap((sq, qi) => {
+                        const fallbackIndex = getQuestionRowFallbackIndex(section.questions, qi, startIdx);
+                        const questionNumbers = getQuestionSlotNumbers(sq, fallbackIndex, section.questions);
+                        return questionNumbers.map((questionNumber, slotIndex) => {
+                        const answered = isQuestionSlotAnswered(
+                          sq,
+                          questionNumber,
+                          answers[sq.id],
+                          fallbackIndex,
+                          section.questions,
+                        );
                         const isActivePart = sIdx === activePartIdx;
                         return (
                           <button
-                            key={sq.id}
+                            key={`${sq.id}-${questionNumber}`}
                             onClick={() => {
                               setActivePartIdx(sIdx);
-                              setTimeout(() => scrollToQuestion(sq.id), 50);
+                              setTimeout(() => {
+                                scrollToQuestion(sq.id);
+                                if (sq.question.type === "fill_blank") {
+                                  const input = document.querySelector<HTMLInputElement>(
+                                    `[data-question-number="${questionNumber}"]`,
+                                  );
+                                  input?.focus();
+                                }
+                              }, 50);
                             }}
-                            data-testid={`nav-q-${sIdx}-${qi}`}
+                            data-testid={`nav-q-${sIdx}-${qi}-${slotIndex}`}
                             className={cn(
                               "w-7 h-7 rounded-md text-[11px] font-semibold flex items-center justify-center transition-all border",
                               answered
@@ -1549,11 +1743,12 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                                   ? "bg-primary/10 text-primary border-primary/30"
                                   : "bg-background text-muted-foreground border-border hover:border-primary/30"
                             )}
-                            title={`Câu ${startIdx + qi + 1}${answered ? " (đã trả lời)" : ""}`}
+                            title={`Câu ${questionNumber}${answered ? " (đã trả lời)" : ""}`}
                           >
-                            {startIdx + qi + 1}
+                            {questionNumber}
                           </button>
                         );
+                        });
                       })}
                     </div>
                   </div>
@@ -1581,7 +1776,10 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
             const { earned, total } = calcScore();
             const passingScoreNum = parseFloat(String(exam.passingScore || "0"));
             const passed = passingScoreNum > 0 ? earned >= passingScoreNum : null;
-            const answeredCountFinal = allQuestions.filter(isAnswered).length;
+            const answeredCountFinal = allQuestions.reduce(
+              (count, sq) => count + getAnsweredSlotCount(sq, answers[sq.id]),
+              0,
+            );
             const canShowResult = !!readonlySubmission || !!(exam as any).showResult;
 
             let correctCount = 0;
@@ -1591,16 +1789,22 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               const q = sq.question;
               const a = answers[sq.id];
               if (q.type === "essay") { essayCount++; return; }
+              if (q.type === "fill_blank") {
+                const values = String(a ?? "").split("|||");
+                const correctness = getFillBlankCorrectness(q, a);
+                correctness.forEach((isBlankCorrect, index) => {
+                  if (!values[index]?.trim()) return;
+                  if (isBlankCorrect) correctCount++;
+                  else wrongCount++;
+                });
+                return;
+              }
               if (!a) return;
               let isCorrect = false;
               if (q.type === "single_choice") {
                 isCorrect = isSingleChoiceAnswerCorrect(sq, allQuestions, answers);
               } else if (q.type === "multiple_choice") {
                 isCorrect = multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || []);
-              } else if (q.type === "fill_blank") {
-                const correct = parseFillBlankAnswers(q.correctAnswer, q.options);
-                const given = ((a as string) || "").split("|||");
-                isCorrect = correct.every((c, i) => c.trim().toLowerCase() === (given[i] || "").trim().toLowerCase());
               } else if (q.type === "matching" && Array.isArray(q.options)) {
                 const matchAnswers = (a as Record<string, string>) || {};
                 isCorrect = (q.options as any[]).every((pair: any, oi: number) => {
@@ -1640,11 +1844,16 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
             function getAnswerKeyNode(sq: SectionQuestionRow, idx: number) {
               const q = sq.question;
+              const questionRange = getQuestionNumberRange(
+                sq,
+                idx,
+                activeResultSection?.questions ?? [],
+              );
               if (q.type === "matching" && Array.isArray(q.options)) {
                 const matchAnswers = ((answers[sq.id] as Record<string, string>) || {});
                 return (
                   <div key={sq.id} className="py-1 border-b border-border/40 last:border-0 space-y-1">
-                    <span className="text-xs text-muted-foreground font-semibold">{idx + 1}.</span>
+                    <span className="text-xs text-muted-foreground font-semibold">{formatQuestionRange(questionRange)}.</span>
                     {(q.options as any[]).map((pair: any, oi: number) => {
                       const rightOptions = (q.options as any[]).map((p: any) => p.right);
                       const correctRight = rightOptions[oi];
@@ -1794,7 +2003,11 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                                 {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
                                 <QuestionCard
                                   sq={sq}
-                                  globalIndex={activeResultStartIdx + qi}
+                                  globalIndex={getQuestionRowFallbackIndex(
+                                    activeResultSection.questions,
+                                    qi,
+                                    activeResultStartIdx,
+                                  )}
                                   answers={answers}
                                   onAnswer={() => {}}
                                   showResult={true}
@@ -1817,9 +2030,14 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                           const matchingNode = getAnswerKeyNode(sq, activeResultStartIdx + qi);
                           if (matchingNode) return matchingNode;
                           const label = getAnswerKeyLabel(sq);
+                          const questionRange = getQuestionNumberRange(
+                            sq,
+                            activeResultStartIdx + qi,
+                            activeResultSection.questions,
+                          );
                           return (
                             <div key={sq.id} className="flex items-start gap-2 py-1 border-b border-border/40 last:border-0">
-                              <span className="text-xs text-muted-foreground font-semibold shrink-0 w-5 pt-0.5">{activeResultStartIdx + qi + 1}</span>
+                              <span className="text-xs text-muted-foreground font-semibold shrink-0 min-w-5 pt-0.5">{formatQuestionRange(questionRange)}</span>
                               <span className={cn(
                                 "text-xs font-medium break-words leading-relaxed",
                                 label === "Tự luận"
