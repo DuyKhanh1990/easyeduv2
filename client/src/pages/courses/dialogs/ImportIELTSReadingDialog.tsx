@@ -243,9 +243,30 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         (count, question) => count + getIELTSQuestionSlotCount(question),
         0,
       );
-      return actual === expected
+      const countWarning = actual === expected
         ? []
         : [`Nhóm ${group.title} ở Part ${part.partNumber} có ${actual} ô trả lời, nhưng phạm vi yêu cầu ${expected}; cần kiểm tra trước khi lưu.`];
+      const fillBlankQuestions = group.questions.filter((question) => question.type === "fill_blank");
+      const allQuestionsAreFillBlank = fillBlankQuestions.length > 0 &&
+        fillBlankQuestions.length === group.questions.length;
+      const numericSlotIds = allQuestionsAreFillBlank
+        ? fillBlankQuestions.flatMap((question) =>
+            Array.isArray(question.options)
+              ? question.options.map((blank: any) => String(blank.id ?? "").trim())
+              : [],
+          )
+        : [];
+      const expectedSlotIds = Array.from({ length: expected }, (_, index) => String(range.start + index));
+      const hasOnlyNumericSlotIds = numericSlotIds.length > 0 &&
+        numericSlotIds.every((id) => /^\d+$/.test(id));
+      const idsMismatch = hasOnlyNumericSlotIds &&
+        (numericSlotIds.length !== expectedSlotIds.length ||
+          new Set(numericSlotIds).size !== expectedSlotIds.length ||
+          expectedSlotIds.some((id) => !numericSlotIds.includes(id)));
+      const idsWarning = idsMismatch
+        ? [`Số ô trong ${group.title} ở Part ${part.partNumber} không khớp phạm vi ${range.start}–${range.end}; cần kiểm tra trước khi lưu.`]
+        : [];
+      return [...countWarning, ...idsWarning];
     })),
     [parts],
   );
