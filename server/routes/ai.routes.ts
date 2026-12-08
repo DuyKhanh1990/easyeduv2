@@ -293,6 +293,16 @@ type NormalizedIELTSReadingPart = {
   }>;
 };
 
+function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
+  if (
+    (question.type === "fill_blank" || question.type === "matching") &&
+    Array.isArray(question.options)
+  ) {
+    return question.options.length;
+  }
+  return 1;
+}
+
 function normalizeIELTSReadingImport(raw: any): {
   parts: NormalizedIELTSReadingPart[];
   warnings: string[];
@@ -333,10 +343,10 @@ function normalizeIELTSReadingImport(raw: any): {
       const rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
       const questionRangeTitle = rawQuestions
         .map((question: any) => typeof question?.title === "string" ? question.title.trim() : "")
-        .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–-]\s*\d+\.?$/i.test(title));
+        .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–—-]\s*\d+\.?$/i.test(title));
       const groupTitle = typeof rawGroup?.title === "string" ? rawGroup.title.trim() : "";
       const rangeMatch = `${groupTitle}\n${questionRangeTitle ?? ""}`
-        .match(/(?:questions?|câu)\s*(\d+)\s*[–-]\s*(\d+)/i);
+        .match(/(?:questions?|câu)\s*(\d+)\s*[–—-]\s*(\d+)/i);
       const rangeTitle = rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const answerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
       const answerSlotEnd = rangeMatch ? Number(rangeMatch[2]) : null;
@@ -421,6 +431,19 @@ function normalizeIELTSReadingImport(raw: any): {
       }
       if (!questions.length) return [];
 
+      const answerSlotCount = questions.reduce(
+        (total, question) => total + getIELTSAnswerSlotCount(question),
+        0,
+      );
+      if (answerSlotStart !== null && answerSlotEnd !== null) {
+        const expectedSlotCount = answerSlotEnd - answerSlotStart + 1;
+        if (answerSlotCount !== expectedSlotCount) {
+          warnings.push(
+            `Nhóm ${rangeTitle} ở Part ${partNumber} có ${answerSlotCount} ô trả lời, nhưng phạm vi yêu cầu ${expectedSlotCount}; cần kiểm tra trước khi lưu.`,
+          );
+        }
+      }
+
       const sourcePageValue = Number(rawGroup?.sourcePage);
       const sourcePage = Number.isInteger(sourcePageValue) && sourcePageValue > 0
         ? sourcePageValue
@@ -446,7 +469,7 @@ function normalizeIELTSReadingImport(raw: any): {
         }
       }
 
-      questionCount += questions.length;
+      questionCount += answerSlotCount;
       return [{
         title: typeof rawGroup.title === "string" && rawGroup.title.trim() && rawGroup.title.trim().toLowerCase() !== "câu hỏi"
           ? rawGroup.title.trim().slice(0, 255)
@@ -524,15 +547,16 @@ const IELTS_READING_IMPORT_SYSTEM_PROMPT = `Bạn là trợ lý nhập một đ�
 
 Mục tiêu: tách đúng 3 phần READING PASSAGE 1, 2, 3; chép nguyên văn bài đọc; chia câu hỏi theo đúng từng nhóm hướng dẫn/tiêu đề; trích xuất từng câu theo đúng thứ tự và giữ nguyên câu chữ, số liệu, lựa chọn, chỉ dẫn.
 
-Chỉ dùng các type có sẵn: single_choice, multiple_choice, fill_blank, essay, matching.
+Trong IELTS Reading, chỉ dùng các type: single_choice, multiple_choice, fill_blank, matching; không dùng essay.
 - TRUE/FALSE/NOT GIVEN và câu chọn một đáp án: single_choice; tạo lựa chọn tương ứng, đúng theo đề.
-- Chọn nhiều đáp án: multiple_choice.
-- Điền từ / trả lời ngắn: fill_blank. Nếu nhiều số nằm trong cùng một đoạn/văn bản liên tục, tạo một câu fill_blank cho cả đoạn, giữ nguyên nội dung và đặt placeholder theo số thật như {23}, {24}; options có một mục cho mỗi chỗ trống với id đúng số câu và score=1. Tổng score của câu bằng tổng điểm các chỗ trống. Nếu các câu là những phát biểu riêng, tiếp tục tách mỗi câu thành một câu hỏi.
-- Matching có danh sách lựa chọn chung (ví dụ chọn A–H để hoàn thành từng câu): vẫn là single_choice cho từng số câu, đặt displayMode="dropdown" và dropdownLabelMode="id". Đưa danh sách A–H vào choiceBank của nhóm để hiện một lần; options của từng câu giữ cùng id/text để chấm tự động.
-- Với dạng điền câu bằng chữ cái từ answer bank, không biến "Questions 20–24", hướng dẫn, hay các mục A–H thành câu hỏi riêng hoặc tiêu đề câu. Tiêu đề nhóm là "Questions 20–24"; instructions chỉ chứa hướng dẫn; choiceBank chứa từng mục A–H.
-- Mỗi số câu có đúng một ô [[select]] trong content, đặt tại vị trí chỗ trống tương ứng. Nếu một dòng chứa nhiều số, tách thành các câu single_choice riêng và giữ phần câu dẫn phù hợp cho từng số; không để lại một số trống khác như thể đó là câu hỏi đang được trả lời.
-- Nếu mỗi câu chọn một chữ từ bank, đó là single_choice, không phải matching hoặc fill_blank. Không tự đoán đáp án đúng.
-- Matching: dùng matching khi đề yêu cầu nối hai cột với quan hệ cặp rõ ràng.
+- Chọn nhiều đáp án: multiple_choice. Nếu một câu yêu cầu hai đáp án nhưng có hai số/ô trả lời liên tiếp, cần tạo đúng hai ô trả lời riêng cho cả nhóm.
+- Điền từ / trả lời ngắn và hoàn thành sơ đồ: fill_blank. Nếu nhiều số nằm trong cùng một đoạn văn liên tục, tạo một câu fill_blank cho cả đoạn, giữ nguyên nội dung và đặt placeholder theo đúng số câu như {23}, {24}; options có một mục cho mỗi chỗ trống với id đúng số câu và score=1. Tổng score bằng tổng điểm các chỗ trống. Nếu các câu là các phát biểu hoặc câu hỏi độc lập, tạo một câu hỏi riêng cho mỗi số.
+- Matching thông tin/đoạn văn/người/đặc điểm mà mỗi số chọn một chữ từ danh sách chung (A–H, A–C...) là single_choice cho từng số, dùng displayMode="dropdown", dropdownLabelMode="id" và choiceBank của nhóm. Không dùng type matching cho dạng này vì mỗi số là một đáp án độc lập và chữ có thể được dùng lại.
+- Chỉ dùng type matching khi đề thực sự yêu cầu nối các cặp cố định giữa hai cột; options chứa từng cặp left/right.
+- Với dạng điền câu bằng chữ cái từ answer bank, không biến tiêu đề nhóm, hướng dẫn, hay danh sách A–H thành câu hỏi. Tiêu đề nhóm giữ khoảng số; instructions giữ hướng dẫn; choiceBank chứa danh sách đáp án dùng chung.
+- Mỗi số câu có đúng một ô [[select]] trong content, đặt tại vị trí chỗ trống tương ứng. Câu content chỉ chứa đoạn riêng cần thiết cho số đó; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều số và không ghi "(continued from Q...)".
+- Nếu một nhóm có hai ô đáp án được đánh số liên tiếp (ví dụ "Choose two" cho Questions 25–26), giữ câu dẫn và answer bank dùng chung; tạo đúng hai ô trả lời riêng, không gộp thành một đáp án nhiều chữ và không lặp câu dẫn trong nội dung từng ô.
+- Nếu nhóm có tiêu đề "Questions N–M", tổng số ô trả lời phải đúng M−N+1. Với fill_blank, mỗi placeholder {N} là một ô; với matching hai cột, mỗi cặp là một ô; với lựa chọn chữ cái, mỗi câu single_choice là một ô.
 - Không tự tạo câu hỏi mới, không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng.
 - Không suy đoán đáp án. Chỉ điền correctAnswer/answers khi đáp án được ghi rõ trong file (ví dụ có answer key); nếu không thì null hoặc mảng answers rỗng.
 - Chép passageText nguyên văn, gồm các đoạn và chữ cái đoạn A/B/C nếu có; không đưa câu hỏi vào passageText.
