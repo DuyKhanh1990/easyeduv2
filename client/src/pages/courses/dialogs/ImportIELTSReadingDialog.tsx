@@ -19,6 +19,7 @@ if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024;
 type IELTSSectionType = "reading" | "listening" | "writing";
+type VisualSourceMode = "pdf_page" | "upload_image";
 type RenderedPdfPage = { file: File; previewUrl: string };
 
 type IELTSQuestion = {
@@ -178,6 +179,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [activePartNumber, setActivePartNumber] = useState(1);
   const [file, setFile] = useState<File | null>(null);
   const [groupImages, setGroupImages] = useState<Record<string, File>>({});
+  const [groupImagePreviewUrls, setGroupImagePreviewUrls] = useState<Record<string, string>>({});
+  const [visualSourceModes, setVisualSourceModes] = useState<Record<string, VisualSourceMode>>({});
   const [partAudioFiles, setPartAudioFiles] = useState<Record<number, File>>({});
   const [renderedPdfPages, setRenderedPdfPages] = useState<Record<number, RenderedPdfPage>>({});
   const [pagePreviewErrors, setPagePreviewErrors] = useState<Record<number, string>>({});
@@ -202,12 +205,33 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const currentPartWritingSourceGroup = currentPart?.sectionType === "writing"
     ? currentPart.groups.find((group) => group.requiresVisualSupport) ?? null
     : null;
-  const currentPartWritingSourcePage = currentPartWritingSourceGroup?.sourcePage ?? null;
-  const currentPartWritingSourcePreview = currentPartWritingSourcePage
-    ? renderedPdfPages[currentPartWritingSourcePage]
+  const currentPartWritingSourceGroupIndex = currentPartWritingSourceGroup && currentPart
+    ? currentPart.groups.indexOf(currentPartWritingSourceGroup)
+    : -1;
+  const currentPartWritingSourceGroupKey = currentPart && currentPartWritingSourceGroupIndex >= 0
+    ? `${currentPart.partNumber}-${currentPartWritingSourceGroupIndex}`
+    : null;
+  const currentPartWritingSourceMode = currentPart && currentPartWritingSourceGroup && currentPartWritingSourceGroupKey
+    ? visualSourceModes[currentPartWritingSourceGroupKey]
+      ?? (groupImages[currentPartWritingSourceGroupKey]
+        ? "upload_image"
+        : currentPartWritingSourceGroup.sourcePage
+          ? "pdf_page"
+          : undefined)
     : undefined;
+  const currentPartWritingSourcePage = currentPartWritingSourceMode === "pdf_page"
+    ? currentPartWritingSourceGroup?.sourcePage ?? null
+    : null;
+  const currentPartWritingSourcePreviewUrl = currentPartWritingSourceMode === "upload_image" && currentPartWritingSourceGroupKey
+    ? groupImagePreviewUrls[currentPartWritingSourceGroupKey]
+    : currentPartWritingSourcePage
+      ? renderedPdfPages[currentPartWritingSourcePage]?.previewUrl
+      : undefined;
   const currentPartWritingSourceError = currentPartWritingSourcePage
     ? pagePreviewErrors[currentPartWritingSourcePage]
+    : undefined;
+  const currentPartWritingSourceImageName = currentPartWritingSourceMode === "upload_image" && currentPartWritingSourceGroupKey
+    ? groupImages[currentPartWritingSourceGroupKey]?.name
     : undefined;
   const slotValidationWarnings = useMemo(
     () => parts.flatMap((part) => part.groups.flatMap((group) => {
@@ -230,6 +254,19 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings, ...audioAttachmentWarnings])];
   const isDraft = examStatus === "draft";
   const getGroupImageKey = (partNumber: number, groupIndex: number) => `${partNumber}-${groupIndex}`;
+  function getGroupVisualSourceMode(partNumber: number, groupIndex: number, group: IELTSQuestionGroup): VisualSourceMode | null {
+    const key = getGroupImageKey(partNumber, groupIndex);
+    return visualSourceModes[key]
+      ?? (groupImages[key] ? "upload_image" : group.sourcePage ? "pdf_page" : null);
+  }
+
+  function chooseGroupVisualSource(partNumber: number, groupIndex: number, mode: VisualSourceMode) {
+    const key = getGroupImageKey(partNumber, groupIndex);
+    setVisualSourceModes((current) => ({ ...current, [key]: mode }));
+    updateGroup(partNumber, groupIndex, { requiresVisualSupport: true });
+    if (mode === "pdf_page") removeGroupImage(partNumber, groupIndex);
+  }
+
   const sectionTypeLabel = (type: IELTSSectionType) => ({
     reading: "Reading",
     listening: "Listening",
@@ -311,6 +348,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setActivePartNumber(1);
     setFile(null);
     setGroupImages({});
+    setVisualSourceModes({});
     setPartAudioFiles({});
     setParts([]);
     setWarnings([]);
@@ -318,6 +356,16 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setQuestionCount(0);
     setProviderUsed(null);
   }, [open]);
+
+  useEffect(() => {
+    const previews = Object.fromEntries(
+      Object.entries(groupImages).map(([key, image]) => [key, URL.createObjectURL(image)]),
+    );
+    setGroupImagePreviewUrls(previews);
+    return () => {
+      Object.values(previews).forEach((previewUrl) => URL.revokeObjectURL(previewUrl));
+    };
+  }, [groupImages]);
 
   useEffect(() => () => {
     pdfPreviewGenerationRef.current += 1;
@@ -330,6 +378,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
+    setVisualSourceModes({});
     setPartAudioFiles({});
     clearPdfPagePreviews();
     setParts([]);
@@ -381,6 +430,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setFile(nextFile);
     setParts([]);
     setGroupImages({});
+    setVisualSourceModes({});
     setPartAudioFiles({});
     clearPdfPagePreviews();
     setWarnings([]);
@@ -453,6 +503,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
+    setVisualSourceModes({});
     setPartAudioFiles({});
     clearPdfPagePreviews();
     setParts([]);
@@ -478,6 +529,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setGroupImages((current) => ({
       ...current,
       [getGroupImageKey(partNumber, groupIndex)]: selectedImage,
+    }));
+    setVisualSourceModes((current) => ({
+      ...current,
+      [getGroupImageKey(partNumber, groupIndex)]: "upload_image",
     }));
   }
 
@@ -543,6 +598,24 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       toast({ title: "Điểm mỗi câu phải là số lớn hơn 0.", variant: "destructive" });
       return;
     }
+    const missingVisualSource = parts.some((part) => part.groups.some((group, groupIndex) => {
+      if (!group.requiresVisualSupport) return false;
+      const key = getGroupImageKey(part.partNumber, groupIndex);
+      const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
+      return mode === "pdf_page"
+        ? !group.sourcePage
+        : mode === "upload_image"
+          ? !groupImages[key]
+          : true;
+    }));
+    if (missingVisualSource) {
+      toast({
+        title: "Chọn nguồn hình cho nhóm câu hỏi.",
+        description: "Với mỗi nhóm cần hình, hãy chọn Trang PDF hoặc Upload hình riêng.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -552,8 +625,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           !part.passageText.toLowerCase().startsWith(part.passageTitle.toLowerCase())
           ? `${part.passageTitle}${part.passageText ? `\n\n${part.passageText}` : ""}`
           : part.passageText,
-        groups: part.groups.map((group) => ({
+        groups: part.groups.map((group, groupIndex) => {
+          const sourceMode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
+          return {
           ...group,
+          sourcePage: sourceMode === "pdf_page" ? group.sourcePage : null,
           instructions: [
             group.instructions?.trim(),
             group.choiceBank?.length
@@ -578,17 +654,22 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 }))
               : question.options,
           })),
-        })),
+          };
+        }),
       }));
       const visualGroups = partsToSave.flatMap((part) => part.groups
         .map((group, groupIndex) => ({ part, group, groupIndex }))
         .filter(({ group }) => group.requiresVisualSupport));
       const fallbackVisualGroups = visualGroups.filter(({ part, groupIndex }) =>
-        !groupImages[getGroupImageKey(part.partNumber, groupIndex)],
+        getGroupVisualSourceMode(
+          part.partNumber,
+          groupIndex,
+          part.groups[groupIndex],
+        ) === "pdf_page",
       );
       const sourcePages = [...new Set(fallbackVisualGroups
         .map(({ group }) => group.sourcePage)
-        .filter((page): page is number => Number.isInteger(page) && page! > 0))];
+        .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0))];
       if (sourcePages.length > 6) {
         throw new Error("Đề có quá nhiều trang hình cần gắn. Hãy chia nhỏ file hoặc bỏ chọn một số nhóm hình.");
       }
@@ -608,10 +689,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         for (let groupIndex = 0; groupIndex < part.groups.length; groupIndex += 1) {
           const group = part.groups[groupIndex];
           if (!group.requiresVisualSupport) continue;
-          const selectedImage = groupImages[getGroupImageKey(part.partNumber, groupIndex)];
-          const imageUrl = selectedImage
+          const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
+          const selectedImage = mode === "upload_image"
+            ? groupImages[getGroupImageKey(part.partNumber, groupIndex)]
+            : undefined;
+          const imageUrl = mode === "upload_image" && selectedImage
             ? await uploadAttachment(selectedImage)
-            : group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
+            : mode === "pdf_page" && group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
           if (imageUrl) {
             if (part.sectionType === "writing" && !writingSourceImageByPart.has(part.partNumber)) {
               writingSourceImageByPart.set(part.partNumber, {
@@ -911,9 +995,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="text-xs font-medium">
                                     Ảnh nguồn Task {currentPartWritingSourceGroup.title.replace(/^Task\s*/i, "")}
-                                    {currentPartWritingSourcePage ? ` · trang ${currentPartWritingSourcePage}` : ""}
+                                    {currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage
+                                      ? ` · trang ${currentPartWritingSourcePage}`
+                                      : currentPartWritingSourceMode === "upload_image"
+                                        ? ` · ${currentPartWritingSourceImageName || "hình riêng"}`
+                                        : ""}
                                   </p>
-                                  {currentPartWritingSourcePage && (
+                                  {currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage && (
                                     <Button
                                       type="button"
                                       variant="outline"
@@ -929,20 +1017,24 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     </Button>
                                   )}
                                 </div>
-                                {currentPartWritingSourcePreview ? (
+                                {currentPartWritingSourcePreviewUrl ? (
                                   <img
-                                    src={currentPartWritingSourcePreview.previewUrl}
-                                    alt={`Trang PDF ${currentPartWritingSourcePage} có hình nguồn Writing`}
+                                    src={currentPartWritingSourcePreviewUrl}
+                                    alt={currentPartWritingSourceMode === "pdf_page"
+                                      ? `Trang PDF ${currentPartWritingSourcePage} có hình nguồn Writing`
+                                      : currentPartWritingSourceImageName || "Hình nguồn Writing"}
                                     className="max-h-72 w-full rounded border bg-white object-contain"
                                   />
                                 ) : currentPartWritingSourceError ? (
                                   <p className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">
                                     Không dựng được ảnh trang PDF: {currentPartWritingSourceError}. Hãy thử tạo lại hoặc chọn hình riêng ở nhóm câu hỏi.
                                   </p>
-                                ) : currentPartWritingSourcePage ? (
+                                ) : currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage ? (
                                   <p className="text-xs text-muted-foreground">Đang tạo ảnh xem trước từ trang PDF...</p>
+                                ) : currentPartWritingSourceMode === "upload_image" ? (
+                                  <p className="text-xs text-muted-foreground">Chọn hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
                                 ) : (
-                                  <p className="text-xs text-muted-foreground">Nhập số trang PDF hoặc chọn hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
+                                  <p className="text-xs text-muted-foreground">Chọn Trang PDF hoặc Upload hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
                                 )}
                               </div>
                             )}
@@ -965,6 +1057,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                           const firstQuestionNumber = getGroupFirstQuestionNumber(currentPart, groupIndex);
                           const groupImageKey = getGroupImageKey(currentPart.partNumber, groupIndex);
                           const groupImage = groupImages[groupImageKey];
+                          const visualSourceMode = getGroupVisualSourceMode(currentPart.partNumber, groupIndex, group);
                           return (
                           <div key={groupIndex} className="space-y-3 rounded-lg border bg-background p-3">
                             <div className="grid gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
@@ -993,83 +1086,125 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               <div className="flex items-center gap-2">
                                 <Checkbox
                                   checked={group.requiresVisualSupport}
-                                  onCheckedChange={(checked) => updateGroup(currentPart.partNumber, groupIndex, { requiresVisualSupport: checked === true })}
+                                  onCheckedChange={(checked) => {
+                                    const requiresVisualSupport = checked === true;
+                                    updateGroup(currentPart.partNumber, groupIndex, { requiresVisualSupport });
+                                    if (!requiresVisualSupport) {
+                                      setVisualSourceModes((current) => {
+                                        const next = { ...current };
+                                        delete next[groupImageKey];
+                                        return next;
+                                      });
+                                      removeGroupImage(currentPart.partNumber, groupIndex);
+                                    }
+                                  }}
                                 />
-                                <Label className="text-xs font-medium">Nhóm này cần hình hoặc sơ đồ từ PDF</Label>
+                                <Label className="text-xs font-medium">Nhóm này cần hình hoặc sơ đồ</Label>
                               </div>
                               {group.requiresVisualSupport && (
                                 <div className="flex flex-col gap-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Label className="shrink-0 text-xs">Trang PDF</Label>
-                                    <Input
-                                      type="number"
-                                      min={1}
-                                      max={pageCount || undefined}
-                                      value={group.sourcePage ?? ""}
-                                      onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
-                                        sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
-                                      })}
-                                      className="h-8 w-24"
-                                    />
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      className="h-8"
-                                      onClick={() => group.sourcePage && void renderPagePreview(group.sourcePage)}
-                                      disabled={!group.sourcePage || isBusy || previewingPageNumber === group.sourcePage}
-                                    >
-                                      {previewingPageNumber === group.sourcePage
-                                        ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                        : <Eye className="mr-1.5 h-3.5 w-3.5" />}
-                                      Xem trước
-                                    </Button>
-                                    <span className="text-xs text-muted-foreground">
-                                      {currentPart.sectionType === "writing"
-                                        ? "Hình nguồn của nhóm Writing đầu tiên sẽ hiển thị bên trái; hình ở nhóm sau gắn vào câu."
-                                        : "Ảnh trang PDF dùng khi chưa chọn hình riêng."}
-                                    </span>
+                                  <div className="flex flex-wrap items-center gap-4">
+                                    <label className="flex items-center gap-2 text-xs font-medium">
+                                      <Checkbox
+                                        checked={visualSourceMode === "pdf_page"}
+                                        onCheckedChange={(checked) => {
+                                          if (checked === true) chooseGroupVisualSource(currentPart.partNumber, groupIndex, "pdf_page");
+                                        }}
+                                        disabled={isBusy}
+                                      />
+                                      Trang PDF
+                                    </label>
+                                    <label className="flex items-center gap-2 text-xs font-medium">
+                                      <Checkbox
+                                        checked={visualSourceMode === "upload_image"}
+                                        onCheckedChange={(checked) => {
+                                          if (checked === true) chooseGroupVisualSource(currentPart.partNumber, groupIndex, "upload_image");
+                                        }}
+                                        disabled={isBusy}
+                                      />
+                                      Upload hình riêng
+                                    </label>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <input
-                                      ref={(element) => { groupImageInputRefs.current[groupImageKey] = element; }}
-                                      type="file"
-                                      accept="image/*"
-                                      className="hidden"
-                                      onChange={(event) => handleGroupImageInput(currentPart.partNumber, groupIndex, event)}
-                                      disabled={isBusy}
-                                    />
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      className="h-8"
-                                      onClick={() => groupImageInputRefs.current[groupImageKey]?.click()}
-                                      disabled={isBusy}
-                                    >
-                                      <ImagePlus className="mr-1.5 h-3.5 w-3.5" />
-                                      {groupImage ? "Thay hình riêng" : "Chọn hình riêng"}
-                                    </Button>
-                                    {groupImage && (
-                                      <>
-                                        <span className="max-w-full truncate text-xs text-muted-foreground sm:max-w-[240px]" title={groupImage.name}>
-                                          {groupImage.name}
-                                        </span>
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-8 px-2"
-                                          onClick={() => removeGroupImage(currentPart.partNumber, groupIndex)}
-                                          disabled={isBusy}
-                                          aria-label="Bỏ hình riêng, dùng ảnh trang PDF"
-                                        >
-                                          <X className="mr-1 h-3.5 w-3.5" />
-                                          Bỏ hình
-                                        </Button>
-                                      </>
-                                    )}
-                                  </div>
+                                  {visualSourceMode === "pdf_page" && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Label className="shrink-0 text-xs">Trang PDF</Label>
+                                      <Input
+                                        type="number"
+                                        min={1}
+                                        max={pageCount || undefined}
+                                        value={group.sourcePage ?? ""}
+                                        onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
+                                          sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
+                                        })}
+                                        className="h-8 w-24"
+                                      />
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-8"
+                                        onClick={() => group.sourcePage && void renderPagePreview(group.sourcePage)}
+                                        disabled={!group.sourcePage || isBusy || previewingPageNumber === group.sourcePage}
+                                      >
+                                        {previewingPageNumber === group.sourcePage
+                                          ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                          : <Eye className="mr-1.5 h-3.5 w-3.5" />}
+                                        Xem trước
+                                      </Button>
+                                      <span className="text-xs text-muted-foreground">
+                                        {currentPart.sectionType === "writing"
+                                          ? "Hình nguồn của nhóm Writing đầu tiên sẽ hiển thị bên trái; hình ở nhóm sau gắn vào câu."
+                                          : "Ảnh trang PDF được dùng làm hình của nhóm này."}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {visualSourceMode === "upload_image" && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <input
+                                        ref={(element) => { groupImageInputRefs.current[groupImageKey] = element; }}
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(event) => handleGroupImageInput(currentPart.partNumber, groupIndex, event)}
+                                        disabled={isBusy}
+                                      />
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-8"
+                                        onClick={() => groupImageInputRefs.current[groupImageKey]?.click()}
+                                        disabled={isBusy}
+                                      >
+                                        <ImagePlus className="mr-1.5 h-3.5 w-3.5" />
+                                        {groupImage ? "Thay hình riêng" : "Chọn hình"}
+                                      </Button>
+                                      {groupImage ? (
+                                        <>
+                                          <span className="max-w-full truncate text-xs text-muted-foreground sm:max-w-[240px]" title={groupImage.name}>
+                                            {groupImage.name}
+                                          </span>
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 px-2"
+                                            onClick={() => removeGroupImage(currentPart.partNumber, groupIndex)}
+                                            disabled={isBusy}
+                                            aria-label="Bỏ hình riêng"
+                                          >
+                                            <X className="mr-1 h-3.5 w-3.5" />
+                                            Bỏ hình
+                                          </Button>
+                                        </>
+                                      ) : (
+                                        <span className="text-xs text-muted-foreground">Tải lên hình sẽ thay cho nguồn Trang PDF.</span>
+                                      )}
+                                    </div>
+                                  )}
+                                  {!visualSourceMode && (
+                                    <p className="text-xs text-muted-foreground">Chọn một nguồn hình cho nhóm này.</p>
+                                  )}
                                 </div>
                               )}
                             </div>
