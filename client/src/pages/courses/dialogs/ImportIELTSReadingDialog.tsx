@@ -93,6 +93,15 @@ function normalizeDropdownMarkerContent(content: string): string {
   return content.replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, "[[select]]");
 }
 
+function normalizeChoiceLabel(value: unknown): string {
+  const normalized = String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ");
+  return normalized === "NOT GIVE" ? "NOT GIVEN" : normalized;
+}
+
 function getQuestionRangeFromTitle(title: string): { start: number; end: number } | null {
   const match = title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
   if (!match) return null;
@@ -422,6 +431,53 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           </DialogDescription>
         </DialogHeader>
 
+        {parts.length > 0 && activeTestTab === "reading" && (
+          <div className="sticky top-0 z-20 shrink-0 space-y-2 border-b bg-background px-5 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{file?.name}</Badge>
+                <Badge variant="outline">{parts.length} Part</Badge>
+                <Badge variant="outline">{questionCount} câu hỏi</Badge>
+                {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
+              </div>
+              <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
+                Chọn file khác
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => file && void analyzeFile(file)}
+                disabled={!file || isBusy}
+              >
+                Phân tích lại
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {parts.map((part) => {
+                const count = part.groups.reduce(
+                  (total, group) => total + group.questions.reduce(
+                    (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+                    0,
+                  ),
+                  0,
+                );
+                return (
+                  <Button
+                    key={part.partNumber}
+                    type="button"
+                    variant={activePartNumber === part.partNumber ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setActivePartNumber(part.partNumber)}
+                  >
+                    Part {part.partNumber} · {count} câu
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
           <Tabs value={activeTestTab} onValueChange={setActiveTestTab} className="flex min-h-full flex-col">
             <TabsList className="grid h-auto w-full shrink-0 grid-cols-4">
@@ -515,49 +571,6 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 </div>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col gap-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="secondary">{file?.name}</Badge>
-                      <Badge variant="outline">{parts.length} Part</Badge>
-                      <Badge variant="outline">{questionCount} câu hỏi</Badge>
-                      {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
-                    </div>
-                    <Button variant="outline" size="sm" onClick={removeFile} disabled={isBusy}>
-                      Chọn file khác
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => file && void analyzeFile(file)}
-                      disabled={!file || isBusy}
-                    >
-                      Phân tích lại
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {parts.map((part) => {
-                      const count = part.groups.reduce(
-                        (total, group) => total + group.questions.reduce(
-                          (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
-                          0,
-                        ),
-                        0,
-                      );
-                      return (
-                        <Button
-                          key={part.partNumber}
-                          type="button"
-                          variant={activePartNumber === part.partNumber ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => setActivePartNumber(part.partNumber)}
-                        >
-                          Part {part.partNumber} · {count} câu
-                        </Button>
-                      );
-                    })}
-                  </div>
-
                   {currentPart && (
                     <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                       <section className="flex min-h-0 flex-col gap-2">
@@ -749,7 +762,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   <div className="grid gap-2 sm:grid-cols-2">
                                     {question.options.map((option: any, optionIndex: number) => (
                                       <div key={optionIndex} className="flex items-center gap-2">
-                                        <Badge variant="secondary" className="w-8 justify-center">{option.id}</Badge>
+                                        {normalizeChoiceLabel(option.id) !== normalizeChoiceLabel(option.text) && (
+                                          <Badge variant="secondary" className="w-8 justify-center">{option.id}</Badge>
+                                        )}
                                         <Input
                                           value={option.text ?? ""}
                                           onChange={(event) => {
