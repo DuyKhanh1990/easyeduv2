@@ -160,12 +160,13 @@ function renderDropdownChoicePreview(content: string, options: any[], correctAns
       ))}
     </select>
   );
-  const parts = content.split(/(\[\[select\]\])/gi);
-  const hasInlineSelect = parts.some((part) => /^\[\[select\]\]$/i.test(part));
+  const parts = content.split(/(\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
+  const isSelectToken = (part: string) => /^\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]$/i.test(part);
+  const hasInlineSelect = parts.some(isSelectToken);
   return (
     <span className="whitespace-pre-wrap">
       {parts.map((part, index) =>
-        /^\[\[select\]\]$/i.test(part)
+        isSelectToken(part)
           ? <span key={index}>{select}</span>
           : <span key={index}>{part}</span>
       )}
