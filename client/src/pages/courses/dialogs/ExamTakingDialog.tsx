@@ -578,6 +578,11 @@ function renderFillBlankInteractive(
           const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
           return (
             <span key={i} className="mx-1 inline-flex items-center align-middle">
+              {questionNumbers.length > 1 && (
+                <span className="mr-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                  {questionNumber}
+                </span>
+              )}
               <input
                 type="text"
                 value={blankVal}
@@ -685,6 +690,7 @@ interface QuestionCardProps {
 function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingRows = [] }: QuestionCardProps) {
   const q = sq.question;
   const questionRange = getQuestionNumberRange(sq, globalIndex, siblingRows);
+  const questionSlotNumbers = getQuestionSlotNumbers(sq, globalIndex, siblingRows);
   const displayContent = getQuestionDisplayContent(sq, questionRange.start);
   const answer = answers[sq.id];
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
@@ -749,13 +755,15 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2">
           <span className={cn(
-            "shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold",
+            "shrink-0 min-h-7 min-w-7 rounded-full px-1 flex items-center justify-center text-xs font-bold",
             showResult
               ? isPending ? "bg-yellow-400 text-white"
                 : correct ? "bg-green-500 text-white" : "bg-red-400 text-white"
               : "bg-primary text-primary-foreground"
           )}>
-            {questionRange.start}
+            {questionSlotNumbers.length > 1
+              ? `${questionRange.start}–${questionRange.end}`
+              : questionRange.start}
           </span>
           <div className="space-y-1">
             {q.title && <p className="text-xs font-semibold text-muted-foreground">{q.title}</p>}
@@ -780,7 +788,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
                     v => onAnswer(sq.id, v),
                     fillBlankCorrectness,
                     q.options,
-                    getQuestionSlotNumbers(sq, globalIndex, siblingRows),
+                    questionSlotNumbers,
                   )
                 : displayContent}
             </div>
