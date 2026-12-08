@@ -686,9 +686,18 @@ interface QuestionCardProps {
   onAnswer: (sqId: string, value: string | string[] | Record<string, string>) => void;
   showResult: boolean;
   siblingRows?: SectionQuestionRow[];
+  answerOnly?: boolean;
 }
 
-function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingRows = [] }: QuestionCardProps) {
+function QuestionCard({
+  sq,
+  globalIndex,
+  answers,
+  onAnswer,
+  showResult,
+  siblingRows = [],
+  answerOnly = false,
+}: QuestionCardProps) {
   const q = sq.question;
   const questionRange = getQuestionNumberRange(sq, globalIndex, siblingRows);
   const questionSlotNumbers = getQuestionSlotNumbers(sq, globalIndex, siblingRows);
@@ -742,18 +751,19 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
   return (
     <div
       className={cn(
-        "p-5 space-y-4 transition-all",
-        showResult
+        answerOnly ? "p-0 space-y-2" : "p-5 space-y-4",
+        answerOnly ? "" : "transition-all",
+        !answerOnly && showResult
           ? isPending
             ? "border rounded-xl border-yellow-300 bg-yellow-50/50 dark:bg-yellow-950/20"
             : correct
             ? "border rounded-xl border-green-400 bg-green-50/50 dark:bg-green-950/20"
             : "border rounded-xl border-red-300 bg-red-50/50 dark:bg-red-950/20"
-          : "bg-transparent"
+          : !answerOnly ? "bg-transparent" : ""
       )}
       data-testid={`question-card-${sq.id}`}
     >
-      <div className="flex items-start justify-between gap-3">
+      {!answerOnly && <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2">
           <span className={cn(
             "shrink-0 min-h-7 min-w-7 rounded-full px-1 flex items-center justify-center text-xs font-bold",
@@ -805,12 +815,12 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
           )}
           <span className="text-xs font-semibold text-muted-foreground">{q.score}đ</span>
         </div>
-      </div>
+      </div>}
 
-      {q.mediaImageUrl && (
+      {!answerOnly && q.mediaImageUrl && (
         <img src={q.mediaImageUrl} alt="question media" className="max-h-[32rem] max-w-full rounded-lg object-contain border" />
       )}
-      {q.mediaAudioUrl && (
+      {!answerOnly && q.mediaAudioUrl && (
         <div className="bg-slate-800 rounded-lg px-3 py-2">
           <InlineAudioPlayer url={q.mediaAudioUrl} name="Audio câu hỏi" />
         </div>
@@ -906,14 +916,17 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
       )}
 
       {(q.type === "essay") && (
-        <div className="pl-9">
+        <div className={answerOnly ? "space-y-1" : "pl-9"}>
           <textarea
             value={(answer as string) || ""}
             onChange={e => !showResult && onAnswer(sq.id, e.target.value)}
             disabled={showResult}
             placeholder="Nhập câu trả lời của bạn..."
-            rows={5}
-            className="w-full rounded-lg border border-border bg-background text-sm p-3 focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none disabled:opacity-70"
+            rows={answerOnly ? 18 : 5}
+            className={cn(
+              "w-full rounded-lg border border-border bg-background text-sm p-3 focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-70",
+              answerOnly ? "min-h-[50vh] resize-y" : "resize-none",
+            )}
             data-testid={`essay-input-${sq.id}`}
           />
           {(() => {
@@ -1382,6 +1395,24 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
   const audioUrl = activePart?.sessionAudioUrl || null;
   const audioName = activePart?.sessionAudioName || null;
   const hasPassage = !!passageUrl || !!passageText;
+  const isWritingPart = activePart?.type === "writing";
+  const hasLeftPanel = hasPassage || isWritingPart;
+  const writingPromptGroups = isWritingPart && activePart
+    ? [...new Map(activePart.questions
+        .map((row) => row.questionGroupBefore)
+        .filter((group): group is ExamQuestionGroup => Boolean(group))
+        .map((group) => [group.id, group] as const)).values()]
+    : [];
+  const normalizedPassageText = passageText.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+  const writingPromptTexts = isWritingPart && activePart
+    ? activePart.questions
+        .filter((row) => row.question.type === "essay")
+        .map((row) => row.question.content.trim())
+        .filter((content) => {
+          const normalizedContent = content.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+          return normalizedContent && !normalizedPassageText.includes(normalizedContent);
+        })
+    : [];
   const hasAudio = !!(audioUrl && audioName);
 
   const answeredCount = allQuestions.reduce((count, sq) => count + getAnsweredSlotCount(sq, answers[sq.id]), 0);
@@ -1603,10 +1634,43 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
             {/* Content area */}
             <div className="flex flex-1 min-h-0 overflow-hidden" ref={splitContainerRef}>
-              {hasPassage ? (
+              {hasLeftPanel ? (
                 <>
                   <div className="flex flex-col overflow-hidden" style={{ width: `${splitPos}%` }}>
                     <div className="flex h-full min-h-0 flex-col">
+                      {isWritingPart ? (
+                        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+                          {writingPromptGroups.map((group) => (
+                            <QuestionGroupHeading key={group.id} group={group} />
+                          ))}
+                          {passageText && (
+                            <div
+                              className="text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
+                              data-testid="exam-writing-source-text"
+                            >
+                              {passageText}
+                            </div>
+                          )}
+                          {writingPromptTexts.map((prompt, index) => (
+                            <div
+                              key={`${activePart?.id}-writing-prompt-${index}`}
+                              className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-4 text-sm leading-7 text-foreground"
+                              data-testid={`exam-writing-prompt-${index}`}
+                            >
+                              {prompt}
+                            </div>
+                          ))}
+                          {passageUrl && (
+                            <div className="h-[45vh] min-h-[240px] overflow-hidden rounded-lg border">
+                              <PassageViewer url={passageUrl} name={passageName} />
+                            </div>
+                          )}
+                          {!passageText && writingPromptTexts.length === 0 && !passageUrl && (
+                            <p className="text-sm text-muted-foreground">Chưa có đề bài hoặc tư liệu nguồn cho phần này.</p>
+                          )}
+                        </div>
+                      ) : (
+                        <>
                       {passageText && (
                         <div
                           className={`${passageUrl ? "max-h-[50%] border-b" : "flex-1"} overflow-y-auto p-5 text-sm leading-7 text-foreground whitespace-pre-wrap break-words`}
@@ -1619,6 +1683,8 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                         <div className="min-h-0 flex-1 overflow-hidden">
                           <PassageViewer url={passageUrl} name={passageName} />
                         </div>
+                      )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1640,15 +1706,16 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                     <div className="flex-1 overflow-y-auto p-5 space-y-4">
                       {(activePart?.questions || []).map((sq, idx) => (
                         <div key={sq.id} className="space-y-3">
-                          {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
+                          {!isWritingPart && sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
                           <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
                             <QuestionCard
                               sq={sq}
-                                globalIndex={getQuestionRowFallbackIndex(activePart.questions, idx, activeStartIndex)}
+                              globalIndex={getQuestionRowFallbackIndex(activePart.questions, idx, activeStartIndex)}
                               answers={answers}
                               onAnswer={setAnswer}
                               showResult={false}
                               siblingRows={activePart?.questions ?? []}
+                              answerOnly={isWritingPart}
                             />
                           </div>
                         </div>
@@ -1665,7 +1732,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                   ) : (
                     activePart.questions.map((sq, idx) => (
                       <div key={sq.id} className="space-y-3">
-                        {sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
+                        {!isWritingPart && sq.questionGroupBefore && <QuestionGroupHeading group={sq.questionGroupBefore} />}
                         <div ref={el => { questionRefs.current[sq.id] = el; }} className="scroll-mt-4">
                           <QuestionCard
                             sq={sq}
@@ -1674,6 +1741,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                             onAnswer={setAnswer}
                             showResult={false}
                             siblingRows={activePart?.questions ?? []}
+                            answerOnly={isWritingPart}
                           />
                         </div>
                       </div>
