@@ -256,13 +256,23 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               : [],
           )
         : [];
+      const contentSlotIds = allQuestionsAreFillBlank
+        ? fillBlankQuestions.flatMap((question) =>
+            [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1]),
+          )
+        : [];
       const expectedSlotIds = Array.from({ length: expected }, (_, index) => String(range.start + index));
       const hasOnlyNumericSlotIds = numericSlotIds.length > 0 &&
         numericSlotIds.every((id) => /^\d+$/.test(id));
-      const idsMismatch = hasOnlyNumericSlotIds &&
+      const optionIdsMismatch = hasOnlyNumericSlotIds &&
         (numericSlotIds.length !== expectedSlotIds.length ||
           new Set(numericSlotIds).size !== expectedSlotIds.length ||
           expectedSlotIds.some((id) => !numericSlotIds.includes(id)));
+      const contentIdsMismatch = contentSlotIds.length > 0 &&
+        (contentSlotIds.length !== expectedSlotIds.length ||
+          new Set(contentSlotIds).size !== expectedSlotIds.length ||
+          expectedSlotIds.some((id) => !contentSlotIds.includes(id)));
+      const idsMismatch = optionIdsMismatch || contentIdsMismatch;
       const idsWarning = idsMismatch
         ? [`Số ô trong ${group.title} ở Part ${part.partNumber} không khớp phạm vi ${range.start}–${range.end}; cần kiểm tra trước khi lưu.`]
         : [];

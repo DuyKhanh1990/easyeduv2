@@ -7,6 +7,8 @@ For IELTS Reading, prefer `single_choice`, `multiple_choice`, `fill_blank`, and 
 
 For every IELTS type, transcribe prompts and instructions exactly as printed and keep them attached to their own Task. Never add standard IELTS wording or reuse directions from a nearby task; leave missing instructions blank.
 
-**Why:** The user wants the common IELTS question formats recognized consistently, with correct numbering and no repeated content that forces repeated edits.
+Keep one shared file-upload entry for users, but route clearly identified Reading-only PDFs through a Reading-specific extraction prompt. Mixed or ambiguous documents should remain on the general prompt. For diagram groups, validate both the slot count and numeric slot IDs against the printed question range; if either is inconsistent, show a review warning and block saving.
 
-**How to apply:** When adjusting IELTS PDF import prompts or rendering, preserve one answer slot per printed number and keep source wording/task boundaries intact. Count each fill-blank placeholder and each true matching pair as an answer slot; never let a group card's first badge stand in for the labels on all its inputs.
+**Why:** The user wants the convenience of one upload area but confirmed Reading needs specialized processing after AI mixed up diagram answer numbers. A prompt split alone cannot make unreadable visual labels reliable, so invalid ranges must never save as if correct.
+
+**How to apply:** When adjusting IELTS PDF import prompts or rendering, preserve one answer slot per printed number and keep source wording/task boundaries intact. Count each fill-blank placeholder and each true matching pair as an answer slot; validate numbered diagram slots as well as counts, and do not ask users to choose a file type when the document is clear.

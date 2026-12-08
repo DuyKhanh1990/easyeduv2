@@ -619,16 +619,24 @@ function normalizeIELTSImport(raw: any): {
               ? question.options.map((blank: any) => String(blank.id ?? "").trim())
               : [],
           );
+          const contentIds = questions.flatMap((question) =>
+            [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1]),
+          );
           const expectedIds = Array.from(
             { length: expectedSlotCount },
             (_, index) => String(answerSlotStart + index),
           );
           const hasOnlyNumericIds = actualIds.every((id) => /^\d+$/.test(id));
+          const contentIdsMismatch = contentIds.length > 0 &&
+            (contentIds.length !== expectedIds.length ||
+              new Set(contentIds).size !== expectedIds.length ||
+              expectedIds.some((id) => !contentIds.includes(id)));
           if (
-            hasOnlyNumericIds &&
-            (actualIds.length !== expectedIds.length ||
-              new Set(actualIds).size !== expectedIds.length ||
-              expectedIds.some((id) => !actualIds.includes(id)))
+            (hasOnlyNumericIds &&
+              (actualIds.length !== expectedIds.length ||
+                new Set(actualIds).size !== expectedIds.length ||
+                expectedIds.some((id) => !actualIds.includes(id)))) ||
+            contentIdsMismatch
           ) {
             warnings.push(
               `Các số ô trả lời trong ${rangeTitle} ở Part ${partNumber} không khớp phạm vi câu hỏi; cần kiểm tra trước khi lưu.`,
