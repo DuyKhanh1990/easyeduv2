@@ -78,16 +78,8 @@ function getFillBlankQuestionNumbers(sq: SectionQuestionRow, fallbackIndex: numb
   const options = Array.isArray(sq.question.options) ? sq.question.options : [];
   if (!options.length) return [];
 
-  const groupRange = getQuestionGroupRange(sq);
-  if (groupRange) {
-    return Array.from(
-      { length: Math.min(options.length, groupRange.end - groupRange.start + 1) },
-      (_, index) => groupRange.start + index,
-    );
-  }
-
-  const contentNumbers = [...sq.question.content.matchAll(/\{(\d+)\}/g)]
-    .map((match) => Number(match[1]))
+  const contentNumbers = [...sq.question.content.matchAll(/\{(\d+)\}|\[\[\s*select\s*:\s*(\d+)\s*\]\]/gi)]
+    .map((match) => Number(match[1] ?? match[2]))
     .filter((number) => Number.isInteger(number) && number > 0);
   if (
     contentNumbers.length === options.length &&
@@ -96,9 +88,26 @@ function getFillBlankQuestionNumbers(sq: SectionQuestionRow, fallbackIndex: numb
     return [...new Set(contentNumbers)].sort((a, b) => a - b);
   }
 
+  const groupRange = getQuestionGroupRange(sq);
   const optionNumbers = options
     .map((blank: any) => Number(blank?.id))
     .filter((number: number) => Number.isInteger(number) && number > 0);
+  if (
+    groupRange &&
+    options.length === 1 &&
+    optionNumbers.length === 1 &&
+    optionNumbers[0] >= groupRange.start &&
+    optionNumbers[0] <= groupRange.end
+  ) {
+    return optionNumbers;
+  }
+  if (groupRange) {
+    return Array.from(
+      { length: Math.min(options.length, groupRange.end - groupRange.start + 1) },
+      (_, index) => groupRange.start + index,
+    );
+  }
+
   if (optionNumbers.length) {
     const sorted = [...new Set(optionNumbers)].sort((a, b) => a - b);
     const isLocalSequence = sorted.length === options.length &&
@@ -141,10 +150,12 @@ function getQuestionNumberRange(
     return { start: number, end: number };
   }
 
-  if (question.type === "single_choice" && question.content.includes("[[select]]")) {
-    const inlineNumber = question.content.match(/\b(\d{1,3})\s*\[\[select\]\]/i);
-    if (inlineNumber) {
-      const number = Number(inlineNumber[1]);
+  if (question.type === "single_choice" && /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(question.content)) {
+    const inlineNumber = question.content.match(/\b(\d{1,3})\s*(?=\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/i);
+    const markerNumber = question.content.match(/\[\[\s*select\s*:\s*(\d+)\s*\]\]/i);
+    const numberValue = inlineNumber?.[1] ?? markerNumber?.[1];
+    if (numberValue) {
+      const number = Number(numberValue);
       return { start: number, end: number };
     }
   }
@@ -209,8 +220,11 @@ function getQuestionDisplayContent(sq: SectionQuestionRow, questionNumber: numbe
     return content.slice(leadingNumber[0].length);
   }
 
-  if (sq.question.type === "single_choice" && content.includes("[[select]]")) {
-    return content.replace(new RegExp(`\\b${questionNumber}\\s*(?=\\[\\[select\\]\\])`, "i"), "");
+  if (sq.question.type === "single_choice" && /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(content)) {
+    return content.replace(
+      new RegExp(`\\b${questionNumber}\\s*(?=\\[\\[\\s*select(?:\\s*:\\s*${questionNumber})?\\s*\\]\\])`, "i"),
+      "",
+    );
   }
 
   return content;
@@ -533,9 +547,12 @@ function renderFillBlankInteractive(
   onChange: (v: string) => void,
   blankCorrectness?: boolean[],
   blankOptions?: unknown,
+  questionNumbers: number[] = [],
 ) {
-  const parts = content.split(/(\{\d+\})/g);
-  const inputs = parts.filter(p => /^\{\d+\}$/.test(p));
+  const parts = content.split(/(\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
+  const isBlankToken = (part: string) =>
+    /^\{\d+\}$/.test(part) || /^\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]$/i.test(part);
+  const inputs = parts.filter(isBlankToken);
   const optionIds = Array.isArray(blankOptions)
     ? [...blankOptions]
         .filter((blank: any) => blank && typeof blank === "object")
@@ -544,13 +561,19 @@ function renderFillBlankInteractive(
     : [];
   const blankIndexById = new Map(optionIds.map((id, index) => [id, index]));
   const values = value ? value.split("|||") : [];
+  let nextBlankIndex = 0;
 
   return (
     <span className="leading-loose">
       {parts.map((part, i) => {
-        if (/^\{\d+\}$/.test(part)) {
-          const questionNumber = part.slice(1, -1);
-          const blankIdx = blankIndexById.get(questionNumber) ?? inputs.indexOf(part);
+        if (isBlankToken(part)) {
+          const tokenIndex = nextBlankIndex++;
+          const explicitNumber = part.match(/^\{(\d+)\}$/)?.[1]
+            ?? part.match(/^\[\[\s*select\s*:\s*(\d+)\s*\]\]$/i)?.[1];
+          const explicitIndex = explicitNumber ? blankIndexById.get(explicitNumber) : undefined;
+          const blankIdx = explicitIndex ?? tokenIndex;
+          const questionNumber = questionNumbers[blankIdx] ??
+            (Number(explicitNumber || optionIds[blankIdx]) || blankIdx + 1);
           const blankVal = values[blankIdx] || "";
           const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
           return (
@@ -667,7 +690,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
   const isDropdownChoice = q.type === "single_choice" &&
     (
-      q.content.includes("[[select]]") ||
+      /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(q.content) ||
       singleChoiceOptions.some((option: any) => option?.displayMode === "dropdown")
     );
   const exclusiveChoiceSetId = getExclusiveChoiceSetId(q);
@@ -757,6 +780,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
                     v => onAnswer(sq.id, v),
                     fillBlankCorrectness,
                     q.options,
+                    getQuestionSlotNumbers(sq, globalIndex, siblingRows),
                   )
                 : displayContent}
             </div>

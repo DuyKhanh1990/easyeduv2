@@ -82,6 +82,34 @@ function getQuestionTypeLabel(type: string) {
   } as Record<string, string>)[type] ?? type;
 }
 
+function getIELTSQuestionSlotCount(question: IELTSQuestion): number {
+  if ((question.type === "fill_blank" || question.type === "matching") && Array.isArray(question.options)) {
+    return question.options.length;
+  }
+  return 1;
+}
+
+function getQuestionRangeFromTitle(title: string): { start: number; end: number } | null {
+  const match = title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  return start > 0 && end >= start ? { start, end } : null;
+}
+
+function getGroupFirstQuestionNumber(part: IELTSPart, groupIndex: number): number {
+  const currentRange = getQuestionRangeFromTitle(part.groups[groupIndex]?.title ?? "");
+  if (currentRange) return currentRange.start;
+
+  const partStartNumber = [1, 14, 27][part.partNumber - 1];
+  return part.groups.slice(0, groupIndex).reduce((nextNumber, group) => {
+    const previousRange = getQuestionRangeFromTitle(group.title);
+    return previousRange
+      ? previousRange.end + 1
+      : nextNumber + group.questions.reduce((count, question) => count + getIELTSQuestionSlotCount(question), 0);
+  }, partStartNumber);
+}
+
 async function renderPdfPage(file: File, pageNumber: number): Promise<File> {
   const pdfDocument = await pdfjsLib.getDocument({
     data: new Uint8Array(await file.arrayBuffer()),
@@ -470,7 +498,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
                   <div className="flex flex-wrap gap-2">
                     {parts.map((part) => {
-                      const count = part.groups.reduce((total, group) => total + group.questions.length, 0);
+                      const count = part.groups.reduce(
+                        (total, group) => total + group.questions.reduce(
+                          (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+                          0,
+                        ),
+                        0,
+                      );
                       return (
                         <Button
                           key={part.partNumber}
@@ -513,9 +547,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <section className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
                         <h3 className="text-sm font-semibold">Nhóm và câu hỏi</h3>
                         {currentPart.groups.map((group, groupIndex) => {
-                          const firstQuestionNumber = currentPart.groups
-                            .slice(0, groupIndex)
-                            .reduce((count, previousGroup) => count + previousGroup.questions.length, 0) + 1;
+                          const firstQuestionNumber = getGroupFirstQuestionNumber(currentPart, groupIndex);
                           return (
                           <div key={groupIndex} className="space-y-3 rounded-lg border bg-background p-3">
                             <div className="grid gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
@@ -590,13 +622,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               </div>
                             )}
 
-                            {group.questions.map((question, questionIndex) => (
+                            {group.questions.map((question, questionIndex) => {
+                              const questionStartNumber = firstQuestionNumber + group.questions
+                                .slice(0, questionIndex)
+                                .reduce((count, previous) => count + getIELTSQuestionSlotCount(previous), 0);
+                              const questionSlotCount = getIELTSQuestionSlotCount(question);
+                              const questionNumberLabel = questionSlotCount > 1
+                                ? `${questionStartNumber}–${questionStartNumber + questionSlotCount - 1}`
+                                : String(questionStartNumber);
+                              return (
                               <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/10 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
                                     <Badge variant="outline">{getQuestionTypeLabel(question.type)}</Badge>
                                     <span className="text-xs text-muted-foreground">
-                                      Câu {firstQuestionNumber + questionIndex}
+                                      Câu {questionNumberLabel}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-2">
@@ -646,7 +686,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
                                 {question.exclusiveChoiceSetId ? (
                                   <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
-                                    Ô trả lời {firstQuestionNumber + questionIndex} — câu dẫn dùng chung nằm trong hướng dẫn nhóm.
+                                    Ô trả lời {questionNumberLabel} — câu dẫn dùng chung nằm trong hướng dẫn nhóm.
                                   </div>
                                 ) : (
                                   <Textarea
@@ -746,7 +786,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                           );
                         })}

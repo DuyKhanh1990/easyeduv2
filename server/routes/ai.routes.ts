@@ -168,7 +168,7 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
     const type = typeof raw.type === "string" && IMPORT_QUESTION_TYPES.has(raw.type)
       ? raw.type
       : "";
-    const content = typeof raw.content === "string" ? raw.content.trim().slice(0, 30_000) : "";
+    let content = typeof raw.content === "string" ? raw.content.trim().slice(0, 30_000) : "";
     if (!type || !content) return [];
 
     const scoreValue = Number(raw.score);
@@ -209,6 +209,12 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
           }];
         })
         : [];
+      let markerIndex = 0;
+      content = content.replace(/\[\[\s*select(?:\s*:\s*(\d+)\s*)?\]\]/gi, (_marker: string, explicitId: string | undefined) => {
+        const blankId = explicitId || options[markerIndex]?.id || markerIndex + 1;
+        markerIndex += 1;
+        return `{${blankId}}`;
+      });
       if (!options.length || options.some((blank: any) => !blank.answers.length)) {
         reviewNotes.push("Kiểm tra vị trí chỗ trống và các đáp án được chấp nhận.");
       }
