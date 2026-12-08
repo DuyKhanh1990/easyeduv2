@@ -12,6 +12,36 @@ export const STUDENT_UPLOAD_HEADERS = [
   ...STUDENT_EXPORT_HEADERS.slice(5),
 ];
 
+const STUDENT_PHONE_HEADERS = new Set([
+  "sđt",
+  "sđt ph 1",
+  "sđt ph 2",
+  "sđt ph 3",
+]);
+
+export function isStudentPhoneHeader(value: unknown): boolean {
+  return STUDENT_PHONE_HEADERS.has(String(value ?? "").trim().toLocaleLowerCase("vi"));
+}
+
+export function normalizeStudentImportPhone(value: unknown, numberFormat?: string): string {
+  if (value === null || value === undefined || value === "") return "";
+
+  let phone = String(value).trim();
+  if (!phone) return "";
+
+  if (typeof value === "number" && Number.isInteger(value) && /^0+$/.test(numberFormat ?? "")) {
+    phone = String(value).padStart(numberFormat!.length, "0");
+  }
+
+  const compact = phone.replace(/[\s().-]/g, "");
+  if (/^\+84\d{9}$/.test(compact)) return `0${compact.slice(3)}`;
+  if (/^84\d{9}$/.test(compact)) return `0${compact.slice(2)}`;
+  if (/^\d{9}$/.test(compact)) return `0${compact}`;
+  if (/^0\d{9,10}$/.test(compact)) return compact;
+
+  return phone;
+}
+
 const normalizeHeader = (header: unknown) =>
   String(header ?? "").trim().toLocaleLowerCase();
 

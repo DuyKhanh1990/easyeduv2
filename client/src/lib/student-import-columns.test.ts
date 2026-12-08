@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   mapStudentImportRows,
   matchStudentImportLocation,
+  normalizeStudentImportPhone,
   resolveStudentImportCredentials,
   STUDENT_EXPORT_HEADERS,
   STUDENT_UPLOAD_HEADERS,
@@ -100,6 +101,29 @@ describe("student Excel upload column mapping", () => {
       username: "HV-02",
       password: "new-pass-123",
     });
+  });
+});
+
+describe("student phone import normalization", () => {
+  it("keeps an existing Vietnamese leading zero", () => {
+    expect(normalizeStudentImportPhone("0326234024")).toBe("0326234024");
+  });
+
+  it("converts a Vietnamese +84 number to the domestic 0 prefix", () => {
+    expect(normalizeStudentImportPhone("+84 326 234 024")).toBe("0326234024");
+  });
+
+  it("adds a leading zero to a nine-digit Vietnamese number", () => {
+    expect(normalizeStudentImportPhone(326234024)).toBe("0326234024");
+  });
+
+  it("uses an explicit Excel zero mask to restore the displayed digits", () => {
+    expect(normalizeStudentImportPhone(326234024, "0000000000")).toBe("0326234024");
+  });
+
+  it("does not modify other country codes or ambiguous ten-digit numbers", () => {
+    expect(normalizeStudentImportPhone("+1 (202) 555-0198")).toBe("+1 (202) 555-0198");
+    expect(normalizeStudentImportPhone("3262340240")).toBe("3262340240");
   });
 });
 

@@ -6,6 +6,8 @@ import {
   mapStudentImportRows,
   resolveStudentImportCredentials,
   matchStudentImportLocation,
+  isStudentPhoneHeader,
+  normalizeStudentImportPhone,
   STUDENT_EXPORT_HEADERS,
   STUDENT_UPLOAD_HEADERS,
 } from "@/lib/student-import-columns";
@@ -299,6 +301,9 @@ export function useExcelImportExport({
       worksheet.columns = headers.map((h, i) => ({
         header: h, key: h, width: i === 1 ? 30 : 20,
       }));
+      headers.forEach((header, index) => {
+        if (isStudentPhoneHeader(header)) worksheet.getColumn(index + 1).numFmt = "@";
+      });
 
       // ExcelJS expands validation ranges into per-cell entries when importing;
       // keep the template generous without making large imports unnecessarily heavy.
@@ -540,16 +545,24 @@ export function useExcelImportExport({
       if (!worksheet) throw new Error("Không tìm thấy worksheet trong file.");
 
       const rows: any[][] = [];
+      const phoneColumnNumbers = new Set<number>();
+      worksheet.getRow(1).eachCell((cell, columnNumber) => {
+        if (isStudentPhoneHeader(cell.value)) phoneColumnNumbers.add(columnNumber);
+      });
       worksheet.eachRow((row) => {
         const values = Array.isArray(row.values) ? row.values : [];
         const rowData = values.slice(1);
-        const processedRow = rowData.map((cell) => {
+        const processedRow = rowData.map((cell, index) => {
+          let value = cell;
           if (cell && typeof cell === "object") {
-            if ("result" in cell) return cell.result;
-            if ("richText" in cell) return (cell as any).richText.map((rt: any) => rt.text).join("");
-            if ("text" in cell) return (cell as any).text;
+            if ("result" in cell) value = cell.result;
+            else if ("richText" in cell) value = (cell as any).richText.map((rt: any) => rt.text).join("");
+            else if ("text" in cell) value = (cell as any).text;
           }
-          return cell;
+          const columnNumber = index + 1;
+          return phoneColumnNumbers.has(columnNumber)
+            ? normalizeStudentImportPhone(value, row.getCell(columnNumber).numFmt)
+            : value;
         });
         rows.push(processedRow);
       });
