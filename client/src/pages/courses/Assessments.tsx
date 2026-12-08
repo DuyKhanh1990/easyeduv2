@@ -850,7 +850,7 @@ export default function Assessments() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-3 md:p-5">
+            <div className="flex-1 overflow-auto bg-slate-100 p-3 md:p-5 dark:bg-slate-900/30">
               {examsLoading ? (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Đang tải bài kiểm tra">
                   {Array.from({ length: 8 }).map((_, idx) => (
