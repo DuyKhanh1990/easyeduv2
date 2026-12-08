@@ -30,7 +30,7 @@ const ieltsImportedQuestionSchema = z.object({
 const ieltsImportSchema = z.object({
   parts: z.array(z.object({
     partNumber: z.number().int().min(1).max(4),
-    sectionType: z.enum(["reading", "listening", "writing"]).default("reading"),
+    sectionType: z.enum(["reading", "listening", "writing", "speaking"]).default("reading"),
     passageText: z.string().max(100_000).optional().default(""),
     readingPassageUrl: z.string().max(5_000).nullable().optional(),
     readingPassageName: z.string().max(255).nullable().optional(),

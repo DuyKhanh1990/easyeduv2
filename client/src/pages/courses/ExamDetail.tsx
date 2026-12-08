@@ -1318,7 +1318,7 @@ export function ExamDetail() {
                         className="flex items-center gap-2 cursor-pointer text-violet-700 focus:text-violet-700"
                       >
                         <BookOpenCheck className="w-4 h-4 text-violet-500" />
-                        Import bài thi IELTS
+                        Import bài thi IELTS hoàn chỉnh
                       </DropdownMenuItem>
 
                       <DropdownMenuItem

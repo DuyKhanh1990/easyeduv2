@@ -23,7 +23,7 @@ export type IELTSImportGroupInput = {
 
 export type IELTSImportPartInput = {
   partNumber: number;
-  sectionType: "reading" | "listening" | "writing";
+  sectionType: "reading" | "listening" | "writing" | "speaking";
   passageText: string;
   readingPassageUrl?: string | null;
   readingPassageName?: string | null;

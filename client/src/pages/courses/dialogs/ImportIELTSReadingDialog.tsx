@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { IELTS_IMPORT_SKILLS, type IELTSImportSkill } from "@shared/ielts-import";
 
 if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
   pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
@@ -18,7 +19,7 @@ if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024;
-type IELTSSectionType = "reading" | "listening" | "writing";
+type IELTSSectionType = IELTSImportSkill;
 type VisualSourceMode = "pdf_page" | "upload_image";
 type RenderedPdfPage = { file: File; previewUrl: string };
 
@@ -177,6 +178,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const groupImageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const partAudioInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const [activePartNumber, setActivePartNumber] = useState(1);
+  const [selectedSkill, setSelectedSkill] = useState<IELTSImportSkill | "">("");
   const [file, setFile] = useState<File | null>(null);
   const [groupImages, setGroupImages] = useState<Record<string, File>>({});
   const [groupImagePreviewUrls, setGroupImagePreviewUrls] = useState<Record<string, string>>({});
@@ -303,6 +305,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     reading: "Reading",
     listening: "Listening",
     writing: "Writing",
+    speaking: "Speaking",
   }[type]);
 
   function clearPdfPagePreviews() {
@@ -378,6 +381,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (!open) return;
     clearPdfPagePreviews();
     setActivePartNumber(1);
+    setSelectedSkill("");
     setFile(null);
     setGroupImages({});
     setVisualSourceModes({});
@@ -408,6 +412,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   function handleClose() {
     if (isBusy) return;
+    setSelectedSkill("");
     setFile(null);
     setGroupImages({});
     setVisualSourceModes({});
@@ -452,8 +457,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   }
 
   async function analyzeFile(nextFile: File) {
+    if (!selectedSkill) {
+      toast({ title: "Hãy chọn kỹ năng IELTS trước khi tải file.", variant: "destructive" });
+      return;
+    }
     if (!/\.pdf$/i.test(nextFile.name)) {
-      toast({ title: "Luồng nhập IELTS hiện chỉ nhận file PDF.", variant: "destructive" });
+      toast({ title: "Luồng nhập bài thi IELTS hiện chỉ nhận file PDF.", variant: "destructive" });
       return;
     }
     if (nextFile.size > MAX_FILE_SIZE) {
@@ -475,6 +484,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     try {
       const formData = new FormData();
       formData.append("file", nextFile);
+      formData.append("skill", selectedSkill);
       const response = await fetch("/api/ai/import-ielts-reading", {
         method: "POST",
         headers: getAuthHeaders(),
@@ -543,6 +553,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragOver(false);
+    if (!selectedSkill) return;
     const nextFile = event.dataTransfer.files?.[0];
     if (nextFile) void analyzeFile(nextFile);
   }
@@ -796,7 +807,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           accept=".pdf,application/pdf"
           className="hidden"
           onChange={handleFileInput}
-          disabled={!isDraft || isBusy}
+          disabled={!isDraft || isBusy || !selectedSkill}
         />
         <style>{`
           @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap');
@@ -808,16 +819,17 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         <DialogHeader className="shrink-0 gap-1 border-b px-4 py-2.5 sm:px-6">
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-violet-600" />
-            Import bài thi IELTS
+            Import bài thi IELTS hoàn chỉnh
           </DialogTitle>
           <DialogDescription>
-            Tải file đề lên để AI nhận diện loại bài, các phần và câu hỏi; rà soát trước khi lưu.
+            Chọn kỹ năng trước; AI sẽ phân tích file theo đúng kỹ năng đó. Hãy rà soát kết quả trước khi lưu.
           </DialogDescription>
 
           {parts.length > 0 && (
             <div className="flex flex-col gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="secondary" className="max-w-[min(44vw,520px)] truncate">{file?.name}</Badge>
+                {selectedSkill && <Badge variant="outline">Kỹ năng: {sectionTypeLabel(selectedSkill)}</Badge>}
                 <Badge variant="outline">{parts.length} phần</Badge>
                 <Badge variant="outline">{questionCount} câu hỏi</Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
@@ -895,7 +907,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   <div className="rounded-lg border border-violet-200 bg-violet-50/70 p-4 text-sm dark:bg-violet-950/20">
                     <p className="font-semibold text-violet-900 dark:text-violet-200">Nhập file đề IELTS</p>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      AI tự nhận diện Reading, Listening hoặc Writing, rồi tách phần, nhóm hướng dẫn và câu hỏi phù hợp. Bạn có thể chỉnh loại phần nếu cần và đính kèm audio cho từng phần Listening.
+                      Chọn Reading, Listening, Writing hoặc Speaking trước khi tải PDF. AI sẽ chỉ phân tích theo kỹ năng đã chọn; bạn vẫn cần rà soát nội dung và số câu trước khi lưu.
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Nội dung hiện có không bị xóa: nếu chỉ có một Session trống, phần đầu dùng lại Session đó; nếu không, các phần mới được thêm vào sau.
@@ -905,7 +917,29 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </p>
                   </div>
 
-                  {file ? (
+                  <div className="max-w-sm space-y-1.5">
+                    <Label htmlFor="ielts-import-skill" className="font-semibold">Kỹ năng</Label>
+                    <select
+                      id="ielts-import-skill"
+                      value={selectedSkill}
+                      onChange={(event) => setSelectedSkill(event.target.value as IELTSImportSkill | "")}
+                      disabled={!isDraft || isBusy || Boolean(file)}
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                    >
+                      <option value="">Chọn kỹ năng</option>
+                      {IELTS_IMPORT_SKILLS.map((skill) => (
+                        <option key={skill} value={skill}>
+                          {sectionTypeLabel(skill)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {!selectedSkill ? (
+                    <div className="rounded-lg border border-dashed bg-muted/20 p-6 text-center text-sm text-muted-foreground">
+                      Chọn kỹ năng IELTS để tiếp tục tải file.
+                    </div>
+                  ) : file ? (
                     <div className="flex items-center gap-3 rounded-md border bg-background p-3">
                       <FileText className="h-5 w-5 shrink-0 text-violet-600" />
                       <div className="min-w-0 flex-1">
@@ -933,7 +967,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       } ${!isDraft ? "cursor-not-allowed opacity-50" : ""}`}
                     >
                       <Upload className="h-8 w-8 text-muted-foreground" />
-                      <p className="text-sm font-medium">Kéo thả PDF đề IELTS vào đây hoặc chọn file</p>
+                      <p className="text-sm font-medium">Kéo thả PDF đề {sectionTypeLabel(selectedSkill)} vào đây hoặc chọn file</p>
                       <p className="text-xs text-muted-foreground">PDF tối đa 15 MB · Cần cấu hình Gemini hoặc OpenAI (OpenAI cần PDF có lớp văn bản)</p>
                     </div>
                   )}
@@ -967,7 +1001,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                       <section className="flex min-h-0 flex-col gap-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <BookOpen className={`h-4 w-4 ${currentPart.sectionType === "writing" ? "text-purple-600" : "text-orange-600"}`} />
+                            <BookOpen className={`h-4 w-4 ${currentPart.sectionType === "writing" || currentPart.sectionType === "speaking" ? "text-purple-600" : "text-orange-600"}`} />
                             <Label
                               htmlFor={currentPart.sectionType === "listening" ? undefined : `passage-${currentPart.partNumber}`}
                               className="font-semibold"
@@ -976,22 +1010,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 ? `Bài đọc Part ${currentPart.partNumber}`
                                 : currentPart.sectionType === "writing"
                                   ? `Đề bài / tư liệu Part ${currentPart.partNumber}`
-                                  : `File nghe Part ${currentPart.partNumber}`}
+                                  : currentPart.sectionType === "speaking"
+                                    ? `Đề nói Part ${currentPart.partNumber}`
+                                    : `File nghe Part ${currentPart.partNumber}`}
                             </Label>
                           </div>
-                          <select
-                            value={currentPart.sectionType}
-                            onChange={(event) => updatePart(currentPart.partNumber, {
-                              sectionType: event.target.value as IELTSSectionType,
-                            })}
-                            disabled={isBusy}
-                            aria-label={`Loại bài Part ${currentPart.partNumber}`}
-                            className="h-8 rounded-md border bg-background px-2 text-xs"
-                          >
-                            <option value="reading">Reading</option>
-                            <option value="listening">Listening</option>
-                            <option value="writing">Writing</option>
-                          </select>
+                          <Badge variant="outline">{sectionTypeLabel(currentPart.sectionType)}</Badge>
                         </div>
                         {currentPart.sectionType === "listening" ? (
                           <div className="flex min-h-[320px] flex-1 flex-col gap-3 rounded-lg border border-dashed bg-muted/20 p-4">
@@ -1050,7 +1074,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               <Input
                                 value={currentPart.passageTitle}
                                 onChange={(event) => updatePart(currentPart.partNumber, { passageTitle: event.target.value })}
-                                placeholder={currentPart.sectionType === "writing" ? "Tiêu đề tư liệu" : "Tiêu đề bài đọc"}
+                              placeholder={currentPart.sectionType === "writing"
+                                ? "Tiêu đề tư liệu"
+                                : currentPart.sectionType === "speaking"
+                                  ? "Tiêu đề phần nói"
+                                  : "Tiêu đề bài đọc"}
                                 aria-label={`Tiêu đề phần ${currentPart.partNumber}`}
                               />
                             )}
@@ -1108,7 +1136,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               onChange={(event) => updatePart(currentPart.partNumber, { passageText: event.target.value })}
                               placeholder={currentPart.sectionType === "writing"
                                 ? "Nội dung đề bài, biểu đồ hoặc tư liệu nguồn sẽ hiển thị ở bên trái..."
-                                : "Nội dung bài đọc..."}
+                                : currentPart.sectionType === "speaking"
+                                  ? "Cue card hoặc tư liệu Speaking (nếu có)..."
+                                  : "Nội dung bài đọc..."}
                               className="min-h-[320px] flex-1 resize-y whitespace-pre-wrap text-sm leading-6"
                             />
                           </>
