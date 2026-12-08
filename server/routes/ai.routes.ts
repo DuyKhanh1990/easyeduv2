@@ -328,15 +328,19 @@ function normalizeAIImportedQuestions(
       reviewNotes.push("AI đánh dấu câu này cần được kiểm tra.");
     }
 
+    const hasSelectMarker = /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(content);
     const displayMode: AIImportedQuestion["displayMode"] =
-      raw.displayMode === "dropdown" ? "dropdown" : "radio";
+      raw.displayMode === "dropdown" || hasSelectMarker ? "dropdown" : "radio";
     const dropdownLabelMode: AIImportedQuestion["dropdownLabelMode"] =
       raw.dropdownLabelMode === "id" ? "id" : "full";
+    const normalizedContent = type === "single_choice"
+      ? content.replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, "[[select]]")
+      : content;
 
     return [{
       type,
       title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 500) : null,
-      content,
+      content: normalizedContent,
       options,
       displayMode,
       dropdownLabelMode,
@@ -641,7 +645,7 @@ Trong IELTS Reading, chỉ dùng các type: single_choice, multiple_choice, fill
 - Matching thông tin/đoạn văn/người/đặc điểm mà mỗi số chọn một chữ từ danh sách chung (A–H, A–C...) là single_choice cho từng số, dùng displayMode="dropdown", dropdownLabelMode="id" và choiceBank của nhóm. Không dùng type matching cho dạng này vì mỗi số là một đáp án độc lập và chữ có thể được dùng lại.
 - Chỉ dùng type matching khi đề thực sự yêu cầu nối các cặp cố định giữa hai cột; options chứa từng cặp left/right.
 - Với dạng điền câu bằng chữ cái từ answer bank, không biến tiêu đề nhóm, hướng dẫn, hay danh sách A–H thành câu hỏi. Tiêu đề nhóm giữ khoảng số; instructions giữ hướng dẫn; choiceBank chứa danh sách đáp án dùng chung.
-- Mỗi số câu có đúng một ô [[select]] trong content, đặt tại vị trí chỗ trống tương ứng. Câu content chỉ chứa đoạn riêng cần thiết cho số đó; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều số và không ghi "(continued from Q...)".
+- Dropdown chỉ dùng marker chính xác [[select]] tại vị trí cần đặt ô; không thêm số vào marker (không viết [[select:22]]). Nếu không có marker, ô dropdown mặc định xuất hiện cuối câu. Chỉ fill_blank mới dùng placeholder có số như {22}. Câu content chỉ chứa đoạn riêng cần thiết cho số đó; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều số và không ghi "(continued from Q...)".
 - Nếu một nhóm có hai ô đáp án được đánh số liên tiếp (ví dụ "Choose two" cho Questions 25–26), giữ câu dẫn và answer bank dùng chung; tạo đúng hai ô trả lời riêng, không gộp thành một đáp án nhiều chữ và không lặp câu dẫn trong nội dung từng ô.
 - Nếu nhóm có tiêu đề "Questions N–M", tổng số ô trả lời phải đúng M−N+1. Với fill_blank, mỗi placeholder {N} là một ô; với matching hai cột, mỗi cặp là một ô; với lựa chọn chữ cái, mỗi câu single_choice là một ô.
 - Không tự tạo câu hỏi mới, không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng.

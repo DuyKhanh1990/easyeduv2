@@ -89,6 +89,10 @@ function getIELTSQuestionSlotCount(question: IELTSQuestion): number {
   return 1;
 }
 
+function normalizeDropdownMarkerContent(content: string): string {
+  return content.replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, "[[select]]");
+}
+
 function getQuestionRangeFromTitle(title: string): { start: number; end: number } | null {
   const match = title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
   if (!match) return null;
@@ -350,6 +354,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           ].filter(Boolean).join("\n\n") || null,
           questions: group.questions.map((question) => ({
             ...question,
+            content: question.type === "single_choice"
+              ? normalizeDropdownMarkerContent(question.content)
+              : question.content,
             options: Array.isArray(question.options)
               ? question.options.map((option: any) => ({
                   ...option,
@@ -722,7 +729,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 ) : (
                                   <Textarea
-                                    value={question.content}
+                                    value={question.type === "single_choice"
+                                      ? normalizeDropdownMarkerContent(question.content)
+                                      : question.content}
                                     onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
                                     rows={2}
                                     className="resize-y"
@@ -795,7 +804,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 ))}
 
-                                {question.type !== "essay" && (
+                                {question.type !== "essay" && question.type !== "fill_blank" && (
                                   <div className="space-y-1">
                                     <Label className="text-xs">Đáp án đúng (để trống nếu tài liệu không có)</Label>
                                     <Input
