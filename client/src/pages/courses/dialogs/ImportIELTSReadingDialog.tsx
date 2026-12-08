@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import * as pdfjsLib from "pdfjs-dist";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { AlertCircle, BookOpen, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
+import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
+import { AlertCircle, BookOpen, Eye, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -12,11 +12,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
+  pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
+}
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024;
 type IELTSSectionType = "reading" | "listening" | "writing";
+type RenderedPdfPage = { file: File; previewUrl: string };
 
 type IELTSQuestion = {
   type: string;
@@ -176,6 +179,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [file, setFile] = useState<File | null>(null);
   const [groupImages, setGroupImages] = useState<Record<string, File>>({});
   const [partAudioFiles, setPartAudioFiles] = useState<Record<number, File>>({});
+  const [renderedPdfPages, setRenderedPdfPages] = useState<Record<number, RenderedPdfPage>>({});
+  const [pagePreviewErrors, setPagePreviewErrors] = useState<Record<number, string>>({});
+  const [previewingPageNumber, setPreviewingPageNumber] = useState<number | null>(null);
+  const renderedPdfPagesRef = useRef(new Map<number, RenderedPdfPage>());
+  const pendingPdfPageRendersRef = useRef(new Map<number, Promise<RenderedPdfPage>>());
+  const pdfPreviewGenerationRef = useRef(0);
   const [parts, setParts] = useState<IELTSPart[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
@@ -190,6 +199,16 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     () => parts.find((part) => part.partNumber === activePartNumber) ?? null,
     [parts, activePartNumber],
   );
+  const currentPartWritingSourceGroup = currentPart?.sectionType === "writing"
+    ? currentPart.groups.find((group) => group.requiresVisualSupport) ?? null
+    : null;
+  const currentPartWritingSourcePage = currentPartWritingSourceGroup?.sourcePage ?? null;
+  const currentPartWritingSourcePreview = currentPartWritingSourcePage
+    ? renderedPdfPages[currentPartWritingSourcePage]
+    : undefined;
+  const currentPartWritingSourceError = currentPartWritingSourcePage
+    ? pagePreviewErrors[currentPartWritingSourcePage]
+    : undefined;
   const slotValidationWarnings = useMemo(
     () => parts.flatMap((part) => part.groups.flatMap((group) => {
       const range = getQuestionRangeFromTitle(group.title);
@@ -217,8 +236,78 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     writing: "Writing",
   }[type]);
 
+  function clearPdfPagePreviews() {
+    pdfPreviewGenerationRef.current += 1;
+    renderedPdfPagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    renderedPdfPagesRef.current.clear();
+    pendingPdfPageRendersRef.current.clear();
+    setRenderedPdfPages({});
+    setPagePreviewErrors({});
+    setPreviewingPageNumber(null);
+  }
+
+  async function ensurePdfPagePreview(sourceFile: File, pageNumber: number): Promise<RenderedPdfPage> {
+    const cached = renderedPdfPagesRef.current.get(pageNumber);
+    if (cached) return cached;
+
+    const pending = pendingPdfPageRendersRef.current.get(pageNumber);
+    if (pending) return pending;
+
+    const generation = pdfPreviewGenerationRef.current;
+    const renderPromise = renderPdfPage(sourceFile, pageNumber)
+      .then((pageFile) => {
+        const previewUrl = URL.createObjectURL(pageFile);
+        if (generation !== pdfPreviewGenerationRef.current) {
+          URL.revokeObjectURL(previewUrl);
+          throw new Error("File PDF đã thay đổi trong lúc tạo ảnh xem trước.");
+        }
+        const renderedPage = { file: pageFile, previewUrl };
+        renderedPdfPagesRef.current.set(pageNumber, renderedPage);
+        setRenderedPdfPages((current) => ({ ...current, [pageNumber]: renderedPage }));
+        setPagePreviewErrors((current) => {
+          const next = { ...current };
+          delete next[pageNumber];
+          return next;
+        });
+        return renderedPage;
+      })
+      .catch((error) => {
+        if (generation === pdfPreviewGenerationRef.current) {
+          setPagePreviewErrors((current) => ({
+            ...current,
+            [pageNumber]: getErrorMessage(error, "Không thể dựng ảnh trang PDF."),
+          }));
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (pendingPdfPageRendersRef.current.get(pageNumber) === renderPromise) {
+          pendingPdfPageRendersRef.current.delete(pageNumber);
+        }
+      });
+    pendingPdfPageRendersRef.current.set(pageNumber, renderPromise);
+    return renderPromise;
+  }
+
+  async function renderPagePreview(pageNumber: number) {
+    if (!file || !Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) return;
+    setPreviewingPageNumber(pageNumber);
+    try {
+      await ensurePdfPagePreview(file, pageNumber);
+    } catch (error) {
+      toast({
+        title: `Không thể dựng ảnh xem trước trang ${pageNumber}.`,
+        description: getErrorMessage(error, "Hãy chọn hình riêng hoặc thử lại."),
+        variant: "destructive",
+      });
+    } finally {
+      setPreviewingPageNumber(null);
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
+    clearPdfPagePreviews();
     setActivePartNumber(1);
     setFile(null);
     setGroupImages({});
@@ -230,11 +319,18 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setProviderUsed(null);
   }, [open]);
 
+  useEffect(() => () => {
+    renderedPdfPagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    renderedPdfPagesRef.current.clear();
+    pendingPdfPageRendersRef.current.clear();
+  }, []);
+
   function handleClose() {
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
     setPartAudioFiles({});
+    clearPdfPagePreviews();
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -285,6 +381,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setParts([]);
     setGroupImages({});
     setPartAudioFiles({});
+    clearPdfPagePreviews();
     setWarnings([]);
     setQuestionCount(0);
     setPageCount(0);
@@ -301,8 +398,28 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data?.message || "Không thể nhận diện đề IELTS.");
-      setParts(data.parts ?? []);
-      setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+      const detectedParts = Array.isArray(data.parts) ? data.parts as IELTSPart[] : [];
+      setParts(detectedParts);
+      const previewPages = [...new Set(detectedParts.flatMap((part) => part.groups
+        .filter((group) => group.requiresVisualSupport)
+        .map((group) => group.sourcePage)
+        .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0)))]
+        .slice(0, 6);
+      const failedPreviewPages: number[] = [];
+      await Promise.all(previewPages.map(async (pageNumber) => {
+        try {
+          await ensurePdfPagePreview(nextFile, pageNumber);
+        } catch {
+          failedPreviewPages.push(pageNumber);
+        }
+      }));
+      const responseWarnings = Array.isArray(data.warnings) ? data.warnings : [];
+      setWarnings([
+        ...responseWarnings,
+        ...(failedPreviewPages.length
+          ? [`Không tạo được ảnh xem trước trang ${failedPreviewPages.join(", ")}. Hãy chọn hình riêng hoặc thử dựng lại trang trước khi lưu.`]
+          : []),
+      ]);
       setQuestionCount(Number(data.questionCount) || 0);
       setPageCount(Number(data.pageCount) || 0);
       setProviderUsed(data.provider === "openai" ? "openai" : data.provider === "gemini" ? "gemini" : null);
@@ -336,6 +453,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setFile(null);
     setGroupImages({});
     setPartAudioFiles({});
+    clearPdfPagePreviews();
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
@@ -481,7 +599,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       const writingSourceImageByPart = new Map<number, { url: string; name: string }>();
       for (const sourcePage of sourcePages) {
         if (pageCount > 0 && sourcePage > pageCount) continue;
-        const renderedPage = await renderPdfPage(file, sourcePage);
+        const renderedPage = renderedPdfPagesRef.current.get(sourcePage)?.file
+          ?? (await ensurePdfPagePreview(file, sourcePage)).file;
         imageByPage.set(sourcePage, await uploadAttachment(renderedPage));
       }
       for (const part of partsToSave) {
@@ -786,6 +905,46 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 aria-label={`Tiêu đề phần ${currentPart.partNumber}`}
                               />
                             )}
+                            {currentPart.sectionType === "writing" && currentPartWritingSourceGroup && (
+                              <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-xs font-medium">
+                                    Ảnh nguồn Task {currentPartWritingSourceGroup.title.replace(/^Task\s*/i, "")}
+                                    {currentPartWritingSourcePage ? ` · trang ${currentPartWritingSourcePage}` : ""}
+                                  </p>
+                                  {currentPartWritingSourcePage && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7"
+                                      onClick={() => void renderPagePreview(currentPartWritingSourcePage)}
+                                      disabled={isBusy || previewingPageNumber === currentPartWritingSourcePage}
+                                    >
+                                      {previewingPageNumber === currentPartWritingSourcePage
+                                        ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                        : <Eye className="mr-1.5 h-3.5 w-3.5" />}
+                                      Tạo xem trước
+                                    </Button>
+                                  )}
+                                </div>
+                                {currentPartWritingSourcePreview ? (
+                                  <img
+                                    src={currentPartWritingSourcePreview.previewUrl}
+                                    alt={`Trang PDF ${currentPartWritingSourcePage} có hình nguồn Writing`}
+                                    className="max-h-72 w-full rounded border bg-white object-contain"
+                                  />
+                                ) : currentPartWritingSourceError ? (
+                                  <p className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+                                    Không dựng được ảnh trang PDF: {currentPartWritingSourceError}. Hãy thử tạo lại hoặc chọn hình riêng ở nhóm câu hỏi.
+                                  </p>
+                                ) : currentPartWritingSourcePage ? (
+                                  <p className="text-xs text-muted-foreground">Đang tạo ảnh xem trước từ trang PDF...</p>
+                                ) : (
+                                  <p className="text-xs text-muted-foreground">Nhập số trang PDF hoặc chọn hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
+                                )}
+                              </div>
+                            )}
                             <Textarea
                               id={`passage-${currentPart.partNumber}`}
                               value={currentPart.passageText}
@@ -851,6 +1010,19 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       })}
                                       className="h-8 w-24"
                                     />
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-8"
+                                      onClick={() => group.sourcePage && void renderPagePreview(group.sourcePage)}
+                                      disabled={!group.sourcePage || isBusy || previewingPageNumber === group.sourcePage}
+                                    >
+                                      {previewingPageNumber === group.sourcePage
+                                        ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                        : <Eye className="mr-1.5 h-3.5 w-3.5" />}
+                                      Xem trước
+                                    </Button>
                                     <span className="text-xs text-muted-foreground">
                                       {currentPart.sectionType === "writing"
                                         ? "Hình nguồn của nhóm Writing đầu tiên sẽ hiển thị bên trái; hình ở nhóm sau gắn vào câu."
