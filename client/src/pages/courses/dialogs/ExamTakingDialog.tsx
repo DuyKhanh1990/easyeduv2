@@ -362,42 +362,57 @@ function renderFillBlankInteractive(
   value: string,
   onChange: (v: string) => void,
   blankCorrectness?: boolean[],
+  blankOptions?: unknown,
 ) {
   const parts = content.split(/(\{\d+\})/g);
-  const inputs: string[] = [];
-  parts.forEach(p => { if (/^\{\d+\}$/.test(p)) inputs.push(p); });
+  const inputs = parts.filter(p => /^\{\d+\}$/.test(p));
+  const optionIds = Array.isArray(blankOptions)
+    ? [...blankOptions]
+        .filter((blank: any) => blank && typeof blank === "object")
+        .sort((a: any, b: any) => Number(a.id) - Number(b.id))
+        .map((blank: any) => String(blank.id))
+    : [];
+  const blankIndexById = new Map(optionIds.map((id, index) => [id, index]));
   const values = value ? value.split("|||") : [];
 
   return (
     <span className="leading-loose">
       {parts.map((part, i) => {
         if (/^\{\d+\}$/.test(part)) {
-          const blankIdx = inputs.indexOf(part);
+          const questionNumber = part.slice(1, -1);
+          const blankIdx = blankIndexById.get(questionNumber) ?? inputs.indexOf(part);
           const blankVal = values[blankIdx] || "";
           const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
           return (
-            <input
-              key={i}
-              type="text"
-              value={blankVal}
-              onChange={e => {
-                const newVals = [...values];
-                newVals[blankIdx] = e.target.value;
-                while (newVals.length < inputs.length) newVals.push("");
-                onChange(newVals.join("|||"));
-              }}
-              placeholder={`(${blankIdx + 1})`}
-              disabled={result !== null}
-              className={cn(
-                "inline-block min-w-[80px] max-w-[180px] border-b-2 mx-1 px-2 py-0.5 text-sm rounded-sm focus:outline-none",
-                result === null
-                  ? "border-primary/60 bg-primary/5 focus:border-primary"
-                  : result
-                    ? "border-green-500 bg-green-50 text-green-700 font-medium"
-                    : "border-red-400 bg-red-50 text-red-700 line-through"
-              )}
-              data-testid={`fill-blank-input-${blankIdx}`}
-            />
+            <span key={i} className="mx-1 inline-flex items-center gap-1.5 align-middle">
+              <span
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-foreground"
+                aria-hidden="true"
+              >
+                {questionNumber}
+              </span>
+              <input
+                type="text"
+                value={blankVal}
+                aria-label={`Câu ${questionNumber}`}
+                onChange={e => {
+                  const newVals = [...values];
+                  newVals[blankIdx] = e.target.value;
+                  while (newVals.length < inputs.length) newVals.push("");
+                  onChange(newVals.join("|||"));
+                }}
+                disabled={result !== null}
+                className={cn(
+                  "inline-block min-w-[80px] max-w-[180px] border-b-2 px-2 py-0.5 text-sm rounded-sm focus:outline-none",
+                  result === null
+                    ? "border-primary/60 bg-primary/5 focus:border-primary"
+                    : result
+                      ? "border-green-500 bg-green-50 text-green-700 font-medium"
+                      : "border-red-400 bg-red-50 text-red-700 line-through"
+                )}
+                data-testid={`fill-blank-input-${blankIdx}`}
+              />
+            </span>
           );
         }
         return <span key={i}>{part}</span>;
@@ -571,6 +586,7 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
                     (answer as string) || "",
                     v => onAnswer(sq.id, v),
                     fillBlankCorrectness,
+                    q.options,
                   )
                 : q.content}
             </div>

@@ -172,7 +172,7 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
     if (!type || !content) return [];
 
     const scoreValue = Number(raw.score);
-    const score = Number.isFinite(scoreValue) && scoreValue > 0
+    let score = Number.isFinite(scoreValue) && scoreValue > 0
       ? String(Math.min(Math.round(scoreValue * 100) / 100, 999.99))
       : "1";
     const difficulty = ["easy", "medium", "hard"].includes(raw.difficulty) ? raw.difficulty : null;
@@ -218,6 +218,9 @@ function normalizeAIImportedQuestions(rawQuestions: any[]): AIImportedQuestion[]
           .filter(Boolean)
           .join("; ");
         correctAnswer = answerSummary || null;
+      }
+      if (options.length > 0) {
+        score = String(options.reduce((total: number, blank: any) => total + (Number(blank.score) || 0), 0));
       }
     } else if (type === "matching") {
       options = Array.isArray(raw.options)
@@ -524,7 +527,7 @@ Mục tiêu: tách đúng 3 phần READING PASSAGE 1, 2, 3; chép nguyên văn b
 Chỉ dùng các type có sẵn: single_choice, multiple_choice, fill_blank, essay, matching.
 - TRUE/FALSE/NOT GIVEN và câu chọn một đáp án: single_choice; tạo lựa chọn tương ứng, đúng theo đề.
 - Chọn nhiều đáp án: multiple_choice.
-- Điền từ / trả lời ngắn: fill_blank; một câu hỏi cho mỗi số câu, dùng {1} trong content và options [{ "id":"1", "score":1, "answers":[] }].
+- Điền từ / trả lời ngắn: fill_blank. Nếu nhiều số nằm trong cùng một đoạn/văn bản liên tục, tạo một câu fill_blank cho cả đoạn, giữ nguyên nội dung và đặt placeholder theo số thật như {23}, {24}; options có một mục cho mỗi chỗ trống với id đúng số câu và score=1. Tổng score của câu bằng tổng điểm các chỗ trống. Nếu các câu là những phát biểu riêng, tiếp tục tách mỗi câu thành một câu hỏi.
 - Matching có danh sách lựa chọn chung (ví dụ chọn A–H để hoàn thành từng câu): vẫn là single_choice cho từng số câu, đặt displayMode="dropdown" và dropdownLabelMode="id". Đưa danh sách A–H vào choiceBank của nhóm để hiện một lần; options của từng câu giữ cùng id/text để chấm tự động.
 - Với dạng điền câu bằng chữ cái từ answer bank, không biến "Questions 20–24", hướng dẫn, hay các mục A–H thành câu hỏi riêng hoặc tiêu đề câu. Tiêu đề nhóm là "Questions 20–24"; instructions chỉ chứa hướng dẫn; choiceBank chứa từng mục A–H.
 - Mỗi số câu có đúng một ô [[select]] trong content, đặt tại vị trí chỗ trống tương ứng. Nếu một dòng chứa nhiều số, tách thành các câu single_choice riêng và giữ phần câu dẫn phù hợp cho từng số; không để lại một số trống khác như thể đó là câu hỏi đang được trả lời.
