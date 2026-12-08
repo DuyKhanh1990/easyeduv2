@@ -666,7 +666,10 @@ function QuestionCard({ sq, globalIndex, answers, onAnswer, showResult, siblingR
   const answer = answers[sq.id];
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
   const isDropdownChoice = q.type === "single_choice" &&
-    singleChoiceOptions.some((option: any) => option?.displayMode === "dropdown");
+    (
+      q.content.includes("[[select]]") ||
+      singleChoiceOptions.some((option: any) => option?.displayMode === "dropdown")
+    );
   const exclusiveChoiceSetId = getExclusiveChoiceSetId(q);
   const blockedOptionIds = exclusiveChoiceSetId
     ? siblingRows
