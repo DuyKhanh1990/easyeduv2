@@ -28,14 +28,13 @@ import {
   handlePayBill,
 } from "../services/bidv/bidv-request-handler.service";
 import {
-  requireBidvGetBillIpOrChecksum,
   requireBidvProductionIp,
 } from "../middleware/bidv-ip-allowlist";
 
 function requireGatewayForwardOrPublicAccess(
-  publicAccess: typeof requireBidvGetBillIpOrChecksum,
+  publicAccess: typeof requireBidvProductionIp,
 ) {
-  return (req: Parameters<typeof requireBidvGetBillIpOrChecksum>[0], res: Parameters<typeof requireBidvGetBillIpOrChecksum>[1], next: Parameters<typeof requireBidvGetBillIpOrChecksum>[2]) => {
+  return (req: Parameters<typeof requireBidvProductionIp>[0], res: Parameters<typeof requireBidvProductionIp>[1], next: Parameters<typeof requireBidvProductionIp>[2]) => {
     if (req.headers["x-gateway-source"] !== undefined) {
       if (isTrustedBidvGatewayForward(req)) return next();
       return res.status(403).json({ result_code: "403", result_desc: "Forbidden" });
@@ -130,7 +129,7 @@ export function registerBidvGatewayRoutes(app: Express) {
 
   // ─── Webhook: POST /api/bidv/getbill ─────────────────────────────────────
   // Public — BIDV gọi vào, bypass auth đã khai báo trong routes.ts
-  app.post("/api/bidv/getbill", requireGatewayForwardOrPublicAccess(requireBidvGetBillIpOrChecksum), async (req, res) => {
+  app.post("/api/bidv/getbill", requireGatewayForwardOrPublicAccess(requireBidvProductionIp), async (req, res) => {
     const requestId = `gbw-${Date.now()}`;
     const start = Date.now();
     try {
