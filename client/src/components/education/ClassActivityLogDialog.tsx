@@ -969,6 +969,30 @@ function tryParseUpdateCycleSessions(raw: string | null): UpdateCycleSessionEntr
   return null;
 }
 
+type ExclusionLogMetadata = {
+  reason: string | null;
+  ranges: Array<{ fromSessionIndex: number; toSessionIndex: number }>;
+};
+
+function tryParseExclusionLogMetadata(raw: string | null): ExclusionLogMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || Array.isArray(parsed) || parsed.kind !== "class_session_exclusion") return null;
+    const ranges = Array.isArray(parsed.ranges)
+      ? parsed.ranges.filter((range: any) =>
+          Number.isInteger(range?.fromSessionIndex) && Number.isInteger(range?.toSessionIndex),
+        )
+      : [];
+    return {
+      reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : null,
+      ranges,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function formatCycleSessionDate(dateStr: string): string {
   if (!dateStr) return "";
   const parts = dateStr.split("-");
@@ -1037,6 +1061,54 @@ function UpdateCycleDetailView({ log }: { log: ActivityLog }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function ExclusionDetailView({ log }: { log: ActivityLog }) {
+  const sessions = tryParseUpdateCycleSessions(log.oldContent) ?? [];
+  const metadata = tryParseExclusionLogMetadata(log.newContent);
+  if (sessions.length === 0 && !metadata?.ranges.length && !metadata?.reason) {
+    return <div className="text-xs text-muted-foreground italic">Nhật ký này không có bản chụp chi tiết các buổi đã loại trừ.</div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-orange-200 bg-orange-50/70 p-3 dark:border-orange-900 dark:bg-orange-950/20">
+        <div className="text-sm font-semibold text-orange-800 dark:text-orange-300">
+          Đã loại trừ {sessions.length > 0 ? `${sessions.length} buổi học` : "lịch học"}
+        </div>
+        {metadata?.ranges.length ? (
+          <div className="mt-1 text-xs text-muted-foreground">
+            Phạm vi: {metadata.ranges.map((range) =>
+              range.fromSessionIndex === range.toSessionIndex
+                ? `Buổi ${range.fromSessionIndex}`
+                : `Buổi ${range.fromSessionIndex}–${range.toSessionIndex}`,
+            ).join(", ")}
+          </div>
+        ) : null}
+        {metadata?.reason && (
+          <div className="mt-1 text-xs">
+            <span className="font-medium">Lý do: </span>{metadata.reason}
+          </div>
+        )}
+      </div>
+      {sessions.length > 0 ? (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Danh sách buổi trước khi loại trừ
+          </div>
+          <div className="flex flex-col gap-1">
+            {sessions.map((session, index) => (
+              <div key={`${session.sessionIndex ?? "unknown"}-${session.sessionDate}-${index}`} className="rounded border border-border/50 px-3 py-2 text-xs">
+                {formatCycleSessionLine(session)}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="text-xs text-muted-foreground italic">Nhật ký này không lưu danh sách từng buổi.</div>
+      )}
     </div>
   );
 }
@@ -2308,7 +2380,8 @@ function EducationConfigDetailView({ log }: { log: ActivityLog }) {
 
 /** Popup dialog showing full old + new content for a log entry */
 export function LogDetailDialog({ log, open, onOpenChange }: { log: ActivityLog; open: boolean; onOpenChange: (v: boolean) => void }) {
-  const isUpdateCycle = log.action === "Cập nhật chu kỳ" || log.action === "Loại trừ ngày";
+  const isUpdateCycle = log.action === "Cập nhật chu kỳ";
+  const isDateExclusion = log.action === "Loại trừ ngày";
   const isAttendance = log.action === "Điểm danh" || log.action === "Điểm danh hàng loạt";
   const isExtension = log.action === "Gia hạn";
   const isMakeup = log.action === "Xếp bù";
@@ -2377,6 +2450,8 @@ export function LogDetailDialog({ log, open, onOpenChange }: { log: ActivityLog;
           <div className="px-5 py-4 overflow-x-auto">
             {isEducationConfig ? (
               <EducationConfigDetailView log={log} />
+            ) : isDateExclusion ? (
+              <ExclusionDetailView log={log} />
             ) : isUpdateCycle ? (
               <UpdateCycleDetailView log={log} />
             ) : isAttendance ? (

@@ -5571,7 +5571,14 @@ export function registerClassesRoutes(app: Express): void {
           classId,
           action: "Loại trừ ngày",
           oldContent: JSON.stringify(excludeSessionsBefore),
-          newContent: JSON.stringify([]),
+          newContent: JSON.stringify({
+            kind: "class_session_exclusion",
+            reason: typeof reason === "string" && reason.trim() ? reason.trim() : null,
+            ranges: sorted.map((range) => ({
+              fromSessionIndex: range.fromIndex,
+              toSessionIndex: range.toIndex,
+            })),
+          }),
         });
       } catch (logErr) {
         console.error("[ExcludeSessions] Activity log error:", logErr);
