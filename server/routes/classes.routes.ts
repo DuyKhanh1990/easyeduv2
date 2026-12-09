@@ -5723,6 +5723,7 @@ export function registerClassesRoutes(app: Express): void {
   app.get("/api/schedule", async (req, res) => {
     try {
       const { from, to, teacherId, locationId } = req.query as Record<string, string>;
+      const includeStudentNames = req.query.includeStudents === "true";
       if (!from || !to) return res.status(400).json({ message: "from and to are required" });
       const todayInBangkok = getBangkokDateString();
       const user = req.user as { id?: string; username?: string } | undefined;
@@ -5872,6 +5873,34 @@ export function registerClassesRoutes(app: Express): void {
         (s.teacherIds?.includes(teacherId) ?? false) ||
         (teacherTimeAssignmentsBySession.get(s.id) ?? []).some((assignment) => assignment.teacherId === teacherId),
       );
+      const studentNamesBySession = new Map<string, string[]>();
+      const studentIdsBySession = new Map<string, Set<string>>();
+      if (includeStudentNames && responseSessions.length > 0) {
+        const visibleSessionIds = responseSessions.map((session) => session.id);
+        const studentRows = await baseDb.select({
+          classSessionId: baseSs.classSessionId,
+          studentId: baseSs.studentId,
+          fullName: students.fullName,
+        })
+          .from(baseSs)
+          .innerJoin(students, baseEq(baseSs.studentId, students.id))
+          .where(baseAnd(
+            baseInArray(baseSs.classSessionId, visibleSessionIds),
+            baseSql`${baseSs.status} != 'transferred'`,
+          ))
+          .orderBy(students.fullName);
+        for (const row of studentRows) {
+          const fullName = row.fullName?.trim();
+          if (!fullName) continue;
+          const seenIds = studentIdsBySession.get(row.classSessionId) ?? new Set<string>();
+          if (seenIds.has(row.studentId)) continue;
+          seenIds.add(row.studentId);
+          studentIdsBySession.set(row.classSessionId, seenIds);
+          const names = studentNamesBySession.get(row.classSessionId) ?? [];
+          names.push(fullName);
+          studentNamesBySession.set(row.classSessionId, names);
+        }
+      }
       const teacherIdsBySession = new Map<string, string[]>();
       const configuredRoleByClassTeacher = new Map<string, string>();
       for (const session of responseSessions) {
@@ -6001,6 +6030,7 @@ export function registerClassesRoutes(app: Express): void {
             teachers: teacherIds.map(id => staffMap.get(id) || "").filter(Boolean),
             teacherDisplayNames,
             teacherTimeAssignments,
+            ...(includeStudentNames ? { studentNames: studentNamesBySession.get(s.id) ?? [] } : {}),
             totalSessions: totalSessionsMap.get(s.classId) || 0,
             enrolledCount: enrolledCountMap.get(s.id) || 0,
             classColor: s.classColor || null,

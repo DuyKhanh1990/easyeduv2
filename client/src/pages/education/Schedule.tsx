@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import { getAuthHeaders } from "@/lib/queryClient";
 import { useMyPermissions } from "@/hooks/use-my-permissions";
+import { useToast } from "@/hooks/use-toast";
 import { getAssignedTeacherTimeRange, type TeacherTimeInterval } from "@shared/teacher-time-assignments";
 import { getScheduleWriteCapabilities, isScheduleViewOnly } from "@shared/schedule-access";
 import ExcelJS from "exceljs";
@@ -43,6 +44,7 @@ interface ScheduleSession {
   sessionIndex: number;
   totalSessions: number;
   enrolledCount: number;
+  studentNames?: string[];
   status: string;
   teachers: string[];
   teacherDisplayNames?: string[];
@@ -409,7 +411,7 @@ export function Schedule() {
               Đang tải lịch học...
             </div>
           ) : viewMode === "list-day" || viewMode === "list-week" ? (
-            <ListView sessions={filtered} onSessionClick={openSession} holidays={holidays} />
+            <ListView sessions={filtered} from={from} to={to} onSessionClick={openSession} holidays={holidays} />
           ) : viewMode === "week" ? (
             <WeekView sessions={filtered} currentDate={currentDate} onSessionClick={openSession} holidays={holidays} />
           ) : viewMode === "room" ? (
@@ -979,9 +981,28 @@ function isHolidayDate(dateStr: string, holidays: { startDate: string; endDate: 
 }
 
 // ── Schedule list export ────────────────────────────────────────────────────
-const EXPORT_COLS = 13; // number of data columns (no Ngày/Thứ — those are in day-header rows)
+const EXPORT_COLS = 14; // number of data columns (no Ngày/Thứ — those are in day-header rows)
 
-async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
+async function exportScheduleListToExcel(sessions: ScheduleSession[], from: string, to: string) {
+  const params = new URLSearchParams({ from, to, includeStudents: "true" });
+  const response = await fetch(`/api/schedule?${params}`, {
+    credentials: "include",
+    headers: getAuthHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error("Không thể tải danh sách học viên của các buổi học.");
+  }
+  const sessionsWithStudents = await response.json() as ScheduleSession[];
+  const studentNamesBySessionId = new Map<string, string[]>(
+    sessionsWithStudents.map((session) => [session.id, session.studentNames ?? []] as const),
+  );
+  const exportSessions = sessions.map((session) => ({
+    ...session,
+    studentNames: session.isFreeSession
+      ? (session.freeStudents ?? []).map((student) => student.fullName).filter(Boolean)
+      : studentNamesBySessionId.get(session.id) ?? [],
+  }));
+
   const statusLabel = (s: string) => {
     switch (s) {
       case "completed":  return "Đã dạy";
@@ -996,13 +1017,13 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
 
   const colHeaders = [
     "Cơ sở", "Tên lớp", "Mã lớp", "Giờ học", "Buổi",
-    "Giáo viên", "Sĩ số", "Phòng học",
+    "Giáo viên", "Sĩ số", "Học viên", "Phòng học",
     "Bài học", "BTVN", "Bài kiểm tra", "Giáo trình", "Trạng thái",
   ];
 
   ws.columns = [
     { width: 16 }, { width: 26 }, { width: 14 }, { width: 14 }, { width: 8 },
-    { width: 30 }, { width: 8 }, { width: 14 },
+    { width: 30 }, { width: 8 }, { width: 38 }, { width: 14 },
     { width: 28 }, { width: 28 }, { width: 22 }, { width: 22 }, { width: 14 },
   ];
 
@@ -1021,7 +1042,7 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
 
   // Group sessions by date
   const byDay = new Map<string, ScheduleSession[]>();
-  [...sessions]
+  [...exportSessions]
     .sort((a, b) => a.sessionDate.localeCompare(b.sessionDate) || (a.shiftStart ?? "").localeCompare(b.shiftStart ?? ""))
     .forEach(s => {
       if (!byDay.has(s.sessionDate)) byDay.set(s.sessionDate, []);
@@ -1062,6 +1083,7 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
         s.totalSessions > 0 ? `${s.sessionIndex}/${s.totalSessions}` : "",
         (s.teachers ?? []).join("\n"),
         s.enrolledCount > 0 ? s.enrolledCount : "",
+        (s.studentNames ?? []).join(", "),
         s.roomName || "",
         (s.lessons ?? []).join("\n"),
         (s.homeworks ?? []).join("\n"),
@@ -1080,17 +1102,19 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
         };
         cell.alignment = { vertical: "middle" };
         // Center: Giờ học, Buổi, Sĩ số, Trạng thái
-        if ([4, 5, 7, 13].includes(colIdx)) {
+        if ([4, 5, 7, 14].includes(colIdx)) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
         }
-        // Wrap + top: Giáo viên, Bài học, BTVN, Bài KT, Giáo trình
-        if ([6, 9, 10, 11, 12].includes(colIdx)) {
+        // Wrap + top: Giáo viên, Học viên, Bài học, BTVN, Bài KT, Giáo trình
+        if ([6, 8, 10, 11, 12, 13].includes(colIdx)) {
           cell.alignment = { vertical: "top", wrapText: true };
         }
       });
 
+      const studentNamesText = (s.studentNames ?? []).join(", ");
       const maxLines = Math.max(
         (s.teachers ?? []).length,
+        Math.ceil(studentNamesText.length / 42),
         (s.lessons ?? []).length,
         (s.homeworks ?? []).length,
         (s.tests ?? []).length,
@@ -1120,13 +1144,34 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[]) {
 // ── List view ──────────────────────────────────────────────────────────────
 function ListView({
   sessions,
+  from,
+  to,
   onSessionClick,
   holidays = [],
 }: {
   sessions: ScheduleSession[];
+  from: string;
+  to: string;
   onSessionClick: (s: ScheduleSession) => void;
   holidays?: { startDate: string; endDate: string }[];
 }) {
+  const { toast } = useToast();
+  const [isExporting, setIsExporting] = useState(false);
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      await exportScheduleListToExcel(sessions, from, to);
+    } catch (error) {
+      toast({
+        title: "Không thể tải xuống lịch học",
+        description: error instanceof Error ? error.message : "Vui lòng thử lại.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const byDay = useMemo(() => {
     const map = new Map<string, ScheduleSession[]>();
     sessions.forEach(s => {
@@ -1154,10 +1199,11 @@ function ListView({
             variant="outline"
             size="sm"
             className="gap-1.5 text-xs"
-            onClick={() => exportScheduleListToExcel(sessions)}
+            onClick={handleExport}
+            disabled={isExporting}
           >
             <Download className="w-3.5 h-3.5" />
-            Tải xuống
+            {isExporting ? "Đang tải..." : "Tải xuống"}
           </Button>
         </div>
         {byDay.map(([date, daySessions]) => {
