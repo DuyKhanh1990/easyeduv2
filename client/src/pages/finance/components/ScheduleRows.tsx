@@ -20,6 +20,7 @@ import { EditScheduleDialog } from "./EditScheduleDialog";
 import { ScheduleAdjustmentDialog } from "./ScheduleAdjustmentDialog";
 import { parseNum, fmtMoney, fmtDate, type ScheduleItem, STATUS_CONFIG, EINVOICE_STATUS_CONFIG, isInvoicePaidLike } from "@/types/invoice-types";
 import { getBankCode, sanitizeForBank } from "./qr-utils";
+import { createSePayPaymentReference } from "@shared/sepay-payment-reference";
 
 interface ParentInvoice {
   id: string;
@@ -566,7 +567,7 @@ export function ScheduleQRDialog({
   const sepayBankAccount = sepayBank?.bankAccount || "";
   const sepayAccountHolder = sepayBank?.accountHolder || "";
   const sepayBankCode = sepayBankName ? getBankCode(sepayBankName) : "";
-  const sepayTransferContent = `EDU${schedule.id.replace(/-/g, "").toUpperCase()}`.slice(0, 50);
+  const sepayTransferContent = createSePayPaymentReference(schedule.id);
   const sepayQrUrl = sepayAvailability?.available && sepayBankCode && sepayBankAccount
     ? `https://img.vietqr.io/image/${encodeURIComponent(sepayBankCode)}-${encodeURIComponent(sepayBankAccount)}-compact2.png?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(sepayTransferContent)}&accountName=${encodeURIComponent(sepayAccountHolder)}`
     : null;
@@ -786,7 +787,7 @@ export function ScheduleQRDialog({
               </div>
             </div>
             <p className="w-full rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              Webhook SePay hiện chỉ ghi nhận giao dịch; hệ thống chưa tự động cập nhật trạng thái hóa đơn.
+              SePay tự cập nhật hóa đơn khi khớp nội dung, số tiền và tài khoản nhận. Cấu hình Test chỉ ghi nhận giao dịch.
             </p>
           </div>
         )}

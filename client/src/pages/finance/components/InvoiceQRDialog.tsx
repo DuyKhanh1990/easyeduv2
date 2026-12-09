@@ -7,6 +7,7 @@ import { Copy, CheckCircle2, Building2, CreditCard, User, QrCode, Landmark } fro
 import { useToast } from "@/hooks/use-toast";
 import { useLanguage } from "@/hooks/use-language";
 import { type InvoiceRow, STATUS_CONFIG, isInvoicePaidLike, parseNum, fmtMoney, fmtDate } from "@/types/invoice-types";
+import { createSePayPaymentReference } from "@shared/sepay-payment-reference";
 
 interface InvoiceQRDialogProps {
   invoice: InvoiceRow | null;
@@ -185,7 +186,7 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
   // The UUID keeps the transfer memo unique per invoice or installment while
   // staying under VietQR's memo length limit.
   const sepayReferenceId = invoiceScheduleId || invoice?.id || "";
-  const sepayTransferContent = `EDU${String(sepayReferenceId).replace(/-/g, "").toUpperCase()}`.slice(0, 50);
+  const sepayTransferContent = createSePayPaymentReference(sepayReferenceId);
   const sepayQrUrl = sepayAvailability?.available && sepayBankCode && sepayBankAccount
     ? `https://img.vietqr.io/image/${encodeURIComponent(sepayBankCode)}-${encodeURIComponent(sepayBankAccount)}-compact2.png?amount=${Math.round(payAmount)}&addInfo=${encodeURIComponent(sepayTransferContent)}&accountName=${encodeURIComponent(sepayAccountHolder)}`
     : null;
@@ -247,7 +248,7 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
                 {t("finance.qrBidvAutomatic")}
               </button>
             )}
-            {sepayAvailability?.available && (
+            {sepayAvailability?.available && !invoice?.hasSchedules && (
               <button
                 onClick={() => setTab("sepay")}
                 className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${

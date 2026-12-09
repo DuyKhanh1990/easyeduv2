@@ -2622,6 +2622,11 @@ export const sepayWebhookEvents = pgTable("sepay_webhook_events", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   profileId: uuid("profile_id").notNull().references(() => sepayConnectionProfiles.id, { onDelete: "restrict" }),
   providerTransactionId: varchar("provider_transaction_id", { length: 150 }).notNull(),
+  processingStatus: varchar("processing_status", { length: 30 }).notNull().default("received"),
+  matchedInvoiceId: uuid("matched_invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  matchedScheduleId: uuid("matched_schedule_id").references(() => invoicePaymentSchedule.id, { onDelete: "set null" }),
+  processingNote: varchar("processing_note", { length: 100 }),
+  processedAt: timestamp("processed_at"),
   accountNumber: varchar("account_number", { length: 100 }).notNull(),
   subAccount: varchar("sub_account", { length: 150 }),
   transferType: varchar("transfer_type", { length: 20 }).notNull(),
@@ -2634,6 +2639,8 @@ export const sepayWebhookEvents = pgTable("sepay_webhook_events", {
 }, (table) => ({
   profileTransactionUnique: uniqueIndex("sepay_webhook_profile_transaction_uidx")
     .on(table.profileId, table.providerTransactionId),
+  statusReceivedIdx: index("sepay_webhook_status_received_idx")
+    .on(table.processingStatus, table.receivedAt),
 }));
 
 export type SePayWebhookEvent = typeof sepayWebhookEvents.$inferSelect;

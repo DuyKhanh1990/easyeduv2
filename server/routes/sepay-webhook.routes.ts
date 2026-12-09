@@ -1,10 +1,11 @@
 import crypto from "node:crypto";
 import type { Express, Request } from "express";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { sepayConnectionProfiles, sepayWebhookEvents } from "@shared/schema";
 import { decrypt } from "../services/crypto.service";
+import { processSePayWebhookEvent } from "../services/sepay/sepay-reconciliation.service";
 
 const webhookPayloadSchema = z.object({
   id: z.union([z.string(), z.number().finite()])
@@ -27,6 +28,11 @@ const webhookPayloadSchema = z.object({
   referenceCode: z.union([z.string(), z.number().finite()]).nullish()
     .transform((value) => value == null ? null : String(value).trim().slice(0, 150)),
 }).passthrough();
+
+function cents(value: unknown): number {
+  const amount = Number(value ?? 0);
+  return Number.isFinite(amount) ? Math.round(amount * 100) : Number.NaN;
+}
 
 function verifySePaySignature(
   rawBody: Buffer,
@@ -79,7 +85,7 @@ export function registerSePayWebhookRoutes(app: Express) {
       // SePay does not retry a notification the integration intentionally ignores.
       if (payload.transferType !== "in") return res.status(200).json({ success: true });
 
-      await db
+      const [inserted] = await db
         .insert(sepayWebhookEvents)
         .values({
           profileId: profile.id,
@@ -95,8 +101,32 @@ export function registerSePayWebhookRoutes(app: Express) {
         })
         .onConflictDoNothing({
           target: [sepayWebhookEvents.profileId, sepayWebhookEvents.providerTransactionId],
-        });
+        })
+        .returning({ id: sepayWebhookEvents.id });
+      let eventId = inserted?.id;
 
+      if (!eventId) {
+        const [existing] = await db.select({
+          id: sepayWebhookEvents.id,
+          accountNumber: sepayWebhookEvents.accountNumber,
+          transferAmount: sepayWebhookEvents.transferAmount,
+          content: sepayWebhookEvents.content,
+        }).from(sepayWebhookEvents).where(and(
+          eq(sepayWebhookEvents.profileId, profile.id),
+          eq(sepayWebhookEvents.providerTransactionId, payload.id),
+        )).limit(1);
+        if (!existing) throw new Error("SePay transaction could not be persisted");
+        const samePayload =
+          existing.accountNumber === payload.accountNumber &&
+          cents(existing.transferAmount) === cents(payload.transferAmount) &&
+          (existing.content ?? "") === (payload.content ?? "");
+        if (!samePayload) {
+          return res.status(409).json({ success: false });
+        }
+        eventId = existing.id;
+      }
+
+      await processSePayWebhookEvent(eventId);
       return res.status(200).json({ success: true });
     } catch (error) {
       console.error("[SePay webhook] Failed to authenticate or persist incoming event");
