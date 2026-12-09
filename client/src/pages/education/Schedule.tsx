@@ -981,7 +981,7 @@ function isHolidayDate(dateStr: string, holidays: { startDate: string; endDate: 
 }
 
 // ── Schedule list export ────────────────────────────────────────────────────
-const EXPORT_COLS = 14; // number of data columns (no Ngày/Thứ — those are in day-header rows)
+const EXPORT_COLS = 13; // number of data columns (no Ngày/Thứ — those are in day-header rows)
 
 async function exportScheduleListToExcel(sessions: ScheduleSession[], from: string, to: string) {
   const params = new URLSearchParams({ from, to, includeStudents: "true" });
@@ -1003,28 +1003,19 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[], from: stri
       : studentNamesBySessionId.get(session.id) ?? [],
   }));
 
-  const statusLabel = (s: string) => {
-    switch (s) {
-      case "completed":  return "Đã dạy";
-      case "cancelled":  return "Đã huỷ";
-      case "substitute": return "Dạy thay";
-      default:           return "Chưa dạy";
-    }
-  };
-
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet("Lịch học");
 
   const colHeaders = [
     "Cơ sở", "Tên lớp", "Mã lớp", "Giờ học", "Buổi",
     "Giáo viên", "Sĩ số", "Học viên", "Phòng học",
-    "Bài học", "BTVN", "Bài kiểm tra", "Giáo trình", "Trạng thái",
+    "Bài học", "BTVN", "Bài kiểm tra", "Giáo trình",
   ];
 
   ws.columns = [
     { width: 16 }, { width: 26 }, { width: 14 }, { width: 14 }, { width: 8 },
     { width: 30 }, { width: 8 }, { width: 38 }, { width: 14 },
-    { width: 28 }, { width: 28 }, { width: 22 }, { width: 22 }, { width: 14 },
+    { width: 28 }, { width: 28 }, { width: 22 }, { width: 22 },
   ];
 
   // Column header row (frozen)
@@ -1089,7 +1080,6 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[], from: stri
         (s.homeworks ?? []).join("\n"),
         (s.tests ?? []).join("\n"),
         (s.curriculums ?? []).join("\n"),
-        statusLabel(s.status),
       ]);
 
       row.eachCell((cell, colIdx) => {
@@ -1101,8 +1091,8 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[], from: stri
           right: { style: "thin", color: { argb: "FFE5E7EB" } },
         };
         cell.alignment = { vertical: "middle" };
-        // Center: Giờ học, Buổi, Sĩ số, Trạng thái
-        if ([4, 5, 7, 14].includes(colIdx)) {
+        // Center: Giờ học, Buổi, Sĩ số
+        if ([4, 5, 7].includes(colIdx)) {
           cell.alignment = { vertical: "middle", horizontal: "center" };
         }
         // Wrap + top: Giáo viên, Học viên, Bài học, BTVN, Bài KT, Giáo trình
