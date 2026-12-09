@@ -15,7 +15,7 @@ import {
   prepareReceiptTemplateForEditing,
 } from "./invoiceReceiptTemplateUtils";
 
-interface InvoicePrintData {
+export interface InvoicePrintData {
   id: string;
   sourceInvoiceId?: string;
   code?: string | null;
@@ -106,6 +106,8 @@ interface InvoicePrintData {
     paidAt?: string | null;
     paymentMethod?: string | null;
   }>;
+  hasSchedules?: boolean;
+  scheduleCount?: number;
 }
 
 function fmtMoney(n: number) {
@@ -273,7 +275,7 @@ export function renderHistoryHtml(schedule: NonNullable<InvoicePrintData["paymen
   </table>`;
 }
 
-type PromoOption = { id: string; name: string; valueType?: string; valueAmount?: string | number };
+export type PromoOption = { id: string; name: string; valueType?: string; valueAmount?: string | number };
 
 function calcAdjustmentAmount(opt: PromoOption | undefined, base: number): number {
   if (!opt) return 0;
@@ -887,7 +889,7 @@ export function renderTemplate(
   return output;
 }
 
-const PAGE_SIZES: Record<string, { width: string; widthLandscape: string; cssSize: string }> = {
+export const PAGE_SIZES: Record<string, { width: string; widthLandscape: string; cssSize: string }> = {
   A4:  { width: "210mm", widthLandscape: "297mm", cssSize: "A4" },
   A5:  { width: "148mm", widthLandscape: "210mm", cssSize: "A5" },
   K80: { width: "80mm",  widthLandscape: "80mm",  cssSize: "80mm auto" },

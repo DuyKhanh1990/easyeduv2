@@ -65,6 +65,7 @@ import { SplitScheduleDialog } from "./components/SplitScheduleDialog";
 import { ScheduleAdjustmentDialog } from "./components/ScheduleAdjustmentDialog";
 import { InvoiceTemplateList } from "./InvoiceTemplateList";
 import { InvoicePrintPreview } from "./InvoicePrintPreview";
+import { InvoiceBatchPrintPreview, type InvoiceBatchPrintTarget } from "./InvoiceBatchPrintPreview";
 import { InvoiceQRDialog } from "./components/InvoiceQRDialog";
 import { ScheduleProgressPopover } from "./components/ScheduleProgressPopover";
 import {
@@ -1041,66 +1042,6 @@ function renderInvoiceCell(
   }
 }
 
-function BulkPrintDialog({
-  open,
-  onOpenChange,
-  onConfirm,
-  defaultTemplateId,
-  onTemplateChange,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  onConfirm: (templateId: string) => void;
-  defaultTemplateId: string;
-  onTemplateChange: (id: string) => void;
-}) {
-  const { t } = useLanguage();
-  const { data: templates = [] } = useQuery<{ id: string; name: string; invoiceType: string }[]>({
-    queryKey: ["/api/finance/invoice-print-templates"],
-    queryFn: async () => {
-      const res = await fetch("/api/finance/invoice-print-templates", { credentials: "include" });
-      if (!res.ok) return [];
-      return res.json();
-    },
-    enabled: open,
-  });
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{t("finance.print")}</DialogTitle>
-        </DialogHeader>
-        <div className="py-2 space-y-3">
-          <div className="space-y-1.5">
-            <label className="text-sm text-muted-foreground">{t("finance.choosePrintTemplate")}</label>
-            <Select value={defaultTemplateId} onValueChange={onTemplateChange}>
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder={t("finance.choosePrintTemplatePlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                {templates.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("finance.cancel")}</Button>
-          <Button
-            className="bg-purple-600 hover:bg-purple-700"
-            disabled={!defaultTemplateId}
-            onClick={() => onConfirm(defaultTemplateId)}
-          >
-             {t("finance.printAction")}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function BulkDueDateDialog({
   open,
   onOpenChange,
@@ -1735,10 +1676,7 @@ export default function Invoices() {
     queryKey: ["/api/einvoice/config"],
   });
   const isUsbSigning = (einvoiceCfg?.signingType ?? "usb") === "usb";
-  const [bulkPrintOpen, setBulkPrintOpen] = useState(false);
-  const [bulkPrintTemplateId, setBulkPrintTemplateId] = useState<string>("");
-  const [bulkPrintInvoice, setBulkPrintInvoice] = useState<InvoiceRow | null>(null);
-  const [printTemplateId, setPrintTemplateId] = useState<string | undefined>(undefined);
+  const [bulkPrintTargets, setBulkPrintTargets] = useState<InvoiceBatchPrintTarget[] | null>(null);
   const [bulkAssignClassOpen, setBulkAssignClassOpen] = useState(false);
   const [bulkAssignClassId, setBulkAssignClassId] = useState<string>("");
   const [bulkDueDateOpen, setBulkDueDateOpen] = useState(false);
@@ -2897,16 +2835,38 @@ export default function Invoices() {
                     <div className="px-2 py-1.5 text-sm font-semibold text-muted-foreground border-b mb-1">{t("finance.bulkActionsTitle")}</div>
                     <ActionMenuItem
                       className="flex items-center gap-3 py-2 cursor-pointer rounded-lg hover:bg-accent"
-                      disabled={selectedIds.size === 0}
                       onClick={() => {
-                        const firstId = Array.from(selectedIds)[0];
-                        const firstInv = invoices.find(i => i.id === firstId) ?? null;
-                        setBulkPrintInvoice(firstInv);
-                        setBulkPrintTemplateId("");
-                        setBulkPrintOpen(true);
+                        const invoiceTargets = Array.from(selectedIds).flatMap((invoiceId) => {
+                          const invoice = invoices.find((item) => item.id === invoiceId);
+                          return invoice ? [{ key: `invoice-${invoiceId}`, invoice }] : [];
+                        });
+                        const scheduleTargets = Array.from(selectedSchedules.values()).flatMap((schedule) => {
+                          const invoice = invoices.find((item) => item.id === schedule.invoiceId)
+                            ?? displayInvoices.find((item) => item.scheduleId === schedule.id)?.parentInvoice;
+                          return invoice
+                            ? [{ key: `schedule-${schedule.id}`, invoice, schedule }]
+                            : [];
+                        });
+                        const targets = [...invoiceTargets, ...scheduleTargets];
+                        if (targets.length === 0) {
+                          toast({
+                            title: "Không tìm thấy hóa đơn được chọn",
+                            description: "Vui lòng tải lại danh sách rồi thử lại.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        if (targets.length !== totalSelectedCount) {
+                          toast({
+                            title: "Một số hóa đơn không tải được",
+                            description: "Các hóa đơn tìm thấy sẽ được đưa vào bản xem trước.",
+                            variant: "destructive",
+                          });
+                        }
+                        setBulkPrintTargets(targets);
                       }}
                     >
-                      <FileText className="w-4 h-4 text-cyan-600" /><span>{t("finance.printTemplates")}</span>
+                      <FileText className="w-4 h-4 text-cyan-600" /><span>{t("finance.printInvoice")}</span>
                     </ActionMenuItem>
                     {allowedStatusTargets.includes("unpaid") && (
                       <ActionMenuItem
@@ -3736,8 +3696,7 @@ export default function Invoices() {
             ...(printPreviewInvoice as any),
             subjectName: (printPreviewInvoice as any).name ?? null,
           }}
-          templateId={printTemplateId}
-          onClose={() => { setPrintPreviewInvoice(null); setPrintTemplateId(undefined); }}
+          onClose={() => setPrintPreviewInvoice(null)}
         />
       )}
 
@@ -4007,19 +3966,12 @@ export default function Invoices() {
         />
       )}
 
-      {/* Bulk print — select template dialog */}
-      <BulkPrintDialog
-        open={bulkPrintOpen}
-        onOpenChange={setBulkPrintOpen}
-        onConfirm={(templateId) => {
-          if (!bulkPrintInvoice) return;
-          setBulkPrintOpen(false);
-          setPrintTemplateId(templateId || undefined);
-          setPrintPreviewInvoice(bulkPrintInvoice);
-        }}
-        defaultTemplateId={bulkPrintTemplateId}
-        onTemplateChange={setBulkPrintTemplateId}
-      />
+      {bulkPrintTargets && (
+        <InvoiceBatchPrintPreview
+          targets={bulkPrintTargets}
+          onClose={() => setBulkPrintTargets(null)}
+        />
+      )}
 
       {/* Invoice Template List dialog */}
       <InvoiceTemplateList open={printTemplateOpen} onOpenChange={setPrintTemplateOpen} />
