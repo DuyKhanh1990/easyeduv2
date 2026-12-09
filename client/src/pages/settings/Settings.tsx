@@ -70,6 +70,7 @@ import { EducationConfigHistoryTab } from "@/pages/education/EducationConfigHist
 import { useLanguage } from "@/hooks/use-language";
 import { ZbsStandardTemplates } from "@/components/settings/zbs-template-library/ZbsStandardTemplates";
 import ZbsSharedLogoSettings from "@/components/settings/zbs-template-library/ZbsSharedLogoSettings";
+import { BidvSmallMerchantPanel } from "@/pages/settings/BidvSmallMerchantPanel";
 
 const SETTINGS_HREF = "/settings";
 const SETTINGS_HISTORY_RESOURCES = {
@@ -3977,12 +3978,27 @@ function AIAccountsManager() {
 
 // ─── Payment Gateway Config ───────────────────────────────────────────────────
 
-const PAYMENT_PROVIDERS = [
+type PaymentProvider = {
+  id: string;
+  name: string;
+  fields: Array<{ key: string; label: string }>;
+  isBidv?: boolean;
+  isBidvSmallMerchant?: boolean;
+  isSePay?: boolean;
+};
+
+const PAYMENT_PROVIDERS: PaymentProvider[] = [
   {
     id: "bidv",
     name: "BIDV",
     fields: [],
     isBidv: true,
+  },
+  {
+    id: "bidv-small-merchant",
+    name: "BIDV tiểu thương",
+    fields: [],
+    isBidvSmallMerchant: true,
   },
   {
     id: "sepay",
@@ -5453,9 +5469,11 @@ function PaymentGatewayConfig() {
         </div>
 
         {/* RIGHT: Table view or custom panel */}
-        <div className={activeProvider === "bidv" || activeProvider === "sepay" ? "overflow-y-auto" : "flex flex-col"}>
+        <div className={activeProvider === "bidv" || activeProvider === "bidv-small-merchant" || activeProvider === "sepay" ? "overflow-y-auto" : "flex flex-col"}>
           {activeProvider === "bidv" ? (
             <BidvPanel />
+          ) : activeProvider === "bidv-small-merchant" ? (
+            <BidvSmallMerchantPanel />
           ) : activeProvider === "sepay" ? (
             <SePayPanel />
           ) : (
