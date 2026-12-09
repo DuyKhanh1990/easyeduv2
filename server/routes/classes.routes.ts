@@ -5561,6 +5561,46 @@ export function registerClassesRoutes(app: Express): void {
         });
       }
 
+      const afterIndexByBeforeIndex = new Map<number, number>();
+      for (const beforeSession of excludeSessionsBefore) {
+        if (beforeSession.sessionIndex == null) continue;
+        const precedingShift = sorted.reduce((total, range) => (
+          range.toIndex < beforeSession.sessionIndex!
+            ? total + range.toIndex - range.fromIndex + 1
+            : total
+        ), 0);
+        afterIndexByBeforeIndex.set(
+          beforeSession.sessionIndex,
+          beforeSession.sessionIndex - precedingShift,
+        );
+      }
+      const afterIndexes = [...new Set(afterIndexByBeforeIndex.values())];
+      let afterSessionsByIndex = new Map<number, CycleSessionInfo>();
+      if (afterIndexes.length > 0) {
+        const afterSessions = await fetchSessionsWithTeachers(
+          classId,
+          Math.min(...afterIndexes),
+          Math.max(...afterIndexes),
+        );
+        afterSessionsByIndex = new Map(
+          afterSessions.flatMap((session) =>
+            session.sessionIndex == null ? [] : [[session.sessionIndex, session] as const],
+          ),
+        );
+      }
+      const excludeSessionsAfter = excludeSessionsBefore.map((beforeSession) => {
+        const afterSessionIndex = beforeSession.sessionIndex == null
+          ? null
+          : afterIndexByBeforeIndex.get(beforeSession.sessionIndex) ?? null;
+        return {
+          fromSessionIndex: beforeSession.sessionIndex,
+          toSessionIndex: afterSessionIndex,
+          session: afterSessionIndex == null
+            ? null
+            : afterSessionsByIndex.get(afterSessionIndex) ?? null,
+        };
+      });
+
       // Activity log
       try {
         const [exClassInfo] = await db.select({ locationId: classes.locationId })
@@ -5578,6 +5618,7 @@ export function registerClassesRoutes(app: Express): void {
               fromSessionIndex: range.fromIndex,
               toSessionIndex: range.toIndex,
             })),
+            afterSessions: excludeSessionsAfter,
           }),
         });
       } catch (logErr) {

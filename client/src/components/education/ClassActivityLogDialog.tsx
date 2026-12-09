@@ -972,6 +972,11 @@ function tryParseUpdateCycleSessions(raw: string | null): UpdateCycleSessionEntr
 type ExclusionLogMetadata = {
   reason: string | null;
   ranges: Array<{ fromSessionIndex: number; toSessionIndex: number }>;
+  afterSessions: Array<{
+    fromSessionIndex: number | null;
+    toSessionIndex: number | null;
+    session: UpdateCycleSessionEntry | null;
+  }>;
 };
 
 function tryParseExclusionLogMetadata(raw: string | null): ExclusionLogMetadata | null {
@@ -984,9 +989,19 @@ function tryParseExclusionLogMetadata(raw: string | null): ExclusionLogMetadata 
           Number.isInteger(range?.fromSessionIndex) && Number.isInteger(range?.toSessionIndex),
         )
       : [];
+    const afterSessions = Array.isArray(parsed.afterSessions)
+      ? parsed.afterSessions.filter((entry: any) =>
+          (entry?.fromSessionIndex == null || Number.isInteger(entry.fromSessionIndex)) &&
+          (entry?.toSessionIndex == null || Number.isInteger(entry.toSessionIndex)) &&
+          (entry?.session == null ||
+            (typeof entry.session.sessionDate === "string" &&
+              Number.isInteger(entry.session.weekday))),
+        )
+      : [];
     return {
       reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.trim() : null,
       ranges,
+      afterSessions,
     };
   } catch {
     return null;
@@ -1068,9 +1083,12 @@ function UpdateCycleDetailView({ log }: { log: ActivityLog }) {
 function ExclusionDetailView({ log }: { log: ActivityLog }) {
   const sessions = tryParseUpdateCycleSessions(log.oldContent) ?? [];
   const metadata = tryParseExclusionLogMetadata(log.newContent);
-  if (sessions.length === 0 && !metadata?.ranges.length && !metadata?.reason) {
+  if (sessions.length === 0 && !metadata?.ranges.length && !metadata?.reason && !metadata?.afterSessions.length) {
     return <div className="text-xs text-muted-foreground italic">Nhật ký này không có bản chụp chi tiết các buổi đã loại trừ.</div>;
   }
+  const afterByBeforeIndex = new Map(
+    (metadata?.afterSessions ?? []).map((entry) => [entry.fromSessionIndex, entry.session]),
+  );
 
   return (
     <div className="space-y-4">
@@ -1095,15 +1113,34 @@ function ExclusionDetailView({ log }: { log: ActivityLog }) {
       </div>
       {sessions.length > 0 ? (
         <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Danh sách buổi trước khi loại trừ
+          <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <span>Trước khi loại trừ</span>
+            <span aria-hidden="true">→</span>
+            <span>Sau khi loại trừ tương ứng</span>
           </div>
-          <div className="flex flex-col gap-1">
-            {sessions.map((session, index) => (
-              <div key={`${session.sessionIndex ?? "unknown"}-${session.sessionDate}-${index}`} className="rounded border border-border/50 px-3 py-2 text-xs">
-                {formatCycleSessionLine(session)}
-              </div>
-            ))}
+          <div className="flex flex-col gap-1.5">
+            {sessions.map((beforeSession, index) => {
+              const hasAfterSnapshot = (metadata?.afterSessions ?? []).some(
+                (entry) => entry.fromSessionIndex === beforeSession.sessionIndex,
+              );
+              const afterSession = afterByBeforeIndex.get(beforeSession.sessionIndex) ?? null;
+              return (
+                <div
+                  key={`${beforeSession.sessionIndex ?? "unknown"}-${beforeSession.sessionDate}-${index}`}
+                  className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 rounded border border-border/50 px-3 py-2 text-xs"
+                >
+                  <span className="break-words">{formatCycleSessionLine(beforeSession)}</span>
+                  <span aria-hidden="true" className="font-mono text-muted-foreground">→</span>
+                  <span className={afterSession ? "break-words font-medium text-emerald-700 dark:text-emerald-400" : "break-words italic text-muted-foreground"}>
+                    {afterSession
+                      ? formatCycleSessionLine(afterSession)
+                      : hasAfterSnapshot
+                        ? "Không có buổi tương ứng sau khi loại trừ"
+                        : "Nhật ký cũ chưa lưu dữ liệu sau loại trừ"}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : (
