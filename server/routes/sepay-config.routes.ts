@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { locations, sepayConnectionProfiles, systemSettings } from "@shared/schema";
+import { locations, sepayConnectionProfiles, sepayWebhookEvents, systemSettings } from "@shared/schema";
 import { decrypt, encrypt } from "../services/crypto.service";
 
 const SEPAY_ENVIRONMENT_KEY = "sepay.environment";
@@ -170,6 +170,15 @@ export function registerSePayConfigRoutes(app: Express) {
     if (!id.success) return res.status(400).json({ message: "Mã cấu hình SePay không hợp lệ." });
 
     try {
+      const [receivedEvent] = await db
+        .select({ id: sepayWebhookEvents.id })
+        .from(sepayWebhookEvents)
+        .where(eq(sepayWebhookEvents.profileId, id.data))
+        .limit(1);
+      if (receivedEvent) {
+        return res.status(409).json({ message: "Không thể xóa kết nối đã nhận webhook để giữ lịch sử giao dịch." });
+      }
+
       const deleted = await db
         .delete(sepayConnectionProfiles)
         .where(eq(sepayConnectionProfiles.id, id.data))

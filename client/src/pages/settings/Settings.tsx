@@ -3,7 +3,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useLocations, useCreateLocation, useUpdateLocation, useDeleteLocation } from "@/hooks/use-locations";
 import { useDepartments, useCreateDepartment, useUpdateDepartment, useDeleteDepartment, useCreateRole, useUpdateRole, useDeleteRole } from "@/hooks/use-departments";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { MapPin, Building, ShieldCheck, Plus, Loader2, Edit2, Trash2, Users, QrCode, Image as ImageIcon, LayoutGrid, UserCog, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Bot, Eye, EyeOff, CheckCircle2, XCircle, Trash, CreditCard, Plug, Power, FlaskConical, Camera, Upload, Server, AlertCircle, CalendarDays, Download, Search } from "lucide-react";
+import { MapPin, Building, ShieldCheck, Plus, Loader2, Edit2, Trash2, Users, QrCode, Image as ImageIcon, LayoutGrid, UserCog, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Bot, Eye, EyeOff, CheckCircle2, XCircle, Trash, CreditCard, Plug, Power, FlaskConical, Camera, Upload, Server, AlertCircle, CalendarDays, Download, Search, Copy } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -5780,7 +5780,7 @@ function SePayPanel() {
       ) : (
         <div className="p-4 md:p-5 space-y-4">
           <div className="rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
-            Có thể dùng một kết nối cho nhiều cơ sở hoặc tạo kết nối riêng cho từng cơ sở. Mỗi kết nối lưu môi trường và khóa HMAC riêng. Nhận webhook và thanh toán QR sẽ được bật ở bước tiếp theo.
+            Có thể dùng một kết nối cho nhiều cơ sở hoặc tạo kết nối riêng cho từng cơ sở. Mỗi hồ sơ có URL webhook và khóa HMAC riêng. Hiện webhook chỉ ghi nhận giao dịch đến; QR và tự cập nhật hóa đơn sẽ làm ở bước sau.
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -5802,6 +5802,7 @@ function SePayPanel() {
                 const appliedLocations = (locations || []).filter((location: any) =>
                   profile.locationIds?.includes(location.id)
                 );
+                const webhookUrl = `${window.location.origin}/api/sepay/webhook/${profile.id}`;
                 return (
                   <div key={profile.id} className="rounded-lg border p-3 md:p-4 flex flex-col md:flex-row md:items-center gap-3">
                     <div className="flex-1 min-w-0">
@@ -5817,6 +5818,30 @@ function SePayPanel() {
                           ? appliedLocations.map((location: any) => location.name).join(", ")
                           : "Không có cơ sở"}
                       </p>
+                      <div className="mt-2 flex max-w-2xl items-center gap-2">
+                        <Input
+                          readOnly
+                          value={webhookUrl}
+                          className="h-8 font-mono text-xs"
+                          aria-label={`Webhook URL ${profile.name}`}
+                          data-testid={`input-sepay-webhook-url-${profile.id}`}
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(webhookUrl);
+                              toast({ title: "Đã sao chép URL webhook" });
+                            } catch {
+                              toast({ title: "Không thể sao chép URL webhook", variant: "destructive" });
+                            }
+                          }}
+                          data-testid={`button-sepay-copy-webhook-${profile.id}`}
+                        >
+                          <Copy className="w-3.5 h-3.5 mr-1.5" /> Sao chép
+                        </Button>
+                      </div>
                     </div>
                     <div className="flex gap-2 self-end md:self-auto">
                       <Button size="sm" variant="outline" onClick={() => openEditDialog(profile)} data-testid={`button-sepay-edit-${profile.id}`}>
@@ -5972,7 +5997,7 @@ function SePayPanel() {
               <AlertDialogHeader>
                 <AlertDialogTitle>Xóa kết nối SePay?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Kết nối “{deleteTarget?.name}” sẽ bị xóa khỏi cấu hình. Việc này không xóa giao dịch ngân hàng.
+                  Kết nối “{deleteTarget?.name}” sẽ bị xóa khỏi cấu hình. Nếu đã nhận webhook, hệ thống sẽ giữ kết nối để bảo toàn lịch sử.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

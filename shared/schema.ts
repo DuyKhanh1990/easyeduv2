@@ -2618,6 +2618,26 @@ export const sepayConnectionProfiles = pgTable("sepay_connection_profiles", {
 
 export type SePayConnectionProfile = typeof sepayConnectionProfiles.$inferSelect;
 
+export const sepayWebhookEvents = pgTable("sepay_webhook_events", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  profileId: uuid("profile_id").notNull().references(() => sepayConnectionProfiles.id, { onDelete: "restrict" }),
+  providerTransactionId: varchar("provider_transaction_id", { length: 150 }).notNull(),
+  accountNumber: varchar("account_number", { length: 100 }).notNull(),
+  subAccount: varchar("sub_account", { length: 150 }),
+  transferType: varchar("transfer_type", { length: 20 }).notNull(),
+  transferAmount: numeric("transfer_amount", { precision: 18, scale: 2 }).notNull(),
+  content: text("content"),
+  paymentCode: varchar("payment_code", { length: 150 }),
+  transactionDate: varchar("transaction_date", { length: 50 }),
+  referenceCode: varchar("reference_code", { length: 150 }),
+  receivedAt: timestamp("received_at").defaultNow().notNull(),
+}, (table) => ({
+  profileTransactionUnique: uniqueIndex("sepay_webhook_profile_transaction_uidx")
+    .on(table.profileId, table.providerTransactionId),
+}));
+
+export type SePayWebhookEvent = typeof sepayWebhookEvents.$inferSelect;
+
 // ==========================================
 // TASK STATUSES (Trạng thái công việc)
 // ==========================================

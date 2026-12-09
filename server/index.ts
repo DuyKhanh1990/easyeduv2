@@ -93,6 +93,7 @@ const SENSITIVE_PATHS = [
   "/api/call-center/omicall/sdk-credentials",
   "/api/chat/credentials",
   "/api/call-center/voip24h/config/reveal",
+  "/api/sepay/webhook/",
 ];
 const LOG_BODY_MAX = process.env.NODE_ENV === "production" ? 300 : Infinity;
 

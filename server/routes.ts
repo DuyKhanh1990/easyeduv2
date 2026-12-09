@@ -75,6 +75,7 @@ import { encrypt } from "./lib/encryption";
 import { registerDeferredTuitionRoutes } from "./routes/deferred-tuition.routes";
 import { registerBidvAdminRoutes } from "./routes/bidv.routes";
 import { registerSePayConfigRoutes } from "./routes/sepay-config.routes";
+import { registerSePayWebhookRoutes } from "./routes/sepay-webhook.routes";
 import { registerBidvGatewayRoutes } from "./routes/bidv-gateway.routes";
 import { registerBidvReconciliationRoutes } from "./routes/bidv-reconciliation.routes";
 import { registerShortLinkRoutes } from "./routes/shortlink.routes";
@@ -417,6 +418,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (req.path === "/facebook/oauth/callback") return next(); // Facebook OAuth redirect — không có session
     if (req.path === "/bidv/getbill") return next();    // BIDV webhook không cần auth
     if (req.path === "/bidv/paybill") return next();    // BIDV webhook không cần auth
+    if (req.path.startsWith("/sepay/webhook/")) return next(); // SePay webhook xác thực bằng HMAC
     if (req.path === "/internal/bidv-gateway/registry") return next(); // HMAC-authenticated gateway registration
     if (req.path === "/admin/tinode-push-test") return next(); // Debug endpoint — localhost only
     if (req.path === "/admin/expo-push-test") return next(); // Debug endpoint — localhost only
@@ -439,6 +441,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (req.path === "/facebook/oauth/callback") return next(); // Facebook OAuth redirect bypass
     if (req.path === "/bidv/getbill") return next();    // BIDV webhook bypass
     if (req.path === "/bidv/paybill") return next();    // BIDV webhook bypass
+    if (req.path.startsWith("/sepay/webhook/")) return next(); // SePay webhook bypass
     if (req.path === "/internal/bidv-gateway/registry") return next(); // HMAC-authenticated gateway registration
     if (req.path === "/admin/tinode-push-test") return next(); // Debug endpoint
     if (req.path === "/admin/expo-push-test") return next(); // Debug endpoint
@@ -573,6 +576,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerDeferredTuitionRoutes(app);
   registerBidvAdminRoutes(app);
   registerSePayConfigRoutes(app);
+  registerSePayWebhookRoutes(app);
   registerBidvGatewayRoutes(app);
   registerBidvReconciliationRoutes(app);
   registerReconciliationRoutes(app);
