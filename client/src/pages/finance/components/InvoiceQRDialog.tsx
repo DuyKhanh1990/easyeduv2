@@ -14,7 +14,7 @@ interface InvoiceQRDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-type Tab = "standard" | "bidv";
+type Tab = "standard" | "bidv" | "sepay";
 
 interface BidvVaInfo {
   vaCode: string;
@@ -26,6 +26,12 @@ interface BidvVaInfo {
 
 interface BidvQrStatus {
   isQrEnabled: boolean;
+}
+
+interface SePayLocationAvailability {
+  available: boolean;
+  ambiguous: boolean;
+  environment: "test" | "live" | null;
 }
 
 import { getBankCode, sanitizeForBank, sanitizeForBankPreservingCase } from "./qr-utils";
@@ -51,9 +57,9 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
 
   const { data: locationsData } = useQuery<any[]>({ queryKey: ["/api/locations"] });
 
-  const location = locationsData?.find(
-    (l) => l.name === invoice?.branch || (locationsData?.length === 1)
-  ) ?? locationsData?.[0];
+  const location = locationsData?.find((l) => l.id === invoice?.locationId)
+    ?? locationsData?.find((l) => l.name === invoice?.branch || (locationsData?.length === 1))
+    ?? locationsData?.[0];
 
   const grandTotal = parseNum(invoice?.grandTotal);
   const remainingAmount = parseNum(invoice?.remainingAmount);
@@ -78,6 +84,13 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
   });
   // Giữ hành vi hiện tại trong lúc tải hoặc khi cơ sở chưa có cấu hình.
   const isBidvQrEnabled = bidvQrStatus?.isQrEnabled ?? true;
+
+  const { data: sepayAvailability } = useQuery<SePayLocationAvailability>({
+    queryKey: [`/api/sepay/location-availability?locationId=${effectiveLocationId}`],
+    enabled: !!effectiveLocationId && open,
+    staleTime: 60 * 1000,
+    retry: false,
+  });
 
   const parseBanks = (loc: any) => {
     if (!loc) return [];
@@ -160,6 +173,23 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
     ? `https://img.vietqr.io/image/BIDV-${bidvVa.vaCode}-compact2.png?amount=${Math.round(payAmount)}&addInfo=${encodeURIComponent(bidvAddInfo)}&accountName=${encodeURIComponent(bidvVa.accountName || "BIDV")}`
     : null;
 
+  const sepayBank = primaryBank ?? (effectiveLoc?.bankAccount ? {
+    bankName: effectiveLoc.bankName,
+    bankAccount: effectiveLoc.bankAccount,
+    accountHolder: effectiveLoc.accountHolder,
+  } : null);
+  const sepayBankName = sepayBank?.bankName || "";
+  const sepayBankAccount = sepayBank?.bankAccount || "";
+  const sepayAccountHolder = sepayBank?.accountHolder || "";
+  const sepayBankCode = sepayBankName ? getBankCode(sepayBankName) : "";
+  // The UUID keeps the transfer memo unique per invoice or installment while
+  // staying under VietQR's memo length limit.
+  const sepayReferenceId = invoiceScheduleId || invoice?.id || "";
+  const sepayTransferContent = `EDU${String(sepayReferenceId).replace(/-/g, "").toUpperCase()}`.slice(0, 50);
+  const sepayQrUrl = sepayAvailability?.available && sepayBankCode && sepayBankAccount
+    ? `https://img.vietqr.io/image/${encodeURIComponent(sepayBankCode)}-${encodeURIComponent(sepayBankAccount)}-compact2.png?amount=${Math.round(payAmount)}&addInfo=${encodeURIComponent(sepayTransferContent)}&accountName=${encodeURIComponent(sepayAccountHolder)}`
+    : null;
+
   const handleCopy = useCallback((text: string, label: string) => {
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
@@ -178,6 +208,10 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
     if (!isBidvQrEnabled && tab === "bidv") setTab("standard");
   }, [isBidvQrEnabled, tab]);
 
+  useEffect(() => {
+    if (!sepayAvailability?.available && tab === "sepay") setTab("standard");
+  }, [sepayAvailability?.available, tab]);
+
   if (!invoice) return null;
 
   return (
@@ -189,10 +223,10 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
             {t("finance.invoicePaymentTitle")}
           </DialogTitle>
           {/* Tab selector */}
-          <div className="flex gap-1 mt-3 border-b border-border">
+          <div className="flex gap-1 mt-3 border-b border-border overflow-x-auto">
             <button
               onClick={() => setTab("standard")}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 tab === "standard"
                   ? "border-purple-600 text-purple-600"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -203,7 +237,7 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
             {isBidvQrEnabled && (
               <button
                 onClick={() => setTab("bidv")}
-                className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 ${
+                className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   tab === "bidv"
                     ? "border-blue-600 text-blue-600"
                     : "border-transparent text-muted-foreground hover:text-foreground"
@@ -213,7 +247,24 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
                 {t("finance.qrBidvAutomatic")}
               </button>
             )}
+            {sepayAvailability?.available && (
+              <button
+                onClick={() => setTab("sepay")}
+                className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  tab === "sepay"
+                    ? "border-emerald-600 text-emerald-700"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+                data-testid="tab-sepay-qr"
+              >
+                <Landmark className="h-3.5 w-3.5" />
+                {t("finance.qrSepay")} {sepayAvailability.environment === "test" ? "(Test)" : ""}
+              </button>
+            )}
           </div>
+          {sepayAvailability?.ambiguous && (
+            <p className="mt-2 text-xs text-amber-700">{t("finance.sepayMultipleProfiles")}</p>
+          )}
         </DialogHeader>
 
         {tab === "standard" && (
@@ -412,6 +463,107 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
               {bidvVa?.vaCode && (
                 <div className="space-y-1 text-xs text-center">
                    <p className="flex items-center gap-1 text-green-600"><CheckCircle2 className="h-3.5 w-3.5" />{t("finance.autoConfirmPayment")}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === "sepay" && (
+          <div className="flex flex-col md:flex-row gap-0 min-h-[420px]">
+            <div className="flex-[3] px-6 py-5 space-y-4 border-r border-border">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-sm">
+                  <User className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                  <span className="text-muted-foreground">{t("finance.student")}:</span>
+                  <span className="font-semibold">{invoice.name || "—"}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <CreditCard className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                  <span className="text-muted-foreground">{t("finance.invoiceCode")}:</span>
+                  <span className="font-semibold text-primary">{invoice.code || "—"}</span>
+                </div>
+              </div>
+              <div className="h-px bg-border" />
+              <div className="space-y-2">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-muted-foreground text-sm">{t("finance.amount")}:</span>
+                  <span className="text-xl font-bold text-red-600">{fmtMoney(payAmount)}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <Building2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                  <span className="text-muted-foreground">{t("finance.bank")}:</span>
+                  <span className="font-semibold">{sepayBankName || "—"}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground pl-6">{t("finance.bankAccount")}:</span>
+                  <span className="font-semibold font-mono">{sepayBankAccount || "—"}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground pl-6">{t("finance.accountHolder")}:</span>
+                  <span className="font-semibold uppercase">{sepayAccountHolder || "—"}</span>
+                </div>
+              </div>
+              <div className="h-px bg-border" />
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">{t("finance.transferContent")}:</p>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 bg-muted px-3 py-2 rounded-md font-bold font-mono text-sm tracking-wide select-all break-all" data-testid="text-sepay-transfer-content">
+                    {sepayTransferContent}
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy(sepayTransferContent, t("finance.content"))}
+                    className="h-9 gap-1.5 shrink-0"
+                    data-testid="button-copy-sepay-content"
+                  >
+                    {copied
+                      ? <><CheckCircle2 className="h-4 w-4 text-green-600" /> {t("finance.copied")}</>
+                      : <><Copy className="h-4 w-4" /> {t("finance.copy")}</>}
+                  </Button>
+                </div>
+              </div>
+              <div className="h-px bg-border" />
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-muted-foreground">{t("finance.status")}:</span>
+                {status && (
+                  <Badge className={`text-xs font-medium ${status.className}`}>
+                    {invoice.status === "unpaid" ? "⏳ " : isInvoicePaidLike(invoice.status) ? "✅ " : ""}
+                    {invoiceStatusLabel(invoice.status, t)}
+                  </Badge>
+                )}
+              </div>
+              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {t("finance.sepayReconciliationPending")}
+              </p>
+            </div>
+
+            <div className="flex-[2] flex flex-col items-center justify-center gap-4 px-6 py-8 bg-emerald-50/30">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700 mb-1">
+                <QrCode className="h-4 w-4" />
+                {t("finance.qrScanToPay")} — SePay
+              </div>
+              <div className="border border-emerald-200 bg-white rounded-xl p-3 shadow-sm" data-testid="sepay-qr-code-container">
+                {sepayQrUrl ? (
+                  <img
+                    key={`sepay-${refreshKey}`}
+                    src={sepayQrUrl}
+                    alt={t("finance.qrSepay")}
+                    className="w-56 h-56 object-contain rounded"
+                    onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                  />
+                ) : (
+                  <div className="w-56 h-56 flex items-center justify-center text-center text-sm text-muted-foreground p-4">
+                    {t("finance.sepayBankNotConfigured")}
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-center text-muted-foreground">{t("finance.qrBankAppHint")}</p>
+              {sepayQrUrl && (
+                <div className="space-y-1 text-xs text-center">
+                  <p className="flex items-center gap-1 text-green-600"><CheckCircle2 className="h-3.5 w-3.5" />{t("finance.qrAutoFillAmount")}</p>
+                  <p className="flex items-center gap-1 text-green-600"><CheckCircle2 className="h-3.5 w-3.5" />{t("finance.qrAutoFillContent")}</p>
                 </div>
               )}
             </div>

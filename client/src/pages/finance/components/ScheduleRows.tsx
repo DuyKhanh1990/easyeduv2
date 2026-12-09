@@ -495,13 +495,24 @@ export function ScheduleQRDialog({
 }) {
   const { toast } = useToast();
   const [copied, setCopied] = useState(false);
-  const [tab, setTab] = useState<"standard" | "bidv">("standard");
+  const [tab, setTab] = useState<"standard" | "bidv" | "sepay">("standard");
 
   const { data: locationsData } = useQuery<any[]>({ queryKey: ["/api/locations"] });
 
-  const location = locationsData?.find(
-    (l) => l.name === invoice?.branch || (locationsData?.length === 1)
-  ) ?? locationsData?.[0];
+  const location = locationsData?.find((l) => l.id === invoice?.locationId)
+    ?? locationsData?.find((l) => l.name === invoice?.branch || (locationsData?.length === 1))
+    ?? locationsData?.[0];
+  const sepayLocationId = invoice?.locationId || location?.id;
+  const { data: sepayAvailability } = useQuery<{
+    available: boolean;
+    ambiguous: boolean;
+    environment: "test" | "live" | null;
+  }>({
+    queryKey: [`/api/sepay/location-availability?locationId=${sepayLocationId}`],
+    enabled: !!sepayLocationId,
+    staleTime: 60 * 1000,
+    retry: false,
+  });
 
   // BIDV Virtual Account cho đợt thanh toán này
   const { data: bidvVa, isLoading: bidvLoading, isError: bidvError } = useQuery<BidvVaInfo>({
@@ -546,6 +557,20 @@ export function ScheduleQRDialog({
     ? `https://img.vietqr.io/image/BIDV-${bidvVa.vaCode}-compact2.png?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(bidvVa.vaCode)}&accountName=${encodeURIComponent(bidvVa.accountName || "BIDV")}`
     : null;
 
+  const sepayBank = primaryBank ?? (location?.bankAccount ? {
+    bankName: location.bankName,
+    bankAccount: location.bankAccount,
+    accountHolder: location.accountHolder,
+  } : null);
+  const sepayBankName = sepayBank?.bankName || "";
+  const sepayBankAccount = sepayBank?.bankAccount || "";
+  const sepayAccountHolder = sepayBank?.accountHolder || "";
+  const sepayBankCode = sepayBankName ? getBankCode(sepayBankName) : "";
+  const sepayTransferContent = `EDU${schedule.id.replace(/-/g, "").toUpperCase()}`.slice(0, 50);
+  const sepayQrUrl = sepayAvailability?.available && sepayBankCode && sepayBankAccount
+    ? `https://img.vietqr.io/image/${encodeURIComponent(sepayBankCode)}-${encodeURIComponent(sepayBankAccount)}-compact2.png?amount=${Math.round(amount)}&addInfo=${encodeURIComponent(sepayTransferContent)}&accountName=${encodeURIComponent(sepayAccountHolder)}`
+    : null;
+
   const handleCopy = (text: string, label?: string) => {
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
@@ -563,10 +588,10 @@ export function ScheduleQRDialog({
             Mã QR – {schedule.code ?? schedule.label}
           </DialogTitle>
           {/* Tab selector */}
-          <div className="flex gap-1 mt-2 border-b border-border">
+          <div className="flex gap-1 mt-2 border-b border-border overflow-x-auto">
             <button
               onClick={() => setTab("standard")}
-              className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors ${
+              className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 tab === "standard"
                   ? "border-purple-600 text-purple-600"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -576,7 +601,7 @@ export function ScheduleQRDialog({
             </button>
             <button
               onClick={() => setTab("bidv")}
-              className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors flex items-center gap-1 ${
+              className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 tab === "bidv"
                   ? "border-blue-600 text-blue-600"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -585,7 +610,24 @@ export function ScheduleQRDialog({
               <Landmark className="h-3.5 w-3.5" />
               BIDV — Tự động
             </button>
+            {sepayAvailability?.available && (
+              <button
+                onClick={() => setTab("sepay")}
+                className={`px-3 py-1.5 text-sm font-medium border-b-2 transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                  tab === "sepay"
+                    ? "border-emerald-600 text-emerald-700"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+                data-testid="tab-sepay-schedule-qr"
+              >
+                <Landmark className="h-3.5 w-3.5" />
+                SePay {sepayAvailability.environment === "test" ? "(Test)" : ""}
+              </button>
+            )}
           </div>
+          {sepayAvailability?.ambiguous && (
+            <p className="mt-2 text-xs text-amber-700">Nhiều cấu hình SePay đang áp dụng cho cơ sở này; cần giữ một cấu hình để QR chọn đúng.</p>
+          )}
         </DialogHeader>
 
         {tab === "standard" && (
@@ -693,6 +735,59 @@ export function ScheduleQRDialog({
                 </p>
               </>
             )}
+          </div>
+        )}
+
+        {tab === "sepay" && (
+          <div className="flex flex-col items-center gap-4 py-2">
+            {invoice?.name && (
+              <p className="text-sm text-muted-foreground">Học viên: <span className="font-semibold text-foreground">{invoice.name}</span></p>
+            )}
+            {sepayQrUrl ? (
+              <div className="rounded-xl border border-emerald-200 p-3 bg-white shadow-sm">
+                <img
+                  src={sepayQrUrl}
+                  alt="QR thanh toán SePay"
+                  className="w-48 h-48 object-contain"
+                  onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                />
+              </div>
+            ) : (
+              <div className="w-48 h-48 flex items-center justify-center rounded-xl border bg-muted/30 p-4 text-center text-sm text-muted-foreground">
+                Cơ sở chưa có thông tin tài khoản ngân hàng để tạo QR SePay.
+              </div>
+            )}
+            <div className="w-full rounded-lg bg-muted/50 border p-3 space-y-1.5 text-sm">
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Ngân hàng</span>
+                <span className="font-medium text-right">{sepayBankName || "—"}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Số TK</span>
+                <span className="font-medium font-mono text-right">{sepayBankAccount || "—"}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Chủ TK</span>
+                <span className="font-medium text-right">{sepayAccountHolder || "—"}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Số tiền</span>
+                <span className="font-bold text-red-600">{fmtMoney(amount)}</span>
+              </div>
+              <div className="h-px bg-border my-1" />
+              <div className="flex justify-between items-start gap-3">
+                <span className="text-muted-foreground">Nội dung CK</span>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="font-mono font-semibold text-primary break-all text-right" data-testid="text-sepay-schedule-transfer-content">{sepayTransferContent}</span>
+                  <Button size="icon" variant="ghost" className="h-6 w-6 shrink-0" onClick={() => handleCopy(sepayTransferContent, "Nội dung")} data-testid="button-copy-sepay-schedule-content">
+                    {copied ? <span className="text-[10px] text-green-600">✓</span> : <Copy className="h-3 w-3" />}
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <p className="w-full rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Webhook SePay hiện chỉ ghi nhận giao dịch; hệ thống chưa tự động cập nhật trạng thái hóa đơn.
+            </p>
           </div>
         )}
 

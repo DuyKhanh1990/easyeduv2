@@ -4775,6 +4775,7 @@ export function registerMySpaceRoutes(app: Express): void {
               cards.push({
                 id: sch.id,
                 invoiceId: inv.id,
+                locationId: inv.locationId ?? null,
                 title,
                 description: inv.description ?? null,
                 note: inv.note ?? null,
@@ -4785,6 +4786,7 @@ export function registerMySpaceRoutes(app: Express): void {
                 type: inv.type,
                 category: inv.category,
                 amount: sch.amount,
+                remainingAmount: sch.status === "paid" ? "0" : sch.amount,
                 status: sch.status,
                 paymentMethod: sch.paymentMethod ?? null,
                 dueDate: sch.dueDate,
@@ -4797,6 +4799,7 @@ export function registerMySpaceRoutes(app: Express): void {
             cards.push({
               id: inv.id,
               invoiceId: inv.id,
+              locationId: inv.locationId ?? null,
               title,
               description: inv.description ?? null,
               note: inv.note ?? null,
@@ -4807,6 +4810,7 @@ export function registerMySpaceRoutes(app: Express): void {
               type: inv.type,
               category: inv.category,
               amount: inv.grandTotal,
+              remainingAmount: inv.remainingAmount ?? "0",
               status: inv.status,
               paymentMethod: inv.paymentMethod ?? null,
               dueDate: inv.dueDate,
@@ -4845,6 +4849,7 @@ export function registerMySpaceRoutes(app: Express): void {
         const invoiceRows = await db
           .select({
             id: invoices.id,
+            locationId: invoices.locationId,
             code: invoices.code,
             type: invoices.type,
             category: invoices.category,
@@ -4879,6 +4884,7 @@ export function registerMySpaceRoutes(app: Express): void {
       const invoiceRows = await db
         .select({
           id: invoices.id,
+          locationId: invoices.locationId,
           code: invoices.code,
           type: invoices.type,
           category: invoices.category,

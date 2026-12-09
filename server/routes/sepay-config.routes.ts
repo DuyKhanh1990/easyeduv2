@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { z } from "zod";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { locations, sepayConnectionProfiles, sepayWebhookEvents, systemSettings } from "@shared/schema";
 import { decrypt, encrypt } from "../services/crypto.service";
@@ -83,6 +83,35 @@ export function registerSePayConfigRoutes(app: Express) {
     environment: z.enum(["test", "live"]),
     locationIds: z.array(z.string().uuid()).min(1).max(100),
     webhookSecret: z.string().max(512).optional(),
+  });
+
+  app.get("/api/sepay/location-availability", async (req, res) => {
+    const locationId = z.string().uuid().safeParse(req.query.locationId);
+    if (!locationId.success) return res.status(400).json({ message: "Mã cơ sở không hợp lệ." });
+    if (!req.isSuperAdmin && !req.allowedLocationIds?.includes(locationId.data)) {
+      return res.status(403).json({ message: "Bạn không có quyền xem cấu hình cơ sở này." });
+    }
+
+    try {
+      const rows = await db
+        .select({
+          environment: sepayConnectionProfiles.environment,
+          hasWebhookSecret: sepayConnectionProfiles.webhookSecretEncrypted,
+        })
+        .from(sepayConnectionProfiles)
+        .where(sql`${sepayConnectionProfiles.locationIds} @> ${JSON.stringify([locationId.data])}::jsonb`);
+      const configuredRows = rows.filter((row) => Boolean(row.hasWebhookSecret));
+      return res.json({
+        available: configuredRows.length === 1,
+        ambiguous: configuredRows.length > 1,
+        environment: configuredRows.length === 1
+          ? (configuredRows[0].environment === "live" ? "live" : "test")
+          : null,
+      });
+    } catch {
+      console.error("[SePay] Location availability lookup failed");
+      return res.status(500).json({ message: "Không thể kiểm tra cấu hình SePay." });
+    }
   });
 
   app.get("/api/system-settings/sepay/connections", async (req, res) => {

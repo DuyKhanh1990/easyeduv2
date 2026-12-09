@@ -12,6 +12,7 @@ import { useLanguage } from "@/hooks/use-language";
 interface InvoiceCard {
   id: string;
   invoiceId: string;
+  locationId?: string | null;
   title: string;
   description: string | null;
   note: string | null;
@@ -22,6 +23,7 @@ interface InvoiceCard {
   type: string;
   category: string | null;
   amount: string;
+  remainingAmount?: string;
   status: string;
   paymentMethod: string | null;
   dueDate: string | null;
@@ -80,13 +82,14 @@ function toQrInvoice(inv: InvoiceCard): any {
   }
   return {
     id: inv.invoiceId ?? inv.id,
+    locationId: inv.locationId,
     // Với đợt con: truyền scheduleId để InvoiceQRDialog query BIDV VA đúng endpoint
     scheduleId: inv.isSchedule ? inv.id : undefined,
     code: inv.code ?? "",
     name: inv.studentName ?? "",
     studentCode: inv.studentCode ?? "",
     grandTotal: inv.amount,
-    remainingAmount: "0",
+    remainingAmount: inv.isSchedule ? "0" : (inv.remainingAmount ?? "0"),
     status: inv.status,
     paymentMethod: inv.paymentMethod,
     description,
