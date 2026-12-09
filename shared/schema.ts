@@ -2604,6 +2604,21 @@ export type PaymentGateway = typeof paymentGateways.$inferSelect;
 export type InsertPaymentGateway = z.infer<typeof insertPaymentGatewaySchema>;
 
 // ==========================================
+// SEPAY CONNECTION PROFILES
+// ==========================================
+export const sepayConnectionProfiles = pgTable("sepay_connection_profiles", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 150 }).notNull(),
+  environment: varchar("environment", { length: 20 }).notNull().default("test"),
+  webhookSecretEncrypted: text("webhook_secret_encrypted"),
+  locationIds: jsonb("location_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export type SePayConnectionProfile = typeof sepayConnectionProfiles.$inferSelect;
+
+// ==========================================
 // TASK STATUSES (Trạng thái công việc)
 // ==========================================
 export const taskStatuses = pgTable("task_statuses", {

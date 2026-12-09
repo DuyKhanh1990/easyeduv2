@@ -5645,38 +5645,79 @@ function PaymentGatewayConfig() {
 function SePayPanel() {
   const { data: myPerms } = useMyPermissions();
   const isSuperAdmin = myPerms?.isSuperAdmin ?? false;
+  const { data: locations } = useLocations();
   const { toast } = useToast();
-  const [environment, setEnvironment] = useState<"test" | "live">("test");
-  const [webhookSecret, setWebhookSecret] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<any>(null);
+  const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [applicationMode, setApplicationMode] = useState<"shared" | "single">("shared");
+  const [form, setForm] = useState({
+    name: "",
+    environment: "test" as "test" | "live",
+    locationIds: [] as string[],
+    webhookSecret: "",
+  });
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const connectionsQueryKey = ["/api/system-settings/sepay/connections"];
 
-  const { data: config, isLoading, refetch } = useQuery<any>({
-    queryKey: ["/api/system-settings/sepay"],
+  const { data: connections, isLoading, isError, refetch } = useQuery<any[]>({
+    queryKey: connectionsQueryKey,
     enabled: isSuperAdmin,
   });
 
-  useEffect(() => {
-    if (!config) return;
-    setEnvironment(config.environment === "live" ? "live" : "test");
-    setWebhookSecret("");
+  const openCreateDialog = (mode: "shared" | "single") => {
+    setEditingProfile(null);
+    setApplicationMode(mode);
+    setForm({ name: "", environment: "test", locationIds: [], webhookSecret: "" });
     setShowSecret(false);
-  }, [config]);
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (profile: any) => {
+    setEditingProfile(profile);
+    setApplicationMode(profile.locationIds?.length > 1 ? "shared" : "single");
+    setForm({
+      name: profile.name,
+      environment: profile.environment === "live" ? "live" : "test",
+      locationIds: Array.isArray(profile.locationIds) ? profile.locationIds : [],
+      webhookSecret: "",
+    });
+    setShowSecret(false);
+    setDialogOpen(true);
+  };
 
   const handleSave = async () => {
+    const locationIds = [...new Set(form.locationIds)];
+    if (!form.name.trim()) {
+      toast({ title: "Vui lòng nhập tên kết nối SePay", variant: "destructive" });
+      return;
+    }
+    if (locationIds.length === 0 || (applicationMode === "single" && locationIds.length !== 1)) {
+      toast({ title: "Vui lòng chọn cơ sở áp dụng", variant: "destructive" });
+      return;
+    }
+
     setSaving(true);
     try {
-      await apiRequest("PUT", "/api/system-settings/sepay", {
-        environment,
-        webhookSecret: webhookSecret.trim() || undefined,
-      });
-      setWebhookSecret("");
-      setShowSecret(false);
-      toast({ title: "Đã lưu cấu hình SePay" });
+      const body = {
+        name: form.name.trim(),
+        environment: form.environment,
+        locationIds,
+        webhookSecret: form.webhookSecret.trim() || undefined,
+      };
+      if (editingProfile) {
+        await apiRequest("PUT", `/api/system-settings/sepay/connections/${editingProfile.id}`, body);
+      } else {
+        await apiRequest("POST", "/api/system-settings/sepay/connections", body);
+      }
+      toast({ title: editingProfile ? "Đã cập nhật kết nối SePay" : "Đã thêm kết nối SePay" });
+      setDialogOpen(false);
       await refetch();
     } catch (error: any) {
       toast({
-        title: "Không thể lưu cấu hình SePay",
+        title: "Không thể lưu kết nối SePay",
         description: error?.message || "Vui lòng thử lại.",
         variant: "destructive",
       });
@@ -5685,12 +5726,45 @@ function SePayPanel() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiRequest("DELETE", `/api/system-settings/sepay/connections/${deleteTarget.id}`);
+      toast({ title: "Đã xóa kết nối SePay" });
+      setDeleteTarget(null);
+      await refetch();
+    } catch (error: any) {
+      toast({
+        title: "Không thể xóa kết nối SePay",
+        description: error?.message || "Vui lòng thử lại.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const toggleLocation = (locationId: string, checked: boolean) => {
+    setForm((current) => {
+      if (applicationMode === "single") {
+        return { ...current, locationIds: checked ? [locationId] : [] };
+      }
+      return {
+        ...current,
+        locationIds: checked
+          ? [...new Set([...current.locationIds, locationId])]
+          : current.locationIds.filter((id) => id !== locationId),
+      };
+    });
+  };
+
   return (
     <div className="min-h-full">
       <div className="px-4 py-3 bg-muted/40 border-b">
         <div className="flex items-center gap-2">
           <CreditCard className="w-4 h-4 text-primary" />
-          <span className="text-sm font-semibold">Cấu hình hệ thống SePay</span>
+          <span className="text-sm font-semibold">Kết nối SePay</span>
           {isSuperAdmin && <Badge variant="outline" className="text-[10px]">Super Admin</Badge>}
         </div>
       </div>
@@ -5701,69 +5775,215 @@ function SePayPanel() {
         <div className="p-8 flex items-center justify-center text-muted-foreground">
           <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Đang tải cấu hình...
         </div>
+      ) : isError ? (
+        <div className="p-6 text-sm text-destructive">Không tải được danh sách kết nối SePay.</div>
       ) : (
-        <div className="p-4 md:p-5 space-y-5 max-w-3xl">
+        <div className="p-4 md:p-5 space-y-4">
           <div className="rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
-            Liên kết tài khoản ngân hàng và tạo webhook trong SePay. EasyEdu sẽ dùng khóa HMAC của webhook để xác thực thông báo. Bước này chỉ lưu cấu hình; chưa bật nhận thanh toán hoặc tạo QR SePay.
+            Có thể dùng một kết nối cho nhiều cơ sở hoặc tạo kết nối riêng cho từng cơ sở. Mỗi kết nối lưu môi trường và khóa HMAC riêng. Nhận webhook và thanh toán QR sẽ được bật ở bước tiếp theo.
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="block text-sm font-medium">Môi trường</label>
-              <Select value={environment} onValueChange={(value: "test" | "live") => setEnvironment(value)}>
-                <SelectTrigger data-testid="select-sepay-environment">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="test">Test</SelectItem>
-                  <SelectItem value="live">Live</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="block text-sm font-medium">Khóa bí mật webhook HMAC</label>
-              <div className="relative">
-                <Input
-                  type={showSecret ? "text" : "password"}
-                  value={webhookSecret}
-                  onChange={event => setWebhookSecret(event.target.value)}
-                  placeholder={config?.hasWebhookSecret ? "Đã lưu — nhập khóa mới nếu muốn thay" : "Nhập khóa HMAC từ SePay"}
-                  autoComplete="new-password"
-                  className="pr-10"
-                  data-testid="input-sepay-webhook-secret"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSecret(value => !value)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={showSecret ? "Ẩn khóa HMAC" : "Hiện khóa HMAC"}
-                >
-                  {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {config?.hasWebhookSecret
-                  ? `Đã lưu khóa ${config.webhookSecretMasked}. Để trống nếu không đổi.`
-                  : "Khóa được mã hóa khi lưu và không hiển thị lại."}
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-md border p-3 text-sm">
-            <p className="font-medium">Trạng thái cấu hình</p>
-            <p className="mt-1 text-muted-foreground">
-              {config?.hasWebhookSecret ? "Đã có khóa HMAC." : "Chưa có khóa HMAC."}
-              {" "}Địa chỉ webhook sẽ được cung cấp khi hoàn tất endpoint nhận giao dịch ở bước tiếp theo.
-            </p>
-          </div>
-
-          <div className="flex justify-end border-t pt-4">
-            <Button onClick={handleSave} disabled={saving} data-testid="button-sepay-save">
-              {saving && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
-              Lưu cấu hình
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => openCreateDialog("shared")} data-testid="button-sepay-add-shared">
+              <Plus className="w-4 h-4 mr-1.5" /> Dùng chung cho nhiều cơ sở
+            </Button>
+            <Button size="sm" onClick={() => openCreateDialog("single")} data-testid="button-sepay-add-single">
+              <Plus className="w-4 h-4 mr-1.5" /> Kết nối riêng cho cơ sở
             </Button>
           </div>
+
+          {(connections || []).length === 0 ? (
+            <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
+              Chưa có kết nối SePay. Chọn một trong hai cách kết nối ở trên.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {(connections || []).map((profile) => {
+                const appliedLocations = (locations || []).filter((location: any) =>
+                  profile.locationIds?.includes(location.id)
+                );
+                return (
+                  <div key={profile.id} className="rounded-lg border p-3 md:p-4 flex flex-col md:flex-row md:items-center gap-3">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-medium">{profile.name}</span>
+                        <Badge variant="outline">{profile.environment === "live" ? "Live" : "Test"}</Badge>
+                        <Badge variant={profile.hasWebhookSecret ? "default" : "secondary"}>
+                          {profile.hasWebhookSecret ? "Đã lưu khóa HMAC" : "Chưa có khóa HMAC"}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Cơ sở áp dụng: {appliedLocations.length
+                          ? appliedLocations.map((location: any) => location.name).join(", ")
+                          : "Không có cơ sở"}
+                      </p>
+                    </div>
+                    <div className="flex gap-2 self-end md:self-auto">
+                      <Button size="sm" variant="outline" onClick={() => openEditDialog(profile)} data-testid={`button-sepay-edit-${profile.id}`}>
+                        <Edit2 className="w-3.5 h-3.5 mr-1.5" /> Sửa
+                      </Button>
+                      <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setDeleteTarget(profile)} data-testid={`button-sepay-delete-${profile.id}`}>
+                        <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Xóa
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>{editingProfile ? "Sửa kết nối SePay" : "Thêm kết nối SePay"}</DialogTitle>
+                <DialogDescription>
+                  {applicationMode === "shared"
+                    ? "Một kết nối có thể áp dụng cho nhiều cơ sở."
+                    : "Tạo kết nối riêng và gán cho một cơ sở."}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-1">
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium">Tên kết nối</label>
+                  <Input
+                    value={form.name}
+                    onChange={event => setForm(current => ({ ...current, name: event.target.value }))}
+                    placeholder={applicationMode === "shared" ? "Ví dụ: SePay toàn trung tâm" : "Ví dụ: SePay cơ sở Minh Khai"}
+                    maxLength={150}
+                    data-testid="input-sepay-profile-name"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium">Môi trường</label>
+                  <Select value={form.environment} onValueChange={(value: "test" | "live") => setForm(current => ({ ...current, environment: value }))}>
+                    <SelectTrigger data-testid="select-sepay-environment">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="test">Test</SelectItem>
+                      <SelectItem value="live">Live</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium">Phạm vi kết nối</label>
+                  <Select
+                    value={applicationMode}
+                    onValueChange={(value: "shared" | "single") => {
+                      setApplicationMode(value);
+                      if (value === "single") {
+                        setForm(current => ({ ...current, locationIds: current.locationIds.slice(0, 1) }));
+                      }
+                    }}
+                  >
+                    <SelectTrigger data-testid="select-sepay-application-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="shared">Dùng chung cho nhiều cơ sở</SelectItem>
+                      <SelectItem value="single">Riêng một cơ sở</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {applicationMode === "single" ? (
+                  <div className="space-y-1.5">
+                    <label className="block text-sm font-medium">Cơ sở áp dụng</label>
+                    <Select
+                      value={form.locationIds[0] || ""}
+                      onValueChange={locationId => setForm(current => ({ ...current, locationIds: [locationId] }))}
+                    >
+                      <SelectTrigger data-testid="select-sepay-location">
+                        <SelectValue placeholder="Chọn cơ sở..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(locations || []).map((location: any) => (
+                          <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="block text-sm font-medium">Các cơ sở dùng kết nối này</label>
+                    <div className="max-h-44 overflow-y-auto rounded-md border p-2 space-y-1">
+                      {(locations || []).length === 0 ? (
+                        <p className="p-2 text-sm text-muted-foreground">Chưa có cơ sở để chọn.</p>
+                      ) : (
+                        (locations || []).map((location: any) => (
+                          <label key={location.id} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted/50 cursor-pointer">
+                            <Checkbox
+                              checked={form.locationIds.includes(location.id)}
+                              onCheckedChange={checked => toggleLocation(location.id, checked === true)}
+                              data-testid={`checkbox-sepay-location-${location.id}`}
+                            />
+                            <span className="text-sm">{location.name}</span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block text-sm font-medium">Khóa bí mật webhook HMAC</label>
+                  <div className="relative">
+                    <Input
+                      type={showSecret ? "text" : "password"}
+                      value={form.webhookSecret}
+                      onChange={event => setForm(current => ({ ...current, webhookSecret: event.target.value }))}
+                      placeholder={editingProfile?.hasWebhookSecret ? "Đã lưu — nhập khóa mới nếu muốn thay" : "Nhập khóa HMAC từ SePay"}
+                      autoComplete="new-password"
+                      className="pr-10"
+                      data-testid="input-sepay-webhook-secret"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecret(value => !value)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      aria-label={showSecret ? "Ẩn khóa HMAC" : "Hiện khóa HMAC"}
+                    >
+                      {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {editingProfile?.hasWebhookSecret
+                      ? `Khóa hiện tại ${editingProfile.webhookSecretMasked}; để trống nếu không đổi.`
+                      : "Khóa được mã hóa khi lưu và không hiển thị lại. Có thể bổ sung sau."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t pt-3">
+                <Button variant="outline" onClick={() => setDialogOpen(false)}>Hủy</Button>
+                <Button onClick={handleSave} disabled={saving} data-testid="button-sepay-save">
+                  {saving && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                  Lưu kết nối
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Xóa kết nối SePay?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Kết nối “{deleteTarget?.name}” sẽ bị xóa khỏi cấu hình. Việc này không xóa giao dịch ngân hàng.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deleting}>Hủy</AlertDialogCancel>
+                <AlertDialogAction onClick={event => { event.preventDefault(); void handleDelete(); }} disabled={deleting}>
+                  {deleting ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : null}
+                  Xóa kết nối
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       )}
     </div>

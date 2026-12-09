@@ -7,4 +7,8 @@ SePay is a separate payment provider and must remain independent of BIDV's confi
 
 **Why:** The user explicitly said SePay is independent and unrelated to BIDV.
 
-**How to apply:** Keep SePay's account connection, webhook authentication, transaction matching, and tests provider-specific; do not reuse BIDV's service IDs, IP allowlist, checksum, or shared callback registry.
+**How to apply:** Keep SePay's account connection, webhook authentication, transaction matching, and tests provider-specific; do not reuse BIDV's service IDs, IP allowlist, checksum, or shared callback registry. Support multiple SePay profiles, each assigned to one or more locations, so shared and per-location accounts both work.
+
+The user approved supporting both a shared SePay connection and separate connections per location.
+
+**Why:** SePay registration may be shared across locations or independently owned by each location.
