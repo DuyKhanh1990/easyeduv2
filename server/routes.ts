@@ -74,6 +74,7 @@ import { z } from "zod";
 import { encrypt } from "./lib/encryption";
 import { registerDeferredTuitionRoutes } from "./routes/deferred-tuition.routes";
 import { registerBidvAdminRoutes } from "./routes/bidv.routes";
+import { registerSePayConfigRoutes } from "./routes/sepay-config.routes";
 import { registerBidvGatewayRoutes } from "./routes/bidv-gateway.routes";
 import { registerBidvReconciliationRoutes } from "./routes/bidv-reconciliation.routes";
 import { registerShortLinkRoutes } from "./routes/shortlink.routes";
@@ -571,6 +572,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerTestSessionRoutes(app);
   registerDeferredTuitionRoutes(app);
   registerBidvAdminRoutes(app);
+  registerSePayConfigRoutes(app);
   registerBidvGatewayRoutes(app);
   registerBidvReconciliationRoutes(app);
   registerReconciliationRoutes(app);

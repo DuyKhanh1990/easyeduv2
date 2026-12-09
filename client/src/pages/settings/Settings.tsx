@@ -3984,6 +3984,12 @@ const PAYMENT_PROVIDERS = [
     fields: [],
     isBidv: true,
   },
+  {
+    id: "sepay",
+    name: "SePay",
+    fields: [],
+    isSePay: true,
+  },
 ];
 
 type BankAccount = { bankName: string; bankAccount: string; accountHolder: string; qrUrl?: string };
@@ -5447,9 +5453,11 @@ function PaymentGatewayConfig() {
         </div>
 
         {/* RIGHT: Table view or custom panel */}
-        <div className={activeProvider === "bidv" ? "overflow-y-auto" : "flex flex-col"}>
+        <div className={activeProvider === "bidv" || activeProvider === "sepay" ? "overflow-y-auto" : "flex flex-col"}>
           {activeProvider === "bidv" ? (
             <BidvPanel />
+          ) : activeProvider === "sepay" ? (
+            <SePayPanel />
           ) : (
             <>
               <div className="px-4 py-2.5 bg-muted/40 border-b flex items-center justify-between">
@@ -5630,6 +5638,134 @@ function PaymentGatewayConfig() {
           </div>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function SePayPanel() {
+  const { data: myPerms } = useMyPermissions();
+  const isSuperAdmin = myPerms?.isSuperAdmin ?? false;
+  const { toast } = useToast();
+  const [environment, setEnvironment] = useState<"test" | "live">("test");
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const { data: config, isLoading, refetch } = useQuery<any>({
+    queryKey: ["/api/system-settings/sepay"],
+    enabled: isSuperAdmin,
+  });
+
+  useEffect(() => {
+    if (!config) return;
+    setEnvironment(config.environment === "live" ? "live" : "test");
+    setWebhookSecret("");
+    setShowSecret(false);
+  }, [config]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await apiRequest("PUT", "/api/system-settings/sepay", {
+        environment,
+        webhookSecret: webhookSecret.trim() || undefined,
+      });
+      setWebhookSecret("");
+      setShowSecret(false);
+      toast({ title: "Đã lưu cấu hình SePay" });
+      await refetch();
+    } catch (error: any) {
+      toast({
+        title: "Không thể lưu cấu hình SePay",
+        description: error?.message || "Vui lòng thử lại.",
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-h-full">
+      <div className="px-4 py-3 bg-muted/40 border-b">
+        <div className="flex items-center gap-2">
+          <CreditCard className="w-4 h-4 text-primary" />
+          <span className="text-sm font-semibold">Cấu hình hệ thống SePay</span>
+          {isSuperAdmin && <Badge variant="outline" className="text-[10px]">Super Admin</Badge>}
+        </div>
+      </div>
+
+      {!isSuperAdmin ? (
+        <div className="p-6 text-sm text-muted-foreground">Chỉ Super Admin được quản lý cấu hình SePay.</div>
+      ) : isLoading ? (
+        <div className="p-8 flex items-center justify-center text-muted-foreground">
+          <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Đang tải cấu hình...
+        </div>
+      ) : (
+        <div className="p-4 md:p-5 space-y-5 max-w-3xl">
+          <div className="rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
+            Liên kết tài khoản ngân hàng và tạo webhook trong SePay. EasyEdu sẽ dùng khóa HMAC của webhook để xác thực thông báo. Bước này chỉ lưu cấu hình; chưa bật nhận thanh toán hoặc tạo QR SePay.
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium">Môi trường</label>
+              <Select value={environment} onValueChange={(value: "test" | "live") => setEnvironment(value)}>
+                <SelectTrigger data-testid="select-sepay-environment">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="test">Test</SelectItem>
+                  <SelectItem value="live">Live</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-sm font-medium">Khóa bí mật webhook HMAC</label>
+              <div className="relative">
+                <Input
+                  type={showSecret ? "text" : "password"}
+                  value={webhookSecret}
+                  onChange={event => setWebhookSecret(event.target.value)}
+                  placeholder={config?.hasWebhookSecret ? "Đã lưu — nhập khóa mới nếu muốn thay" : "Nhập khóa HMAC từ SePay"}
+                  autoComplete="new-password"
+                  className="pr-10"
+                  data-testid="input-sepay-webhook-secret"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSecret(value => !value)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label={showSecret ? "Ẩn khóa HMAC" : "Hiện khóa HMAC"}
+                >
+                  {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {config?.hasWebhookSecret
+                  ? `Đã lưu khóa ${config.webhookSecretMasked}. Để trống nếu không đổi.`
+                  : "Khóa được mã hóa khi lưu và không hiển thị lại."}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-md border p-3 text-sm">
+            <p className="font-medium">Trạng thái cấu hình</p>
+            <p className="mt-1 text-muted-foreground">
+              {config?.hasWebhookSecret ? "Đã có khóa HMAC." : "Chưa có khóa HMAC."}
+              {" "}Địa chỉ webhook sẽ được cung cấp khi hoàn tất endpoint nhận giao dịch ở bước tiếp theo.
+            </p>
+          </div>
+
+          <div className="flex justify-end border-t pt-4">
+            <Button onClick={handleSave} disabled={saving} data-testid="button-sepay-save">
+              {saving && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+              Lưu cấu hình
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
