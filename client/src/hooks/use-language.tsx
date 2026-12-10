@@ -1035,6 +1035,8 @@ const navMap: Record<string, string> = {
   "Ngày nghỉ lễ": "Public Holidays",
   "Cổng thanh toán": "Payment Gateway",
   "Hoá đơn điện tử": "E-Invoice",
+  "Quyền hóa đơn điện tử": "E-Invoice permission",
+  "Gửi ký số": "Send for e-signature",
 
   // ── Dashboard subTabs ────────────────────────────────────────
   "Đào tạo": "Training",

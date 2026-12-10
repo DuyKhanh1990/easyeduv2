@@ -14,6 +14,7 @@ import {
 } from "../lib/matbao-invoice-mapping";
 import { getUniformInvoicePromotionVatRate } from "@shared/invoice-promotion-vat";
 import { NO_VAT_RATE } from "@shared/invoice-vat";
+import { INVOICE_EINVOICE_SIGN_PERMISSION } from "@shared/invoice-visibility-permissions";
 import { getUniformScheduleVatRate, splitGrossScheduleAmount } from "../lib/matbao-schedule-vat";
 import { getEInvoiceSendBlockReason } from "@shared/einvoice-send-eligibility";
 
@@ -121,11 +122,11 @@ export function registerEInvoiceRoutes(app: Express) {
 
   // POST /api/einvoice/sign — Gửi danh sách hoá đơn sang Mắt Bão
   app.post("/api/einvoice/sign", async (req, res) => {
-    const invoicePermissions = req.isSuperAdmin
-      ? { canEdit: true }
-      : await storage.getEffectivePermissions(req.roleIds || [], "/invoices");
-    if (!invoicePermissions.canEdit) {
-      return res.status(403).json({ message: "Bạn cần quyền Sửa hóa đơn để gửi hóa đơn điện tử." });
+    const signPermission = req.isSuperAdmin
+      ? true
+      : (await storage.getEffectivePermissions(req.roleIds || [], INVOICE_EINVOICE_SIGN_PERMISSION.resource)).canView;
+    if (!signPermission) {
+      return res.status(403).json({ message: "Bạn cần quyền Gửi ký số để gửi hóa đơn điện tử." });
     }
 
     if (!(await matbao.isConfigured())) {
@@ -373,11 +374,11 @@ export function registerEInvoiceRoutes(app: Express) {
 
   // POST /api/einvoice/sign-schedules — Ký số cho từng đợt thanh toán
   app.post("/api/einvoice/sign-schedules", async (req, res) => {
-    const invoicePermissions = req.isSuperAdmin
-      ? { canEdit: true }
-      : await storage.getEffectivePermissions(req.roleIds || [], "/invoices");
-    if (!invoicePermissions.canEdit) {
-      return res.status(403).json({ message: "Bạn cần quyền Sửa hóa đơn để gửi hóa đơn điện tử." });
+    const signPermission = req.isSuperAdmin
+      ? true
+      : (await storage.getEffectivePermissions(req.roleIds || [], INVOICE_EINVOICE_SIGN_PERMISSION.resource)).canView;
+    if (!signPermission) {
+      return res.status(403).json({ message: "Bạn cần quyền Gửi ký số để gửi hóa đơn điện tử." });
     }
 
     if (!(await matbao.isConfigured())) {

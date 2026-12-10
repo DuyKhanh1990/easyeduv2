@@ -19,6 +19,12 @@ export const INVOICE_PAID_DATE_EDIT_PERMISSION = {
   name: "Sửa ngày tạo/Ngày thanh toán hóa đơn Đã thanh toán/Đã xác nhận",
 } as const;
 
+export const INVOICE_EINVOICE_SIGN_PERMISSION = {
+  value: "send-einvoice",
+  resource: "/invoices#send-einvoice",
+  name: "Gửi ký số",
+} as const;
+
 export type InvoiceVisibilityPermission = typeof INVOICE_VISIBILITY_PERMISSIONS[number];
 export type InvoiceVisibilityStatus = InvoiceVisibilityPermission["status"];
 export type InvoiceVisibilityType = InvoiceVisibilityPermission["type"];

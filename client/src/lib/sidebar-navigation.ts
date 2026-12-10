@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { SiMessenger, SiZalo, SiFacebook } from "react-icons/si";
 import {
+  INVOICE_EINVOICE_SIGN_PERMISSION,
   INVOICE_PAID_DATE_EDIT_PERMISSION,
   INVOICE_STATUS_ACTION_PERMISSIONS,
   INVOICE_VISIBILITY_PERMISSIONS,
@@ -311,6 +312,11 @@ export const navigation: NavEntry[] = [
             ...INVOICE_PAID_DATE_EDIT_PERMISSION,
             permissionKeys: ["canView"] as ("canView" | "canViewAll")[],
             section: "Quyền sửa ngày hóa đơn đã thanh toán/đã xác nhận",
+          },
+          {
+            ...INVOICE_EINVOICE_SIGN_PERMISSION,
+            permissionKeys: ["canView"] as ("canView" | "canViewAll")[],
+            section: "Quyền hóa đơn điện tử",
           },
         ],
       },

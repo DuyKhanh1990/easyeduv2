@@ -82,6 +82,7 @@ import { useLocations } from "@/hooks/use-locations";
 import type { SortKey } from "@/hooks/use-invoice-filters";
 import { useLanguage } from "@/hooks/use-language";
 import {
+  INVOICE_EINVOICE_SIGN_PERMISSION,
   INVOICE_PAID_DATE_EDIT_PERMISSION,
   INVOICE_STATUS_ACTION_PERMISSIONS,
 } from "@shared/invoice-visibility-permissions";
@@ -2056,6 +2057,10 @@ export default function Invoices() {
     if (!p) return { canCreate: false, canEdit: false, canDelete: false };
     return { canCreate: p.canCreate, canEdit: p.canEdit, canDelete: p.canDelete };
   })();
+  const hasEInvoiceSignPermission = Boolean(
+    myPerms?.isSuperAdmin ||
+    myPerms?.permissions[INVOICE_EINVOICE_SIGN_PERMISSION.resource]?.canView
+  );
   const canEditPaidDates = Boolean(
     myPerms?.isSuperAdmin ||
     myPerms?.permissions[INVOICE_PAID_DATE_EDIT_PERMISSION.resource]?.canView
@@ -2671,7 +2676,7 @@ export default function Invoices() {
               {isExportingInvoices ? t("finance.exportingInvoices") : t("finance.downloadInvoices")}
             </Button>
 
-            {invPerm.canEdit && totalSelectedCount > 0 && (() => {
+            {hasEInvoiceSignPermission && totalSelectedCount > 0 && (() => {
               const selectedInvs = invoices.filter(i => selectedIds.has(i.id));
               const unpaidCount   = selectedInvs.filter(i => i.status === "unpaid" || i.status === "debt").length;
               const partialCount  = selectedInvs.filter(i => i.status === "partial").length;
@@ -3115,7 +3120,7 @@ export default function Invoices() {
                       updateScheduleStatusMutation,
                       invPerm.canEdit,
                       invPerm.canDelete,
-                      invPerm.canEdit,
+                      hasEInvoiceSignPermission,
                       canEditPaidDates,
                       allowedStatusTargets,
                       isSelected,

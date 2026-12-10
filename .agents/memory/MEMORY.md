@@ -131,6 +131,7 @@
 - [Standard invoice and bulk QR semantics](invoice-manual-transfer-identity.md) — identify the payer in ordinary transfer QR content; bulk collection QR uses unpaid totals and never marks paid by display alone.
 - [Fresh status catalog selectors](course-catalog-freshness.md) — refresh course, program, and fee-package choices when create flows open; separate tabs/users do not share query invalidation.
 - [Invoice visibility scopes](invoice-visibility-scopes.md) — parent Hóa đơn controls page/CRUD access; six child view scopes limit type/status visibility, using each installment's status.
+- [E-invoice signing permission](invoice-sign-permission.md) — sending invoices and installments for signature requires its own permission, separate from invoice edit.
 - [Course catalog required labels](course-catalog-required-code-name.md) — courses and programs require nonblank codes and display names; validate in forms and server APIs.
 - [Learning-status session validity](learning-status-session-validity.md) — cancelled or transferred sessions do not count as active learning; valid future lessons prevent a student being marked ended.
 - [ZBS template library and approved catalog](zbs-template-library.md) — keep drafts separate; store canonical approved definitions centrally, with IDs/mappings per OA for later provisioning.
