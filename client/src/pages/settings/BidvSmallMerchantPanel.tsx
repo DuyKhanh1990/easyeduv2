@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useMyPermissions } from "@/hooks/use-my-permissions";
+import { useLocations } from "@/hooks/use-locations";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -45,6 +46,21 @@ type FormState = Omit<
   privateKey: string;
 };
 
+type LocationTerminalConfig = {
+  locationId: string;
+  terminalCode: string;
+  terminalName: string;
+  merchantType: string;
+  accountName: string;
+  identity: string;
+  businessLocation: string;
+  businessType: string;
+  mobile: string;
+  accountNo: string;
+};
+
+type LocationTerminalForm = Omit<LocationTerminalConfig, "locationId">;
+
 const emptyForm: FormState = {
   environment: "UAT",
   apiBaseUrl: "https://bidv.net:9303/bidvorg/service/open-banking/paygate",
@@ -60,14 +76,31 @@ const emptyForm: FormState = {
   privateKey: "",
 };
 
+const emptyLocationTerminalForm: LocationTerminalForm = {
+  terminalCode: "",
+  terminalName: "",
+  merchantType: "",
+  accountName: "",
+  identity: "",
+  businessLocation: "",
+  businessType: "",
+  mobile: "",
+  accountNo: "",
+};
+
 export function BidvSmallMerchantPanel() {
   const { toast } = useToast();
   const { data: myPerms } = useMyPermissions();
+  const { data: locations = [] } = useLocations();
   const isSuperAdmin = myPerms?.isSuperAdmin ?? false;
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [activeTab, setActiveTab] = useState<"connection" | "location">("connection");
+  const [selectedLocationId, setSelectedLocationId] = useState("");
+  const [locationForm, setLocationForm] = useState<LocationTerminalForm>(emptyLocationTerminalForm);
   const [visibleSecrets, setVisibleSecrets] = useState<Partial<Record<SecretName, boolean>>>({});
   const [expandedHelp, setExpandedHelp] = useState<"baseUrl" | "scope" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingLocation, setSavingLocation] = useState(false);
 
   const configQuery = useQuery<Config>({
     queryKey: [CONFIG_URL],
@@ -76,6 +109,18 @@ export function BidvSmallMerchantPanel() {
       return response.json();
     },
     enabled: isSuperAdmin,
+  });
+
+  const locationConfigQuery = useQuery<LocationTerminalConfig>({
+    queryKey: [CONFIG_URL, "location-config", selectedLocationId],
+    queryFn: async () => {
+      const response = await apiRequest(
+        "GET",
+        `${CONFIG_URL}/location-config?locationId=${encodeURIComponent(selectedLocationId)}`,
+      );
+      return response.json();
+    },
+    enabled: isSuperAdmin && activeTab === "location" && !!selectedLocationId,
   });
 
   useEffect(() => {
@@ -98,8 +143,34 @@ export function BidvSmallMerchantPanel() {
     setVisibleSecrets({});
   }, [configQuery.data]);
 
+  useEffect(() => {
+    if (locations.length > 0 && !selectedLocationId) {
+      setSelectedLocationId(locations[0].id);
+    }
+  }, [locations, selectedLocationId]);
+
+  useEffect(() => {
+    const config = locationConfigQuery.data;
+    if (!config || config.locationId !== selectedLocationId) return;
+    setLocationForm({
+      terminalCode: config.terminalCode || "",
+      terminalName: config.terminalName || "",
+      merchantType: config.merchantType || "",
+      accountName: config.accountName || "",
+      identity: config.identity || "",
+      businessLocation: config.businessLocation || "",
+      businessType: config.businessType || "",
+      mobile: config.mobile || "",
+      accountNo: config.accountNo || "",
+    });
+  }, [locationConfigQuery.data, selectedLocationId]);
+
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const updateLocation = (key: keyof LocationTerminalForm, value: string) => {
+    setLocationForm((current) => ({ ...current, [key]: value }));
   };
 
   const revealSecret = async (field: SecretName, key: SecretKey) => {
@@ -162,6 +233,27 @@ export function BidvSmallMerchantPanel() {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveLocation = async () => {
+    if (!selectedLocationId) return;
+    setSavingLocation(true);
+    try {
+      await apiRequest("PUT", `${CONFIG_URL}/location-config`, {
+        locationId: selectedLocationId,
+        ...locationForm,
+      });
+      toast({ title: "Đã lưu thông tin BIDV của cơ sở" });
+      await locationConfigQuery.refetch();
+    } catch (error: any) {
+      toast({
+        title: "Lỗi lưu thông tin cơ sở",
+        description: error?.message || "Không lưu được thông tin",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingLocation(false);
     }
   };
 
@@ -237,6 +329,34 @@ export function BidvSmallMerchantPanel() {
 
   return (
     <div className="max-h-[560px] space-y-5 overflow-y-auto p-4">
+      <div className="flex gap-1 border-b" role="tablist" aria-label="Cấu hình BIDV tiểu thương">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "connection"}
+          onClick={() => setActiveTab("connection")}
+          data-testid="tab-bidv-small-merchant-connection"
+          className={`border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+            activeTab === "connection" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Kết nối chung
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "location"}
+          onClick={() => setActiveTab("location")}
+          data-testid="tab-bidv-small-merchant-location"
+          className={`border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+            activeTab === "location" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Cấu hình theo cơ sở
+        </button>
+      </div>
+
+      {activeTab === "connection" && (
       <section className="overflow-hidden rounded-lg border">
         <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5">
           <Server className="h-3.5 w-3.5 text-muted-foreground" />
@@ -394,8 +514,8 @@ export function BidvSmallMerchantPanel() {
           </div>
 
           <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
-            Tab này chỉ lưu thông tin kết nối OpenAPI. Việc đăng ký Terminal, nhập hồ sơ từng tiểu thương,
-            xác nhận OTP và tạo QR sẽ làm ở bước riêng; chưa gọi BIDV và không thay đổi cấu hình BIDV doanh nghiệp.
+            Tab này chỉ lưu kết nối OpenAPI chung. Hồ sơ Terminal được lưu riêng ở tab Cấu hình theo cơ sở;
+            đăng ký với BIDV, xác nhận OTP và tạo QR sẽ làm ở luồng riêng.
           </div>
 
           <div className="flex justify-end border-t pt-3">
@@ -406,6 +526,195 @@ export function BidvSmallMerchantPanel() {
           </div>
         </div>
       </section>
+      )}
+
+      {activeTab === "location" && (
+        <section className="overflow-hidden rounded-lg border">
+          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5">
+            <Server className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Thông tin Terminal BIDV theo cơ sở
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-[190px_minmax(0,1fr)]">
+            <div className="space-y-1 border-b p-2 lg:border-b-0 lg:border-r">
+              {(locations as any[]).map((location: any) => (
+                <button
+                  key={location.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedLocationId(location.id);
+                    setLocationForm(emptyLocationTerminalForm);
+                  }}
+                  data-testid={`button-bidv-small-merchant-location-${location.id}`}
+                  className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors ${
+                    selectedLocationId === location.id
+                      ? "bg-primary/10 font-medium text-primary"
+                      : "text-foreground hover:bg-muted/60"
+                  }`}
+                >
+                  {location.name}
+                </button>
+              ))}
+              {locations.length === 0 && (
+                <p className="px-3 py-2 text-xs text-muted-foreground">Chưa có cơ sở</p>
+              )}
+            </div>
+
+            <div className="p-4">
+              {!selectedLocationId ? (
+                <div className="flex items-center justify-center py-10 text-sm text-muted-foreground">
+                  Chọn cơ sở bên trái
+                </div>
+              ) : locationConfigQuery.isLoading ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Đang tải thông tin cơ sở...
+                </div>
+              ) : locationConfigQuery.isError ? (
+                <div className="py-10 text-center text-sm text-destructive">
+                  Không tải được thông tin BIDV của cơ sở này.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Mã cửa hàng (Terminal Code) <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        value={locationForm.terminalCode}
+                        onChange={(event) => updateLocation("terminalCode", event.target.value)}
+                        placeholder="Mã duy nhất, chỉ chữ và số"
+                        maxLength={25}
+                        data-testid="input-bidv-terminal-code"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Tên cửa hàng (Terminal Name) <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        value={locationForm.terminalName}
+                        onChange={(event) => updateLocation("terminalName", event.target.value)}
+                        placeholder="Tên không dấu, tối đa 100 ký tự"
+                        maxLength={100}
+                        data-testid="input-bidv-terminal-name"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Merchant Type <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={locationForm.merchantType}
+                        onChange={(event) => updateLocation("merchantType", event.target.value)}
+                        placeholder="Mã nhóm do hai bên thống nhất"
+                        data-testid="input-bidv-terminal-merchant-type"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Tên chủ tài khoản <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        value={locationForm.accountName}
+                        onChange={(event) => updateLocation("accountName", event.target.value)}
+                        placeholder="Tên theo hồ sơ BIDV, nhập không dấu"
+                        maxLength={70}
+                        data-testid="input-bidv-terminal-account-name"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Số tài khoản BIDV <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        value={locationForm.accountNo}
+                        onChange={(event) => updateLocation("accountNo", event.target.value)}
+                        placeholder="Số tài khoản của chủ thể tại BIDV"
+                        maxLength={20}
+                        data-testid="input-bidv-terminal-account-no"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Số giấy tờ / Mã số thuế <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        value={locationForm.identity}
+                        onChange={(event) => updateLocation("identity", event.target.value)}
+                        placeholder="CCCD, hộ chiếu hoặc mã số thuế"
+                        maxLength={20}
+                        data-testid="input-bidv-terminal-identity"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">
+                        Số điện thoại <span className="text-destructive">*</span>
+                      </label>
+                      <Input
+                        type="tel"
+                        value={locationForm.mobile}
+                        onChange={(event) => updateLocation("mobile", event.target.value)}
+                        placeholder="Bắt đầu bằng 0 hoặc +"
+                        maxLength={12}
+                        data-testid="input-bidv-terminal-mobile"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">Địa điểm kinh doanh</label>
+                      <Input
+                        value={locationForm.businessLocation}
+                        onChange={(event) => updateLocation("businessLocation", event.target.value)}
+                        maxLength={256}
+                        data-testid="input-bidv-terminal-business-location"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-sm font-medium">Loại hình kinh doanh</label>
+                      <Input
+                        value={locationForm.businessType}
+                        onChange={(event) => updateLocation("businessType", event.target.value)}
+                        maxLength={256}
+                        data-testid="input-bidv-terminal-business-type"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
+                    Thông tin này được lưu riêng theo cơ sở và sẽ dùng cho hồ sơ Terminal. Hiện tại chỉ lưu dữ liệu;
+                    chưa gửi đăng ký, OTP hoặc yêu cầu tạo QR sang BIDV.
+                  </div>
+
+                  <div className="flex justify-end border-t pt-3">
+                    <Button
+                      onClick={() => void saveLocation()}
+                      disabled={savingLocation || locationConfigQuery.isLoading}
+                      data-testid="button-save-bidv-terminal-location"
+                    >
+                      {savingLocation && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                      Lưu thông tin cơ sở
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
