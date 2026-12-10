@@ -69,6 +69,42 @@ type LocationTerminalForm = Omit<
   "locationId" | "terminalStatus" | "terminalError" | "vaNumber" | "vietQR" | "vietQRImage"
 >;
 
+type DiagnosticCheck = {
+  key: string;
+  label: string;
+  status: "ok" | "error" | "skip";
+  message: string;
+};
+
+type DiagnosticResult = {
+  ok: boolean;
+  checks: DiagnosticCheck[];
+};
+
+function DiagnosticChecks({ result }: { result: DiagnosticResult }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" data-testid="bidv-small-merchant-check-results">
+      {result.checks.map((check) => (
+        <div
+          key={check.key}
+          className={`rounded-md border p-2.5 text-xs ${
+            check.status === "ok"
+              ? "border-green-200 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-green-300"
+              : check.status === "error"
+                ? "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+                : "border-border bg-muted/30 text-muted-foreground"
+          }`}
+        >
+          <div className="font-semibold">
+            {check.status === "ok" ? "Đạt" : check.status === "error" ? "Cần kiểm tra" : "Chưa kiểm tra"} · {check.label}
+          </div>
+          <p className="mt-1 break-words">{check.message}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const emptyForm: FormState = {
   environment: "UAT",
   apiBaseUrl: "https://bidv.net:9303/bidvorg/service/open-banking/paygate",
@@ -111,6 +147,10 @@ export function BidvSmallMerchantPanel() {
   const [saving, setSaving] = useState(false);
   const [savingLocation, setSavingLocation] = useState(false);
   const [processingTerminal, setProcessingTerminal] = useState(false);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [checkingLocation, setCheckingLocation] = useState(false);
+  const [connectionCheckResult, setConnectionCheckResult] = useState<DiagnosticResult | null>(null);
+  const [locationCheckResult, setLocationCheckResult] = useState<DiagnosticResult | null>(null);
 
   const configQuery = useQuery<Config>({
     queryKey: [CONFIG_URL],
@@ -177,10 +217,12 @@ export function BidvSmallMerchantPanel() {
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
+    setConnectionCheckResult(null);
   };
 
   const updateLocation = (key: keyof LocationTerminalForm, value: string) => {
     setLocationForm((current) => ({ ...current, [key]: value }));
+    setLocationCheckResult(null);
   };
 
   const revealSecret = async (field: SecretName, key: SecretKey) => {
@@ -264,6 +306,72 @@ export function BidvSmallMerchantPanel() {
       });
     } finally {
       setSavingLocation(false);
+    }
+  };
+
+  const checkConnection = async () => {
+    setTestingConnection(true);
+    setConnectionCheckResult(null);
+    try {
+      const config = configQuery.data;
+      const response = await apiRequest("POST", `${CONFIG_URL}/test-connection`, {
+        apiBaseUrl: form.apiBaseUrl,
+        serviceCode: form.serviceCode,
+        clientId: form.clientId,
+        scope: form.scope,
+        channelCode: form.channelCode,
+        clientCertificate: form.clientCertificate,
+        bidvResponseCertificate: form.bidvResponseCertificate,
+        clientSecret: form.clientSecret && form.clientSecret !== config?.clientSecretMasked
+          ? form.clientSecret
+          : "__USE_SAVED__",
+        symmetricKey: form.symmetricKey && form.symmetricKey !== config?.symmetricKeyMasked
+          ? form.symmetricKey
+          : "__USE_SAVED__",
+        privateKey: form.privateKey && form.privateKey !== config?.privateKeyMasked
+          ? form.privateKey
+          : "__USE_SAVED__",
+      });
+      const result = await response.json();
+      setConnectionCheckResult(result);
+      toast({
+        title: result.ok ? "Kiểm tra kết nối đạt" : "Có mục cần kiểm tra",
+        description: "Kết quả kiểm tra được hiển thị ngay dưới nút.",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Không chạy được kiểm tra kết nối",
+        description: error?.message || "Vui lòng thử lại",
+        variant: "destructive",
+      });
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
+  const checkLocationProfile = async () => {
+    if (!selectedLocationId) return;
+    setCheckingLocation(true);
+    setLocationCheckResult(null);
+    try {
+      const response = await apiRequest("POST", `${CONFIG_URL}/location-config/check`, {
+        locationId: selectedLocationId,
+        ...locationForm,
+      });
+      const result = await response.json();
+      setLocationCheckResult(result);
+      toast({
+        title: result.ok ? "Hồ sơ cơ sở hợp lệ" : "Hồ sơ còn mục cần kiểm tra",
+        description: "Đây chỉ là kiểm tra dữ liệu, chưa gửi yêu cầu sang BIDV.",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Không kiểm tra được hồ sơ",
+        description: error?.message || "Vui lòng thử lại",
+        variant: "destructive",
+      });
+    } finally {
+      setCheckingLocation(false);
     }
   };
 
@@ -610,15 +718,27 @@ export function BidvSmallMerchantPanel() {
 
           <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
             Tab này chỉ lưu kết nối OpenAPI chung. Hồ sơ Terminal được lưu riêng ở tab Cấu hình theo cơ sở;
-            đăng ký với BIDV, xác nhận OTP và tạo QR sẽ làm ở luồng riêng.
+            nút kiểm tra bên dưới chỉ xác thực cấu hình và gọi OAuth, không tạo Terminal hay giao dịch.
           </div>
 
-          <div className="flex justify-end border-t pt-3">
+          <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
             <Button onClick={() => void save()} disabled={saving} data-testid="button-save-bidv-small-merchant">
               {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               Lưu cấu hình
             </Button>
+            <Button
+              variant="default"
+              onClick={() => void checkConnection()}
+              disabled={testingConnection}
+              data-testid="button-test-bidv-small-merchant-connection"
+            >
+              {testingConnection
+                ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                : <Server className="mr-1.5 h-3.5 w-3.5" />}
+              Kiểm tra kết nối
+            </Button>
           </div>
+          {connectionCheckResult && <DiagnosticChecks result={connectionCheckResult} />}
         </div>
       </section>
       )}
@@ -641,6 +761,7 @@ export function BidvSmallMerchantPanel() {
                   onClick={() => {
                     setSelectedLocationId(location.id);
                     setOtpNumber("");
+                    setLocationCheckResult(null);
                   }}
                   data-testid={`button-bidv-small-merchant-location-${location.id}`}
                   className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors ${
@@ -817,10 +938,10 @@ export function BidvSmallMerchantPanel() {
 
                   <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
                     Hồ sơ này được gửi riêng theo cơ sở. Khi Terminal đã chờ OTP hoặc đã đăng ký, thông tin sẽ bị khóa
-                    để tránh lệch với hồ sơ BIDV; cập nhật Terminal hiện chưa thuộc bước này.
+                    để tránh lệch với hồ sơ BIDV. “Kiểm tra hồ sơ” chỉ rà dữ liệu đang nhập, không gửi yêu cầu tạo Terminal.
                   </div>
 
-                  <div className="flex justify-end border-t pt-3">
+                  <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
                     <Button
                       onClick={() => void saveLocation()}
                       disabled={savingLocation || locationConfigQuery.isLoading || terminalLocked}
@@ -829,7 +950,17 @@ export function BidvSmallMerchantPanel() {
                       {savingLocation && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                       Lưu thông tin cơ sở
                     </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => void checkLocationProfile()}
+                      disabled={checkingLocation || locationConfigQuery.isLoading}
+                      data-testid="button-check-bidv-terminal-location"
+                    >
+                      {checkingLocation && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                      Kiểm tra hồ sơ
+                    </Button>
                   </div>
+                  {locationCheckResult && <DiagnosticChecks result={locationCheckResult} />}
 
                   {!commonConfigReady && terminalStatus !== "registered" && (
                     <p className="text-xs text-amber-700">

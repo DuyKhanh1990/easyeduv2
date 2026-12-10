@@ -2,13 +2,20 @@ import crypto from "crypto";
 import { systemSettings } from "@shared/schema";
 import { db } from "../../db";
 import { decrypt } from "../crypto.service";
-import { encryptJwe, signJws, verifyJws } from "./bidv-crypto.service";
+import {
+  encryptJwe,
+  signJws,
+  validateCertificatePem,
+  validatePrivateKeyPem,
+  validatePrivateKeyUsable,
+  verifyJws,
+} from "./bidv-crypto.service";
 
 const SETTINGS_PREFIX = "bidv_small_merchant.";
 const PAYGATE_SUFFIX = "/open-banking/paygate";
 const REQUEST_TIMEOUT_MS = 20_000;
 
-type SmallMerchantSystemConfig = {
+export type SmallMerchantSystemConfig = {
   apiBaseUrl: string;
   serviceCode: string;
   clientId: string;
@@ -19,6 +26,13 @@ type SmallMerchantSystemConfig = {
   clientCertificate: string;
   privateKey: string;
   bidvResponseCertificate: string;
+};
+
+export type ConnectionCheck = {
+  key: string;
+  label: string;
+  status: "ok" | "error" | "skip";
+  message: string;
 };
 
 export type TerminalApiResponse = {
@@ -151,6 +165,157 @@ async function fetchAccessToken(config: SmallMerchantSystemConfig, baseUrl: URL)
     throw new BidvSmallMerchantRequestError("Phản hồi OAuth BIDV không có access token", false);
   }
   return data.access_token;
+}
+
+export async function testSmallMerchantConnection(config: SmallMerchantSystemConfig): Promise<{
+  ok: boolean;
+  checks: ConnectionCheck[];
+}> {
+  const checks: ConnectionCheck[] = [];
+  const addCheck = (key: string, label: string, status: ConnectionCheck["status"], message: string) => {
+    checks.push({ key, label, status, message });
+  };
+
+  let baseUrl: URL | null = null;
+  try {
+    baseUrl = apiBaseUrl(config.apiBaseUrl);
+    addCheck("baseUrl", "API Base URL", "ok", "URL HTTPS và đường dẫn đúng định dạng");
+  } catch (error: any) {
+    addCheck("baseUrl", "API Base URL", "error", error?.message || "API Base URL không hợp lệ");
+  }
+
+  if (config.serviceCode.trim() && config.serviceCode.length <= 7) {
+    addCheck("serviceCode", "Service Code", "ok", "Đã nhập, không vượt quá 7 ký tự");
+  } else {
+    addCheck("serviceCode", "Service Code", "error", "Bắt buộc nhập tối đa 7 ký tự theo tài liệu BIDV");
+  }
+
+  const certificateResult = validateCertificatePem(config.clientCertificate);
+  let certificateParsed = false;
+  if (!certificateResult.ok) {
+    addCheck("certificate", "Certificate đối tác", "error", certificateResult.message);
+  } else {
+    try {
+      const certificate = new crypto.X509Certificate(config.clientCertificate);
+      certificateParsed = true;
+      const validFrom = Date.parse(certificate.validFrom);
+      const validTo = Date.parse(certificate.validTo);
+      const now = Date.now();
+      if (!Number.isFinite(validFrom) || !Number.isFinite(validTo)) {
+        addCheck("certificate", "Certificate đối tác", "error", "Không đọc được thời hạn certificate");
+      } else if (now < validFrom) {
+        addCheck("certificate", "Certificate đối tác", "error", "Certificate chưa đến ngày hiệu lực");
+      } else if (now > validTo) {
+        addCheck("certificate", "Certificate đối tác", "error", "Certificate đã hết hạn");
+      } else {
+        addCheck("certificate", "Certificate đối tác", "ok", "Certificate PEM hợp lệ và còn hạn");
+      }
+    } catch {
+      addCheck("certificate", "Certificate đối tác", "error", "Không đọc được certificate X.509");
+    }
+  }
+
+  const keyFormat = validatePrivateKeyPem(config.privateKey);
+  let privateKey: crypto.KeyObject | null = null;
+  let signingOk = false;
+  if (!keyFormat.ok) {
+    addCheck("signature", "Private Key ký JWS", "error", keyFormat.message);
+  } else {
+    const usable = validatePrivateKeyUsable(config.privateKey);
+    if (!usable.ok) {
+      addCheck("signature", "Private Key ký JWS", "error", usable.message);
+    } else {
+      try {
+        privateKey = crypto.createPrivateKey({ key: config.privateKey, format: "pem" });
+        const testSignature = await signJws("easyedu-bidv-small-merchant-check", config.privateKey);
+        signingOk = testSignature.split(".").length === 3;
+      } catch {
+        signingOk = false;
+      }
+      if (signingOk) {
+        addCheck("signature", "Private Key ký JWS", "ok", "Private key có thể ký RS256");
+      } else {
+        addCheck("signature", "Private Key ký JWS", "error", "Không ký được JWS bằng private key này");
+      }
+    }
+  }
+
+  if (certificateParsed && privateKey && signingOk) {
+    try {
+      const certificate = new crypto.X509Certificate(config.clientCertificate);
+      const certificatePublicKey = certificate.publicKey.export({ type: "spki", format: "der" });
+      const signingPublicKey = crypto.createPublicKey(privateKey).export({ type: "spki", format: "der" });
+      if (Buffer.compare(Buffer.from(certificatePublicKey), Buffer.from(signingPublicKey)) !== 0) {
+        addCheck("keyPair", "Certificate và Private Key", "error", "Certificate không khớp với Private Key");
+      } else {
+        addCheck("keyPair", "Certificate và Private Key", "ok", "Certificate khớp với Private Key");
+      }
+    } catch {
+      addCheck("keyPair", "Certificate và Private Key", "error", "Không xác minh được cặp khóa");
+    }
+  } else {
+    addCheck("keyPair", "Certificate và Private Key", "skip", "Cần certificate và private key hợp lệ");
+  }
+
+  try {
+    await encryptJwe({ check: "local-validation" }, config.symmetricKey);
+    addCheck("jweKey", "Symmetric Key (JWE)", "ok", "Khóa dùng được để mã hóa JWE");
+  } catch {
+    addCheck("jweKey", "Symmetric Key (JWE)", "error", "Khóa phải giải mã được và có độ dài hợp lệ");
+  }
+
+  if (!config.clientId.trim() || !config.clientSecret.trim()) {
+    addCheck(
+      "apiReachable",
+      "Kết nối máy chủ BIDV",
+      "skip",
+      "Cần Client ID và Client Secret để gọi OAuth",
+    );
+    addCheck(
+      "oauth",
+      "OAuth",
+      "error",
+      !config.clientId.trim() ? "Chưa nhập Client ID" : "Chưa có Client Secret",
+    );
+  } else if (!baseUrl) {
+    addCheck("apiReachable", "Kết nối máy chủ BIDV", "skip", "Sửa API Base URL trước khi kiểm tra");
+    addCheck("oauth", "OAuth", "skip", "Chưa gọi OAuth vì API Base URL không hợp lệ");
+  } else {
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      scope: config.scope || "ewallet",
+    });
+    try {
+      const response = await fetch(oauthUrl(baseUrl), {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      addCheck("apiReachable", "Kết nối máy chủ BIDV", "ok", `Máy chủ phản hồi HTTP ${response.status}`);
+      if (!response.ok) {
+        addCheck("oauth", "OAuth", "error", `BIDV OAuth trả HTTP ${response.status}`);
+      } else {
+        const tokenData = await response.json().catch(() => null);
+        if (typeof tokenData?.access_token === "string" && tokenData.access_token) {
+          addCheck("oauth", "OAuth", "ok", "Đã nhận access token; token không được lưu hoặc ghi log");
+        } else {
+          addCheck("oauth", "OAuth", "error", "BIDV phản hồi nhưng không có access token hợp lệ");
+        }
+      }
+    } catch (error: any) {
+      const message = error?.name === "TimeoutError"
+        ? "Hết thời gian chờ phản hồi từ BIDV"
+        : "Không kết nối được đến endpoint OAuth BIDV";
+      addCheck("apiReachable", "Kết nối máy chủ BIDV", "error", message);
+      addCheck("oauth", "OAuth", "error", message);
+    }
+  }
+
+  const hasFailures = checks.some((check) => check.status === "error");
+  return { ok: !hasFailures, checks };
 }
 
 async function callTerminalApi(
