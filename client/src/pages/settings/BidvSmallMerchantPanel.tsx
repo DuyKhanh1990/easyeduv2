@@ -66,6 +66,7 @@ export function BidvSmallMerchantPanel() {
   const isSuperAdmin = myPerms?.isSuperAdmin ?? false;
   const [form, setForm] = useState<FormState>(emptyForm);
   const [visibleSecrets, setVisibleSecrets] = useState<Partial<Record<SecretName, boolean>>>({});
+  const [expandedHelp, setExpandedHelp] = useState<"baseUrl" | "scope" | null>(null);
   const [saving, setSaving] = useState(false);
 
   const configQuery = useQuery<Config>({
@@ -273,16 +274,30 @@ export function BidvSmallMerchantPanel() {
               />
             </div>
             <div className="lg:col-span-2">
-              <label className="mb-1.5 block text-sm font-medium">API Base URL</label>
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <label className="text-sm font-medium">API Base URL</label>
+                <button
+                  type="button"
+                  onClick={() => setExpandedHelp((current) => current === "baseUrl" ? null : "baseUrl")}
+                  aria-label="Giải thích API Base URL"
+                  aria-expanded={expandedHelp === "baseUrl"}
+                  data-testid="button-help-bidv-small-merchant-base-url"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-amber-500 bg-amber-50 text-[10px] font-bold leading-none text-amber-700 hover:bg-amber-100"
+                >
+                  !
+                </button>
+              </div>
+              {expandedHelp === "baseUrl" && (
+                <p className="mb-1.5 text-[11px] text-muted-foreground">
+                  UAT theo tài liệu: bidv.net:9303. URL Production cần nhập theo thông tin BIDV cấp.
+                </p>
+              )}
               <Input
                 value={form.apiBaseUrl}
                 onChange={(event) => update("apiBaseUrl", event.target.value)}
                 placeholder="https://..."
                 data-testid="input-bidv-small-merchant-base-url"
               />
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                UAT theo tài liệu: bidv.net:9303. URL Production cần nhập theo thông tin BIDV cấp.
-              </p>
             </div>
           </div>
 
@@ -298,16 +313,30 @@ export function BidvSmallMerchantPanel() {
             </div>
             {secretInput("clientSecret", "client_secret", "Client Secret", "input-bidv-small-merchant-client-secret")}
             <div>
-              <label className="mb-1.5 block text-sm font-medium">OAuth Scope</label>
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <label className="text-sm font-medium">OAuth Scope</label>
+                <button
+                  type="button"
+                  onClick={() => setExpandedHelp((current) => current === "scope" ? null : "scope")}
+                  aria-label="Giải thích OAuth Scope"
+                  aria-expanded={expandedHelp === "scope"}
+                  data-testid="button-help-bidv-small-merchant-scope"
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-amber-500 bg-amber-50 text-[10px] font-bold leading-none text-amber-700 hover:bg-amber-100"
+                >
+                  !
+                </button>
+              </div>
+              {expandedHelp === "scope" && (
+                <p className="mb-1.5 text-[11px] text-muted-foreground">
+                  Grant type theo tài liệu là client_credentials.
+                </p>
+              )}
               <Input
                 value={form.scope}
                 onChange={(event) => update("scope", event.target.value)}
                 placeholder="ewallet"
                 data-testid="input-bidv-small-merchant-scope"
               />
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Grant type theo tài liệu là client_credentials.
-              </p>
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium">Channel Code mặc định</label>
