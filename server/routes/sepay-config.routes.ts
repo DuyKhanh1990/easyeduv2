@@ -129,6 +129,28 @@ export function registerSePayConfigRoutes(app: Express) {
     }
   });
 
+  app.get("/api/system-settings/sepay/connections/:id/webhook-secret", async (req, res) => {
+    if (!req.isSuperAdmin) return res.status(403).json({ message: "Chỉ Super Admin được truy cập" });
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ message: "Mã cấu hình SePay không hợp lệ." });
+
+    try {
+      const [profile] = await db
+        .select({ webhookSecretEncrypted: sepayConnectionProfiles.webhookSecretEncrypted })
+        .from(sepayConnectionProfiles)
+        .where(eq(sepayConnectionProfiles.id, id.data))
+        .limit(1);
+      if (!profile) return res.status(404).json({ message: "Không tìm thấy cấu hình SePay." });
+      if (!profile.webhookSecretEncrypted) return res.status(404).json({ message: "Kết nối này chưa có khóa HMAC." });
+
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ webhookSecret: decrypt(profile.webhookSecretEncrypted) });
+    } catch {
+      console.error("[SePay] Reveal webhook secret failed");
+      return res.status(500).json({ message: "Không thể lấy khóa HMAC." });
+    }
+  });
+
   app.post("/api/system-settings/sepay/connections", async (req, res) => {
     if (!req.isSuperAdmin) return res.status(403).json({ message: "Chỉ Super Admin được truy cập" });
     const parsed = profileSchema.safeParse(req.body);

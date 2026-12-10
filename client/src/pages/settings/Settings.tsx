@@ -5675,6 +5675,9 @@ function SePayPanel() {
     locationIds: [] as string[],
     webhookSecret: "",
   });
+  const [generatedSecrets, setGeneratedSecrets] = useState<Record<string, string>>({});
+  const [visibleGeneratedSecrets, setVisibleGeneratedSecrets] = useState<Set<string>>(new Set());
+  const [loadingSecretId, setLoadingSecretId] = useState<string | null>(null);
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -5706,6 +5709,54 @@ function SePayPanel() {
     setDialogOpen(true);
   };
 
+  const generateWebhookSecret = () => {
+    if (!window.crypto?.getRandomValues) {
+      toast({ title: "Trình duyệt không hỗ trợ tạo khóa an toàn", variant: "destructive" });
+      return;
+    }
+    const bytes = new Uint8Array(32);
+    window.crypto.getRandomValues(bytes);
+    const secret = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    setForm(current => ({ ...current, webhookSecret: secret }));
+    setShowSecret(false);
+  };
+
+  const copyWebhookSecret = async (secret: string, title = "Đã sao chép khóa HMAC") => {
+    try {
+      await navigator.clipboard.writeText(secret);
+      toast({ title });
+    } catch {
+      toast({ title: "Không thể sao chép khóa HMAC", variant: "destructive" });
+    }
+  };
+
+  const revealAndCopyWebhookSecret = async (profileId: string) => {
+    setLoadingSecretId(profileId);
+    try {
+      const response = await apiRequest("GET", `/api/system-settings/sepay/connections/${profileId}/webhook-secret`);
+      const result = await response.json();
+      const secret = typeof result?.webhookSecret === "string" ? result.webhookSecret : "";
+      if (!secret) throw new Error("Không nhận được khóa HMAC.");
+
+      setGeneratedSecrets(current => ({ ...current, [profileId]: secret }));
+      setVisibleGeneratedSecrets(current => new Set(current).add(profileId));
+      try {
+        await navigator.clipboard.writeText(secret);
+        toast({ title: "Đã hiện và sao chép khóa HMAC" });
+      } catch {
+        toast({ title: "Đã hiện khóa HMAC", description: "Trình duyệt không cho sao chép tự động; hãy sao chép trực tiếp trong ô khóa." });
+      }
+    } catch (error: any) {
+      toast({
+        title: "Không thể lấy khóa HMAC",
+        description: error?.message || "Vui lòng thử lại.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingSecretId(null);
+    }
+  };
+
   const handleSave = async () => {
     const locationIds = [...new Set(form.locationIds)];
     if (!form.name.trim()) {
@@ -5725,10 +5776,19 @@ function SePayPanel() {
         locationIds,
         webhookSecret: form.webhookSecret.trim() || undefined,
       };
+      let savedProfile: any;
       if (editingProfile) {
-        await apiRequest("PUT", `/api/system-settings/sepay/connections/${editingProfile.id}`, body);
+        const response = await apiRequest("PUT", `/api/system-settings/sepay/connections/${editingProfile.id}`, body);
+        savedProfile = await response.json();
       } else {
-        await apiRequest("POST", "/api/system-settings/sepay/connections", body);
+        const response = await apiRequest("POST", "/api/system-settings/sepay/connections", body);
+        savedProfile = await response.json();
+      }
+      if (form.webhookSecret.trim()) {
+        setGeneratedSecrets(current => ({
+          ...current,
+          [savedProfile.id]: form.webhookSecret.trim(),
+        }));
       }
       toast({ title: editingProfile ? "Đã cập nhật kết nối SePay" : "Đã thêm kết nối SePay" });
       setDialogOpen(false);
@@ -5798,7 +5858,7 @@ function SePayPanel() {
       ) : (
         <div className="p-4 md:p-5 space-y-4">
           <div className="rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
-            Có thể dùng một kết nối cho nhiều cơ sở hoặc tạo kết nối riêng cho từng cơ sở. Mỗi hồ sơ có URL webhook và khóa HMAC riêng. Hiện webhook chỉ ghi nhận giao dịch đến; QR và tự cập nhật hóa đơn sẽ làm ở bước sau.
+            Có thể dùng một kết nối cho nhiều cơ sở hoặc tạo kết nối riêng cho từng cơ sở. Mỗi hồ sơ có URL webhook và khóa HMAC riêng; trong SePay chọn HMAC-SHA256 rồi sao chép URL và khóa từ Edu sang. Hiện webhook chỉ ghi nhận giao dịch đến; QR và tự cập nhật hóa đơn sẽ làm ở bước sau.
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -5860,6 +5920,63 @@ function SePayPanel() {
                           <Copy className="w-3.5 h-3.5 mr-1.5" /> Sao chép
                         </Button>
                       </div>
+                      {generatedSecrets[profile.id] ? (
+                        <div className="mt-2 max-w-2xl space-y-1">
+                          <label className="text-xs font-medium">Khóa HMAC để nhập bên SePay</label>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              readOnly
+                              type={visibleGeneratedSecrets.has(profile.id) ? "text" : "password"}
+                              value={generatedSecrets[profile.id]}
+                              className="h-8 font-mono text-xs"
+                              aria-label={`Khóa HMAC ${profile.name}`}
+                              data-testid={`input-sepay-webhook-secret-${profile.id}`}
+                            />
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setVisibleGeneratedSecrets(current => {
+                                const next = new Set(current);
+                                if (next.has(profile.id)) next.delete(profile.id);
+                                else next.add(profile.id);
+                                return next;
+                              })}
+                              aria-label={visibleGeneratedSecrets.has(profile.id) ? "Ẩn khóa HMAC" : "Hiện khóa HMAC"}
+                            >
+                              {visibleGeneratedSecrets.has(profile.id) ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void copyWebhookSecret(generatedSecrets[profile.id])}
+                              data-testid={`button-sepay-copy-secret-${profile.id}`}
+                            >
+                              <Copy className="w-3.5 h-3.5 mr-1.5" /> Sao chép
+                            </Button>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            Khóa được mã hóa khi lưu; chỉ Super Admin có thể hiện và sao chép từ hệ thống.
+                          </p>
+                        </div>
+                      ) : profile.hasWebhookSecret ? (
+                        <div className="mt-2 max-w-2xl space-y-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={loadingSecretId === profile.id}
+                            onClick={() => void revealAndCopyWebhookSecret(profile.id)}
+                            data-testid={`button-sepay-reveal-secret-${profile.id}`}
+                          >
+                            {loadingSecretId === profile.id
+                              ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                              : <Eye className="w-3.5 h-3.5 mr-1.5" />}
+                            Hiện và sao chép khóa HMAC
+                          </Button>
+                          <p className="text-xs text-muted-foreground">
+                            Chỉ Super Admin mới có thể xem khóa đã mã hóa; sau khi hiện, hãy dán vào cấu hình HMAC-SHA256 của SePay.
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
                     <div className="flex gap-2 self-end md:self-auto">
                       <Button size="sm" variant="outline" onClick={() => openEditDialog(profile)} data-testid={`button-sepay-edit-${profile.id}`}>
@@ -5978,7 +6095,7 @@ function SePayPanel() {
                       type={showSecret ? "text" : "password"}
                       value={form.webhookSecret}
                       onChange={event => setForm(current => ({ ...current, webhookSecret: event.target.value }))}
-                      placeholder={editingProfile?.hasWebhookSecret ? "Đã lưu — nhập khóa mới nếu muốn thay" : "Nhập khóa HMAC từ SePay"}
+                      placeholder={editingProfile?.hasWebhookSecret ? "Đã lưu — tạo khóa mới hoặc nhập khóa thay thế" : "Tạo khóa tại Edu hoặc nhập khóa có sẵn"}
                       autoComplete="new-password"
                       className="pr-10"
                       data-testid="input-sepay-webhook-secret"
@@ -5992,10 +6109,26 @@ function SePayPanel() {
                       {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={generateWebhookSecret} data-testid="button-sepay-generate-secret">
+                      <Plus className="w-3.5 h-3.5 mr-1.5" /> Tạo khóa HMAC tại Edu
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!form.webhookSecret.trim()}
+                      onClick={() => void copyWebhookSecret(form.webhookSecret.trim())}
+                    >
+                      <Copy className="w-3.5 h-3.5 mr-1.5" /> Sao chép khóa
+                    </Button>
+                  </div>
                   <p className="text-xs text-muted-foreground">
                     {editingProfile?.hasWebhookSecret
-                      ? `Khóa hiện tại ${editingProfile.webhookSecretMasked}; để trống nếu không đổi.`
-                      : "Khóa được mã hóa khi lưu và không hiển thị lại. Có thể bổ sung sau."}
+                      ? form.webhookSecret.trim()
+                        ? "Khi lưu, khóa cũ sẽ bị thay thế và webhook chỉ hợp lệ với khóa mới. Hãy cập nhật khóa này bên SePay."
+                        : `Khóa hiện tại ${editingProfile.webhookSecretMasked}; để trống nếu không đổi.`
+                      : "Tạo khóa tại Edu, sao chép cùng URL webhook sang SePay. Khóa được mã hóa khi lưu; sau khi rời màn hình sẽ không thể xem lại."}
                   </p>
                 </div>
               </div>
