@@ -246,7 +246,7 @@ export function BidvSmallMerchantPanel() {
         </div>
 
         <div className="space-y-4 p-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-4">
             <div>
               <label className="mb-1.5 block text-sm font-medium">Môi trường</label>
               <Select
@@ -272,22 +272,21 @@ export function BidvSmallMerchantPanel() {
                 data-testid="input-bidv-small-merchant-service-code"
               />
             </div>
+            <div className="lg:col-span-2">
+              <label className="mb-1.5 block text-sm font-medium">API Base URL</label>
+              <Input
+                value={form.apiBaseUrl}
+                onChange={(event) => update("apiBaseUrl", event.target.value)}
+                placeholder="https://..."
+                data-testid="input-bidv-small-merchant-base-url"
+              />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                UAT theo tài liệu: bidv.net:9303. URL Production cần nhập theo thông tin BIDV cấp.
+              </p>
+            </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">API Base URL</label>
-            <Input
-              value={form.apiBaseUrl}
-              onChange={(event) => update("apiBaseUrl", event.target.value)}
-              placeholder="https://..."
-              data-testid="input-bidv-small-merchant-base-url"
-            />
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              UAT theo tài liệu: bidv.net:9303. URL Production cần nhập theo thông tin BIDV cấp.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
             <div>
               <label className="mb-1.5 block text-sm font-medium">Client ID</label>
               <Input
@@ -298,9 +297,6 @@ export function BidvSmallMerchantPanel() {
               />
             </div>
             {secretInput("clientSecret", "client_secret", "Client Secret", "input-bidv-small-merchant-client-secret")}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-medium">OAuth Scope</label>
               <Input
@@ -330,30 +326,32 @@ export function BidvSmallMerchantPanel() {
             </div>
           </div>
 
-          {secretInput("symmetricKey", "symmetric_key", "Symmetric Key (JWE)", "input-bidv-small-merchant-symmetric-key")}
-
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Certificate ứng dụng đối tác</label>
-            <textarea
-              value={form.clientCertificate}
-              onChange={(event) => update("clientCertificate", event.target.value)}
-              placeholder="Dán certificate X.509 của ứng dụng"
-              className="h-24 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs"
-              data-testid="textarea-bidv-small-merchant-client-certificate"
-            />
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {secretInput("symmetricKey", "symmetric_key", "Symmetric Key (JWE)", "input-bidv-small-merchant-symmetric-key")}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">Certificate ứng dụng đối tác</label>
+              <textarea
+                value={form.clientCertificate}
+                onChange={(event) => update("clientCertificate", event.target.value)}
+                placeholder="Dán certificate X.509 của ứng dụng"
+                className="h-24 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs"
+                data-testid="textarea-bidv-small-merchant-client-certificate"
+              />
+            </div>
           </div>
 
-          {secretInput("privateKey", "private_key", "Private Key ký JWS", "textarea-bidv-small-merchant-private-key")}
-
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Certificate BIDV xác minh response</label>
-            <textarea
-              value={form.bidvResponseCertificate}
-              onChange={(event) => update("bidvResponseCertificate", event.target.value)}
-              placeholder="Dán certificate BIDV cấp nếu cần xác minh chữ ký response"
-              className="h-24 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs"
-              data-testid="textarea-bidv-small-merchant-response-certificate"
-            />
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {secretInput("privateKey", "private_key", "Private Key ký JWS", "textarea-bidv-small-merchant-private-key")}
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">Certificate BIDV xác minh response</label>
+              <textarea
+                value={form.bidvResponseCertificate}
+                onChange={(event) => update("bidvResponseCertificate", event.target.value)}
+                placeholder="Dán certificate BIDV cấp nếu cần xác minh chữ ký response"
+                className="h-24 w-full resize-y rounded-md border bg-background p-2.5 font-mono text-xs"
+                data-testid="textarea-bidv-small-merchant-response-certificate"
+              />
+            </div>
           </div>
 
           <div>
