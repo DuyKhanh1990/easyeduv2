@@ -6073,6 +6073,7 @@ function BidvPanel() {
   const [sysSaving, setSysSaving] = useState(false);
   const [testResult, setTestResult] = useState<BidvTestResult | null>(null);
   const [testing, setTesting] = useState(false);
+  const [activeConfigTab, setActiveConfigTab] = useState<"system" | "location">("system");
 
   const [selectedLocationId, setSelectedLocationId] = useState("");
   const [locForm, setLocForm] = useState({
@@ -6358,8 +6359,43 @@ function BidvPanel() {
 
   return (
     <div className="p-4 space-y-5 overflow-y-auto" style={{ maxHeight: 560 }}>
-      {/* ── System Config (Super Admin only) ── */}
       {isSuperAdmin && (
+        <div className="flex gap-1 border-b" role="tablist" aria-label="Cấu hình BIDV">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeConfigTab === "system"}
+            onClick={() => setActiveConfigTab("system")}
+            data-testid="tab-bidv-system-config"
+            className={cn(
+              "px-4 py-2.5 text-sm font-medium border-b-2 transition-colors",
+              activeConfigTab === "system"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Cấu hình hệ thống
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeConfigTab === "location"}
+            onClick={() => setActiveConfigTab("location")}
+            data-testid="tab-bidv-location-config"
+            className={cn(
+              "px-4 py-2.5 text-sm font-medium border-b-2 transition-colors",
+              activeConfigTab === "location"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Cấu hình theo cơ sở
+          </button>
+        </div>
+      )}
+
+      {/* ── System Config (Super Admin only) ── */}
+      {isSuperAdmin && activeConfigTab === "system" && (
         <div className="border rounded-lg overflow-hidden">
           <div className="px-4 py-2.5 bg-muted/40 border-b flex items-center gap-2">
             <Server className="w-3.5 h-3.5 text-muted-foreground" />
@@ -6639,6 +6675,7 @@ function BidvPanel() {
       )}
 
       {/* ── Location Config ── */}
+      {(!isSuperAdmin || activeConfigTab === "location") && (
       <div className="border rounded-lg overflow-hidden">
         <div className="px-4 py-2.5 bg-muted/40 border-b flex items-center gap-2">
           <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
@@ -6808,6 +6845,7 @@ function BidvPanel() {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }
