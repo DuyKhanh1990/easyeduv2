@@ -426,7 +426,7 @@ export function Settings() {
 
   return (
     <DashboardLayout>
-      <div className="space-y-4 max-w-6xl mx-auto">
+      <div className={cn("space-y-4 mx-auto", settingsTab === "providers" ? "w-full max-w-none" : "max-w-6xl")}>
 
         <Tabs value={settingsTab} onValueChange={handleSettingsTabChange} className="w-full">
           <div className="flex flex-wrap gap-2 mb-4 sticky top-0 z-10 bg-[#ECEEF4] py-2 -mx-1 px-1">
