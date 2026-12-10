@@ -30,9 +30,10 @@ const sourceTemplate: ScoreConversionTemplate = {
     formula: "",
     roundingRule: {
       mode: "custom",
-      fractionFrom: 0.1,
-      fractionTo: 0.4,
-      fractionTarget: 0,
+      rules: [
+        { fractionFrom: 0.1, fractionTo: 0.4, fractionTarget: 0 },
+        { fractionFrom: 0.5, fractionTo: 0.9, fractionTarget: 1 },
+      ],
     },
     gradeBands: [{
       id: "00000000-0000-4000-8000-000000000004",

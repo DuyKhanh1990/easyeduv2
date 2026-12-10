@@ -36,6 +36,39 @@ type ScoreConversionTemplateDialogProps = {
 
 const numericValue = (value: string) => (value === "" ? 0 : Number(value));
 
+function getNextRoundingBand(
+  existingBands: Array<{ fractionFrom: number; fractionTo: number; fractionTarget: number }>,
+) {
+  const commonBands = [
+    { fractionFrom: 0.5, fractionTo: 0.9, fractionTarget: 1 },
+    { fractionFrom: 0.1, fractionTo: 0.4, fractionTarget: 0 },
+  ];
+  const commonBand = commonBands.find((candidate) =>
+    existingBands.every((band) =>
+      candidate.fractionTo < band.fractionFrom - 1e-8
+      || candidate.fractionFrom > band.fractionTo + 1e-8,
+    ),
+  );
+  if (commonBand) return commonBand;
+
+  for (const precision of [10, 100, 1_000, 10_000, 100_000, 1_000_000]) {
+    for (let tick = 0; tick < precision; tick += 1) {
+      const fraction = tick / precision;
+      const isUsed = existingBands.some((band) =>
+        fraction + 1e-8 >= band.fractionFrom && fraction - 1e-8 <= band.fractionTo,
+      );
+      if (!isUsed) {
+        return {
+          fractionFrom: fraction,
+          fractionTo: fraction,
+          fractionTarget: fraction >= 0.5 ? 1 : 0,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 export function ScoreConversionTemplateDialog({
   open,
   template,
@@ -287,19 +320,27 @@ export function ScoreConversionTemplateDialog({
       }
     }
     if (draft.overallRule.roundingRule.mode === "custom") {
-      const rounding = draft.overallRule.roundingRule;
-      if (
-        !Number.isFinite(rounding.fractionFrom)
-        || !Number.isFinite(rounding.fractionTo)
-        || !Number.isFinite(rounding.fractionTarget)
-        || rounding.fractionFrom < 0
-        || rounding.fractionFrom >= 1
-        || rounding.fractionTo < rounding.fractionFrom
-        || rounding.fractionTo >= 1
-        || rounding.fractionTarget < 0
-        || rounding.fractionTarget > 1
-      ) {
-        return "Vui lòng kiểm tra khoảng phần thập phân và giá trị làm tròn.";
+      const roundingRules = draft.overallRule.roundingRule.rules;
+      for (const rounding of roundingRules) {
+        if (
+          !Number.isFinite(rounding.fractionFrom)
+          || !Number.isFinite(rounding.fractionTo)
+          || !Number.isFinite(rounding.fractionTarget)
+          || rounding.fractionFrom < 0
+          || rounding.fractionFrom >= 1
+          || rounding.fractionTo < rounding.fractionFrom
+          || rounding.fractionTo >= 1
+          || rounding.fractionTarget < 0
+          || rounding.fractionTarget > 1
+        ) {
+          return "Vui lòng kiểm tra khoảng phần thập phân và giá trị làm tròn.";
+        }
+      }
+      const orderedRoundingRules = [...roundingRules].sort((left, right) => left.fractionFrom - right.fractionFrom);
+      for (let index = 1; index < orderedRoundingRules.length; index += 1) {
+        if (orderedRoundingRules[index].fractionFrom <= orderedRoundingRules[index - 1].fractionTo + 1e-8) {
+          return "Các khoảng làm tròn không được chồng lấn hoặc dùng chung mốc.";
+        }
       }
     }
     if (draft.overallRule.method === "custom") {
@@ -329,6 +370,17 @@ export function ScoreConversionTemplateDialog({
   const copySourceSection = draft.sections.find((section) => section.id === copySourceSectionId);
   const roundingRule = draft.overallRule.roundingRule;
   const customRoundingRule = roundingRule.mode === "custom" ? roundingRule : null;
+  const addRoundingBand = () => {
+    if (!customRoundingRule || customRoundingRule.rules.length >= 20) return;
+    const nextBand = getNextRoundingBand(customRoundingRule.rules);
+    if (!nextBand) return;
+    updateRule({
+      roundingRule: {
+        ...customRoundingRule,
+        rules: [...customRoundingRule.rules, nextBand],
+      },
+    });
+  };
 
   return (
     <>
@@ -449,9 +501,11 @@ export function ScoreConversionTemplateDialog({
                     roundingRule: value === "custom"
                       ? {
                           mode: "custom",
-                          fractionFrom: 0.1,
-                          fractionTo: 0.4,
-                          fractionTarget: 0,
+                          rules: [{
+                            fractionFrom: 0.1,
+                            fractionTo: 0.4,
+                            fractionTarget: 0,
+                          }],
                         }
                       : { mode: "none" },
                   })}
@@ -466,64 +520,94 @@ export function ScoreConversionTemplateDialog({
                 </Select>
                 {customRoundingRule && (
                   <div className="space-y-2 pt-1">
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="space-y-1">
-                        <Label htmlFor="overall-rounding-from" className="text-xs">Từ</Label>
-                        <Input
-                          id="overall-rounding-from"
-                          type="number"
-                          min={0}
-                          max={0.999999}
-                          step={0.1}
-                          value={customRoundingRule.fractionFrom}
-                          onChange={(event) => updateRule({
-                            roundingRule: {
-                              ...customRoundingRule,
-                              fractionFrom: numericValue(event.target.value),
-                            },
-                          })}
-                          disabled={readOnly}
-                        />
+                    {customRoundingRule.rules.map((band, index) => (
+                      <div key={index} className="rounded-md border p-2">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="space-y-1">
+                            <Label htmlFor={`overall-rounding-from-${index}`} className="text-xs">Từ</Label>
+                            <Input
+                              id={`overall-rounding-from-${index}`}
+                              type="number"
+                              min={0}
+                              max={0.999999}
+                              step="any"
+                              value={band.fractionFrom}
+                              onChange={(event) => {
+                                const rules = [...customRoundingRule.rules];
+                                rules[index] = { ...band, fractionFrom: numericValue(event.target.value) };
+                                updateRule({ roundingRule: { ...customRoundingRule, rules } });
+                              }}
+                              disabled={readOnly}
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label htmlFor={`overall-rounding-to-${index}`} className="text-xs">Đến</Label>
+                            <Input
+                              id={`overall-rounding-to-${index}`}
+                              type="number"
+                              min={0}
+                              max={0.999999}
+                              step="any"
+                              value={band.fractionTo}
+                              onChange={(event) => {
+                                const rules = [...customRoundingRule.rules];
+                                rules[index] = { ...band, fractionTo: numericValue(event.target.value) };
+                                updateRule({ roundingRule: { ...customRoundingRule, rules } });
+                              }}
+                              disabled={readOnly}
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label htmlFor={`overall-rounding-target-${index}`} className="text-xs">Làm tròn về</Label>
+                            <Input
+                              id={`overall-rounding-target-${index}`}
+                              type="number"
+                              min={0}
+                              max={1}
+                              step="any"
+                              value={band.fractionTarget}
+                              onChange={(event) => {
+                                const rules = [...customRoundingRule.rules];
+                                rules[index] = { ...band, fractionTarget: numericValue(event.target.value) };
+                                updateRule({ roundingRule: { ...customRoundingRule, rules } });
+                              }}
+                              disabled={readOnly}
+                            />
+                          </div>
+                        </div>
+                        {customRoundingRule.rules.length > 1 && (
+                          <div className="mt-1 flex justify-end">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Xóa mức làm tròn ${index + 1}`}
+                              onClick={() => updateRule({
+                                roundingRule: {
+                                  ...customRoundingRule,
+                                  rules: customRoundingRule.rules.filter((_, ruleIndex) => ruleIndex !== index),
+                                },
+                              })}
+                              disabled={readOnly}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
-                      <div className="space-y-1">
-                        <Label htmlFor="overall-rounding-to" className="text-xs">Đến</Label>
-                        <Input
-                          id="overall-rounding-to"
-                          type="number"
-                          min={0}
-                          max={0.999999}
-                          step={0.1}
-                          value={customRoundingRule.fractionTo}
-                          onChange={(event) => updateRule({
-                            roundingRule: {
-                              ...customRoundingRule,
-                              fractionTo: numericValue(event.target.value),
-                            },
-                          })}
-                          disabled={readOnly}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label htmlFor="overall-rounding-target" className="text-xs">Làm tròn về</Label>
-                        <Input
-                          id="overall-rounding-target"
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.1}
-                          value={customRoundingRule.fractionTarget}
-                          onChange={(event) => updateRule({
-                            roundingRule: {
-                              ...customRoundingRule,
-                              fractionTarget: numericValue(event.target.value),
-                            },
-                          })}
-                          disabled={readOnly}
-                        />
-                      </div>
-                    </div>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={addRoundingBand}
+                      disabled={readOnly || customRoundingRule.rules.length >= 20}
+                    >
+                      <Plus className="mr-1 h-4 w-4" />
+                      Thêm mức
+                    </Button>
                     <p className="text-xs text-muted-foreground">
-                      Xét phần thập phân của điểm Tổng; ví dụ 0,1–0,4 về 0 thì 5,1–5,4 thành 5,0. Ngoài khoảng giữ nguyên.
+                      Xét phần thập phân của điểm Tổng; ví dụ 0,5–0,9 về 1 thì 5,5–5,9 thành 6,0. Ngoài các khoảng giữ nguyên.
                     </p>
                   </div>
                 )}

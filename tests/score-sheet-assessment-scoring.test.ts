@@ -119,13 +119,13 @@ describe("score-sheet assessment scoring", () => {
     expect(result.conversionComplete).toBe(true);
   });
 
-  it("rounds only the final converted total in the configured fractional interval", () => {
+  it.each([5.5, 5.7, 5.9])("rounds %s up to the next whole score", (convertedScore) => {
     const roundingTemplate = scoreConversionTemplateSchema.parse({
       ...conversionTemplate,
       sections: [{
         ...conversionTemplate.sections[0],
         mappings: [
-          { ...conversionTemplate.sections[0].mappings[0], convertedScore: 5.3 },
+          { ...conversionTemplate.sections[0].mappings[0], convertedScore },
           conversionTemplate.sections[0].mappings[1],
         ],
       }],
@@ -133,9 +133,10 @@ describe("score-sheet assessment scoring", () => {
         ...conversionTemplate.overallRule,
         roundingRule: {
           mode: "custom",
-          fractionFrom: 0.1,
-          fractionTo: 0.4,
-          fractionTarget: 0,
+          rules: [
+            { fractionFrom: 0.1, fractionTo: 0.4, fractionTarget: 0 },
+            { fractionFrom: 0.5, fractionTo: 0.9, fractionTarget: 1 },
+          ],
         },
       },
     });
@@ -145,9 +146,27 @@ describe("score-sheet assessment scoring", () => {
       values: values(4),
     });
 
-    expect(result.skills[0].convertedScore).toBe(5.3);
+    expect(result.skills[0].convertedScore).toBe(convertedScore);
     expect(result.overallRawScore).toBe(4);
-    expect(result.overallConvertedScore).toBe(5);
+    expect(result.overallConvertedScore).toBe(6);
+  });
+
+  it("rejects overlapping or shared-endpoint rounding bands", () => {
+    const parsed = scoreConversionTemplateSchema.safeParse({
+      ...conversionTemplate,
+      overallRule: {
+        ...conversionTemplate.overallRule,
+        roundingRule: {
+          mode: "custom",
+          rules: [
+            { fractionFrom: 0.1, fractionTo: 0.5, fractionTarget: 0 },
+            { fractionFrom: 0.5, fractionTo: 0.9, fractionTarget: 1 },
+          ],
+        },
+      },
+    });
+
+    expect(parsed.success).toBe(false);
   });
 
   it("leaves converted totals outside the configured fractional interval unchanged", () => {
@@ -164,9 +183,10 @@ describe("score-sheet assessment scoring", () => {
         ...conversionTemplate.overallRule,
         roundingRule: {
           mode: "custom",
-          fractionFrom: 0.1,
-          fractionTo: 0.4,
-          fractionTarget: 0,
+          rules: [
+            { fractionFrom: 0.1, fractionTo: 0.4, fractionTarget: 0 },
+            { fractionFrom: 0.5, fractionTo: 0.9, fractionTarget: 1 },
+          ],
         },
       },
     });
@@ -177,6 +197,26 @@ describe("score-sheet assessment scoring", () => {
     });
 
     expect(result.overallConvertedScore).toBe(5.45);
+  });
+
+  it("keeps legacy single-band rounding configurations readable", () => {
+    const parsed = scoreConversionTemplateSchema.parse({
+      ...conversionTemplate,
+      overallRule: {
+        ...conversionTemplate.overallRule,
+        roundingRule: {
+          mode: "custom",
+          fractionFrom: 0.1,
+          fractionTo: 0.4,
+          fractionTarget: 0,
+        },
+      },
+    });
+
+    expect(parsed.overallRule.roundingRule).toEqual({
+      mode: "custom",
+      rules: [{ fractionFrom: 0.1, fractionTo: 0.4, fractionTarget: 0 }],
+    });
   });
 
   it("uses classification thresholds owned by the score sheet template", () => {

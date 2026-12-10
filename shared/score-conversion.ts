@@ -100,10 +100,21 @@ export const scoreConversionPassThresholdSchema = z.object({
   scoreSource: z.enum(["overallRawScore", "overallConvertedScore"]).default("overallConvertedScore"),
 });
 
-export const scoreConversionRoundingRuleSchema = z.discriminatedUnion("mode", [
+const scoreConversionRoundingBandSchema = z.object({
+  fractionFrom: z.number().finite().min(0).max(0.999999),
+  fractionTo: z.number().finite().min(0).max(0.999999),
+  fractionTarget: z.number().finite().min(0).max(1),
+});
+
+const scoreConversionRoundingRuleInputSchema = z.union([
   z.object({
     mode: z.literal("none"),
   }),
+  z.object({
+    mode: z.literal("custom"),
+    rules: z.array(scoreConversionRoundingBandSchema).min(1).max(20),
+  }),
+  // Accept previously saved single-range configurations and normalize them.
   z.object({
     mode: z.literal("custom"),
     fractionFrom: z.number().finite().min(0).max(0.999999),
@@ -111,6 +122,18 @@ export const scoreConversionRoundingRuleSchema = z.discriminatedUnion("mode", [
     fractionTarget: z.number().finite().min(0).max(1),
   }),
 ]);
+
+export const scoreConversionRoundingRuleSchema = scoreConversionRoundingRuleInputSchema.transform((rule) => {
+  if (rule.mode === "none" || "rules" in rule) return rule;
+  return {
+    mode: "custom" as const,
+    rules: [{
+      fractionFrom: rule.fractionFrom,
+      fractionTo: rule.fractionTo,
+      fractionTarget: rule.fractionTarget,
+    }],
+  };
+});
 
 export const scoreConversionRuleSchema = z.object({
   method: z.enum(["sum", "average", "custom"]),
@@ -124,15 +147,30 @@ export const scoreConversionRuleSchema = z.object({
     scoreSource: "overallConvertedScore",
   }),
 }).superRefine((rule, context) => {
-  if (
-    rule.roundingRule.mode === "custom"
-    && rule.roundingRule.fractionTo < rule.roundingRule.fractionFrom
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Mốc đến phải lớn hơn hoặc bằng mốc từ.",
-      path: ["roundingRule", "fractionTo"],
+  if (rule.roundingRule.mode === "custom") {
+    const orderedRoundingRules = rule.roundingRule.rules
+      .map((roundingRule, index) => ({ roundingRule, index }))
+      .sort((left, right) => left.roundingRule.fractionFrom - right.roundingRule.fractionFrom);
+    orderedRoundingRules.forEach(({ roundingRule: band, index }) => {
+      if (band.fractionTo < band.fractionFrom) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Mốc đến phải lớn hơn hoặc bằng mốc từ.",
+          path: ["roundingRule", "rules", index, "fractionTo"],
+        });
+      }
     });
+    for (let index = 1; index < orderedRoundingRules.length; index += 1) {
+      const current = orderedRoundingRules[index];
+      const previous = orderedRoundingRules[index - 1];
+      if (current.roundingRule.fractionFrom <= previous.roundingRule.fractionTo + SCORE_RANGE_EPSILON) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Các khoảng làm tròn không được chồng lấn hoặc dùng chung mốc.",
+          path: ["roundingRule", "rules", current.index, "fractionFrom"],
+        });
+      }
+    }
   }
   if (rule.passThreshold.enabled && rule.passThreshold.maxScore < rule.passThreshold.minScore) {
     context.addIssue({

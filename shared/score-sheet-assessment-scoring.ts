@@ -150,15 +150,14 @@ function applyOverallRoundingRule(
   const integerPart = Math.floor(absoluteValue);
   const fraction = absoluteValue - integerPart;
   const epsilon = 1e-8;
-  if (
-    fraction + epsilon < rule.fractionFrom
-    || fraction - epsilon > rule.fractionTo
-  ) {
-    return roundedInput;
-  }
+  const matchedRule = rule.rules.find((band) =>
+    fraction + epsilon >= band.fractionFrom
+    && fraction - epsilon <= band.fractionTo,
+  );
+  if (!matchedRule) return roundedInput;
 
   const sign = roundedInput < 0 ? -1 : 1;
-  return roundScore(sign * (integerPart + rule.fractionTarget));
+  return roundScore(sign * (integerPart + matchedRule.fractionTarget));
 }
 
 function findConversionMapping(
