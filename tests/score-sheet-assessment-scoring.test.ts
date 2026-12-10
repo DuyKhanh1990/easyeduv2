@@ -44,6 +44,7 @@ const conversionTemplate: ScoreConversionTemplate = {
   overallRule: {
     method: "sum",
     formula: "",
+    roundingRule: { mode: "none" },
     gradeBands: [{
       id: gradeBandId,
       label: "B1",
@@ -77,6 +78,10 @@ const template: ScoreSheetTemplate = {
     color: "#2563EB",
   }],
   overallRule: { method: "sum", formula: "" },
+  scoreDeadlineOffsetMinutes: 1440,
+  attemptCount: 1,
+  scoringPolicy: "highest",
+  evaluationCriteriaIds: [],
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
@@ -112,6 +117,66 @@ describe("score-sheet assessment scoring", () => {
     expect(result.gradeBand?.color).toBe("#16A34A");
     expect(result.inputComplete).toBe(true);
     expect(result.conversionComplete).toBe(true);
+  });
+
+  it("rounds only the final converted total in the configured fractional interval", () => {
+    const roundingTemplate = scoreConversionTemplateSchema.parse({
+      ...conversionTemplate,
+      sections: [{
+        ...conversionTemplate.sections[0],
+        mappings: [
+          { ...conversionTemplate.sections[0].mappings[0], convertedScore: 5.3 },
+          conversionTemplate.sections[0].mappings[1],
+        ],
+      }],
+      overallRule: {
+        ...conversionTemplate.overallRule,
+        roundingRule: {
+          mode: "custom",
+          fractionFrom: 0.1,
+          fractionTo: 0.4,
+          fractionTarget: 0,
+        },
+      },
+    });
+    const result = calculateScoreSheetAssessmentAttemptResult({
+      template,
+      conversionTemplate: roundingTemplate,
+      values: values(4),
+    });
+
+    expect(result.skills[0].convertedScore).toBe(5.3);
+    expect(result.overallRawScore).toBe(4);
+    expect(result.overallConvertedScore).toBe(5);
+  });
+
+  it("leaves converted totals outside the configured fractional interval unchanged", () => {
+    const roundingTemplate = scoreConversionTemplateSchema.parse({
+      ...conversionTemplate,
+      sections: [{
+        ...conversionTemplate.sections[0],
+        mappings: [
+          { ...conversionTemplate.sections[0].mappings[0], convertedScore: 5.45 },
+          conversionTemplate.sections[0].mappings[1],
+        ],
+      }],
+      overallRule: {
+        ...conversionTemplate.overallRule,
+        roundingRule: {
+          mode: "custom",
+          fractionFrom: 0.1,
+          fractionTo: 0.4,
+          fractionTarget: 0,
+        },
+      },
+    });
+    const result = calculateScoreSheetAssessmentAttemptResult({
+      template,
+      conversionTemplate: roundingTemplate,
+      values: values(4),
+    });
+
+    expect(result.overallConvertedScore).toBe(5.45);
   });
 
   it("uses classification thresholds owned by the score sheet template", () => {
@@ -253,6 +318,7 @@ describe("score-sheet assessment scoring", () => {
     expect(existingTemplate.overallRule.gradeBands[0].color)
       .toBe(SCORE_CONVERSION_DEFAULT_GRADE_BAND_COLOR);
     expect(existingTemplate.overallRule.passThreshold.enabled).toBe(false);
+    expect(existingTemplate.overallRule.roundingRule).toEqual({ mode: "none" });
   });
 
   it("classifies students at or above the raw-score minimum, including scores above the entered range", () => {

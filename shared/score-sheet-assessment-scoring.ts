@@ -139,6 +139,28 @@ function roundScore(value: number): number {
   return Number(value.toFixed(2));
 }
 
+function applyOverallRoundingRule(
+  value: number | null,
+  rule: ScoreConversionTemplate["overallRule"]["roundingRule"],
+): number | null {
+  if (value === null || rule.mode === "none") return value;
+
+  const roundedInput = roundScore(value);
+  const absoluteValue = Math.abs(roundedInput);
+  const integerPart = Math.floor(absoluteValue);
+  const fraction = absoluteValue - integerPart;
+  const epsilon = 1e-8;
+  if (
+    fraction + epsilon < rule.fractionFrom
+    || fraction - epsilon > rule.fractionTo
+  ) {
+    return roundedInput;
+  }
+
+  const sign = roundedInput < 0 ? -1 : 1;
+  return roundScore(sign * (integerPart + rule.fractionTarget));
+}
+
 function findConversionMapping(
   section: ScoreConversionTemplate["sections"][number],
   rawScore: number,
@@ -310,12 +332,15 @@ export function calculateScoreSheetAssessmentAttemptResult(args: {
     : null;
 
   const overallConvertedScore = conversionTemplate
-    ? aggregateScores(
-      conversionTemplate.overallRule,
-      conversionTemplate.sections.map((section) => ({
-        name: section.name,
-        score: skillResultsById.get(section.id)?.convertedScore ?? null,
-      })),
+    ? applyOverallRoundingRule(
+      aggregateScores(
+        conversionTemplate.overallRule,
+        conversionTemplate.sections.map((section) => ({
+          name: section.name,
+          score: skillResultsById.get(section.id)?.convertedScore ?? null,
+        })),
+      ),
+      conversionTemplate.overallRule.roundingRule,
     )
     : null;
 

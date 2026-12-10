@@ -286,6 +286,22 @@ export function ScoreConversionTemplateDialog({
         }
       }
     }
+    if (draft.overallRule.roundingRule.mode === "custom") {
+      const rounding = draft.overallRule.roundingRule;
+      if (
+        !Number.isFinite(rounding.fractionFrom)
+        || !Number.isFinite(rounding.fractionTo)
+        || !Number.isFinite(rounding.fractionTarget)
+        || rounding.fractionFrom < 0
+        || rounding.fractionFrom >= 1
+        || rounding.fractionTo < rounding.fractionFrom
+        || rounding.fractionTo >= 1
+        || rounding.fractionTarget < 0
+        || rounding.fractionTarget > 1
+      ) {
+        return "Vui lòng kiểm tra khoảng phần thập phân và giá trị làm tròn.";
+      }
+    }
     if (draft.overallRule.method === "custom") {
       const formulaError = validateScoreConversionFormula(
         draft.overallRule.formula,
@@ -311,6 +327,8 @@ export function ScoreConversionTemplateDialog({
   };
 
   const copySourceSection = draft.sections.find((section) => section.id === copySourceSectionId);
+  const roundingRule = draft.overallRule.roundingRule;
+  const customRoundingRule = roundingRule.mode === "custom" ? roundingRule : null;
 
   return (
     <>
@@ -398,28 +416,118 @@ export function ScoreConversionTemplateDialog({
 
             <aside className="min-w-0 space-y-4">
           <section className="space-y-3 rounded-lg border bg-white p-4">
-            <div className="max-w-sm space-y-1.5">
-              <Label htmlFor="overall-method">Công thức tính điểm Tổng</Label>
-              <Select
-                value={draft.overallRule.method}
-                disabled={readOnly}
-                onValueChange={(value) => {
-                  const method = value as "sum" | "average" | "custom";
-                  if (method === "custom" && !draft.overallRule.formula.trim()) {
-                    formulaSelectionRef.current = 1;
-                    updateRule({ method, formula: "=" });
-                    return;
-                  }
-                  updateRule({ method });
-                }}
-              >
-                <SelectTrigger id="overall-method" disabled={readOnly}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="average">Trung bình các phần thi</SelectItem>
-                  <SelectItem value="sum">Cộng điểm các phần thi</SelectItem>
-                  <SelectItem value="custom">Tùy chỉnh công thức</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="overall-method">Công thức tính điểm Tổng</Label>
+                <Select
+                  value={draft.overallRule.method}
+                  disabled={readOnly}
+                  onValueChange={(value) => {
+                    const method = value as "sum" | "average" | "custom";
+                    if (method === "custom" && !draft.overallRule.formula.trim()) {
+                      formulaSelectionRef.current = 1;
+                      updateRule({ method, formula: "=" });
+                      return;
+                    }
+                    updateRule({ method });
+                  }}
+                >
+                  <SelectTrigger id="overall-method" disabled={readOnly}><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="average">Trung bình các phần thi</SelectItem>
+                    <SelectItem value="sum">Cộng điểm các phần thi</SelectItem>
+                    <SelectItem value="custom">Tùy chỉnh công thức</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="overall-rounding-mode">Quy tắc làm tròn</Label>
+                <Select
+                  value={roundingRule.mode}
+                  disabled={readOnly}
+                  onValueChange={(value) => updateRule({
+                    roundingRule: value === "custom"
+                      ? {
+                          mode: "custom",
+                          fractionFrom: 0.1,
+                          fractionTo: 0.4,
+                          fractionTarget: 0,
+                        }
+                      : { mode: "none" },
+                  })}
+                >
+                  <SelectTrigger id="overall-rounding-mode" disabled={readOnly}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Không làm tròn</SelectItem>
+                    <SelectItem value="custom">Làm tròn tùy chỉnh</SelectItem>
+                  </SelectContent>
+                </Select>
+                {customRoundingRule && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="space-y-1">
+                        <Label htmlFor="overall-rounding-from" className="text-xs">Từ</Label>
+                        <Input
+                          id="overall-rounding-from"
+                          type="number"
+                          min={0}
+                          max={0.999999}
+                          step={0.1}
+                          value={customRoundingRule.fractionFrom}
+                          onChange={(event) => updateRule({
+                            roundingRule: {
+                              ...customRoundingRule,
+                              fractionFrom: numericValue(event.target.value),
+                            },
+                          })}
+                          disabled={readOnly}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="overall-rounding-to" className="text-xs">Đến</Label>
+                        <Input
+                          id="overall-rounding-to"
+                          type="number"
+                          min={0}
+                          max={0.999999}
+                          step={0.1}
+                          value={customRoundingRule.fractionTo}
+                          onChange={(event) => updateRule({
+                            roundingRule: {
+                              ...customRoundingRule,
+                              fractionTo: numericValue(event.target.value),
+                            },
+                          })}
+                          disabled={readOnly}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="overall-rounding-target" className="text-xs">Làm tròn về</Label>
+                        <Input
+                          id="overall-rounding-target"
+                          type="number"
+                          min={0}
+                          max={1}
+                          step={0.1}
+                          value={customRoundingRule.fractionTarget}
+                          onChange={(event) => updateRule({
+                            roundingRule: {
+                              ...customRoundingRule,
+                              fractionTarget: numericValue(event.target.value),
+                            },
+                          })}
+                          disabled={readOnly}
+                        />
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Xét phần thập phân của điểm Tổng; ví dụ 0,1–0,4 về 0 thì 5,1–5,4 thành 5,0. Ngoài khoảng giữ nguyên.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
             {draft.overallRule.method === "custom" && (
               <div className="space-y-3 rounded-lg border bg-white p-3">

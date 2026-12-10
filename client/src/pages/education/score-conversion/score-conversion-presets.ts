@@ -150,6 +150,7 @@ export function createDefaultDraft(typeKey: ScoreConversionTypeKey = "starters")
       overallRule: {
         method: "average",
         formula: "",
+        roundingRule: { mode: "none" },
         gradeBands: [],
         passThreshold: {
           enabled: false,
@@ -169,6 +170,7 @@ export function createDefaultDraft(typeKey: ScoreConversionTypeKey = "starters")
     overallRule: {
       ...preset.overallRule,
       formula: "",
+      roundingRule: { mode: "none" },
       gradeBands: [],
       passThreshold: {
         enabled: false,

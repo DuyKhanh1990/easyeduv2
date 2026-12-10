@@ -28,6 +28,12 @@ const sourceTemplate: ScoreConversionTemplate = {
   overallRule: {
     method: "average",
     formula: "",
+    roundingRule: {
+      mode: "custom",
+      fractionFrom: 0.1,
+      fractionTo: 0.4,
+      fractionTarget: 0,
+    },
     gradeBands: [{
       id: "00000000-0000-4000-8000-000000000004",
       label: "Đạt",
@@ -64,6 +70,7 @@ describe("createScoreConversionTemplateCopy", () => {
     });
     expect(copy.overallRule.gradeBands[0].id).not.toBe(sourceTemplate.overallRule.gradeBands[0].id);
     expect(copy.overallRule.passThreshold).toEqual(sourceTemplate.overallRule.passThreshold);
+    expect(copy.overallRule.roundingRule).toEqual(sourceTemplate.overallRule.roundingRule);
   });
 
   it("chooses a unique custom type name on later copies", () => {

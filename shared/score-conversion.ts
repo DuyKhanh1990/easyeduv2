@@ -100,9 +100,22 @@ export const scoreConversionPassThresholdSchema = z.object({
   scoreSource: z.enum(["overallRawScore", "overallConvertedScore"]).default("overallConvertedScore"),
 });
 
+export const scoreConversionRoundingRuleSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("none"),
+  }),
+  z.object({
+    mode: z.literal("custom"),
+    fractionFrom: z.number().finite().min(0).max(0.999999),
+    fractionTo: z.number().finite().min(0).max(0.999999),
+    fractionTarget: z.number().finite().min(0).max(1),
+  }),
+]);
+
 export const scoreConversionRuleSchema = z.object({
   method: z.enum(["sum", "average", "custom"]),
   formula: z.string().trim().max(1000).default(""),
+  roundingRule: scoreConversionRoundingRuleSchema.default({ mode: "none" }),
   gradeBands: z.array(scoreConversionGradeBandSchema).max(20).default([]),
   passThreshold: scoreConversionPassThresholdSchema.default({
     enabled: false,
@@ -111,6 +124,16 @@ export const scoreConversionRuleSchema = z.object({
     scoreSource: "overallConvertedScore",
   }),
 }).superRefine((rule, context) => {
+  if (
+    rule.roundingRule.mode === "custom"
+    && rule.roundingRule.fractionTo < rule.roundingRule.fractionFrom
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Mốc đến phải lớn hơn hoặc bằng mốc từ.",
+      path: ["roundingRule", "fractionTo"],
+    });
+  }
   if (rule.passThreshold.enabled && rule.passThreshold.maxScore < rule.passThreshold.minScore) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
