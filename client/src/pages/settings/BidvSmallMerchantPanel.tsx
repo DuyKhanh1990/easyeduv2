@@ -57,9 +57,17 @@ type LocationTerminalConfig = {
   businessType: string;
   mobile: string;
   accountNo: string;
+  terminalStatus: string;
+  terminalError: string;
+  vaNumber: string;
+  vietQR: string;
+  vietQRImage: string;
 };
 
-type LocationTerminalForm = Omit<LocationTerminalConfig, "locationId">;
+type LocationTerminalForm = Omit<
+  LocationTerminalConfig,
+  "locationId" | "terminalStatus" | "terminalError" | "vaNumber" | "vietQR" | "vietQRImage"
+>;
 
 const emptyForm: FormState = {
   environment: "UAT",
@@ -97,10 +105,12 @@ export function BidvSmallMerchantPanel() {
   const [activeTab, setActiveTab] = useState<"connection" | "location">("connection");
   const [selectedLocationId, setSelectedLocationId] = useState("");
   const [locationForm, setLocationForm] = useState<LocationTerminalForm>(emptyLocationTerminalForm);
+  const [otpNumber, setOtpNumber] = useState("");
   const [visibleSecrets, setVisibleSecrets] = useState<Partial<Record<SecretName, boolean>>>({});
   const [expandedHelp, setExpandedHelp] = useState<"baseUrl" | "scope" | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingLocation, setSavingLocation] = useState(false);
+  const [processingTerminal, setProcessingTerminal] = useState(false);
 
   const configQuery = useQuery<Config>({
     queryKey: [CONFIG_URL],
@@ -257,6 +267,56 @@ export function BidvSmallMerchantPanel() {
     }
   };
 
+  const startTerminalRegistration = async () => {
+    if (!selectedLocationId) return;
+    setProcessingTerminal(true);
+    try {
+      await apiRequest("PUT", `${CONFIG_URL}/location-config`, {
+        locationId: selectedLocationId,
+        ...locationForm,
+      });
+      await apiRequest("POST", `${CONFIG_URL}/location-config/create-terminal`, {
+        locationId: selectedLocationId,
+      });
+      setOtpNumber("");
+      toast({ title: "Đã gửi hồ sơ đăng ký sang BIDV" });
+      await locationConfigQuery.refetch();
+    } catch (error: any) {
+      toast({
+        title: "Chưa đăng ký được Terminal",
+        description: error?.message || "Kiểm tra cấu hình chung và thông tin cơ sở",
+        variant: "destructive",
+      });
+      await locationConfigQuery.refetch();
+    } finally {
+      setProcessingTerminal(false);
+    }
+  };
+
+  const confirmTerminalOtp = async () => {
+    if (!selectedLocationId) return;
+    setProcessingTerminal(true);
+    try {
+      const response = await apiRequest("POST", `${CONFIG_URL}/location-config/confirm-terminal`, {
+        locationId: selectedLocationId,
+        otpNumber,
+      });
+      const result = await response.json();
+      setOtpNumber("");
+      toast({ title: result.message || "Đã xác nhận OTP với BIDV" });
+      await locationConfigQuery.refetch();
+    } catch (error: any) {
+      toast({
+        title: "Chưa xác nhận được OTP",
+        description: error?.message || "Kiểm tra OTP và trạng thái đăng ký",
+        variant: "destructive",
+      });
+      await locationConfigQuery.refetch();
+    } finally {
+      setProcessingTerminal(false);
+    }
+  };
+
   const secretInput = (field: SecretName, key: SecretKey, label: string, testId: string) => {
     const saved = field === "clientSecret"
       ? configQuery.data?.hasClientSecret
@@ -309,6 +369,41 @@ export function BidvSmallMerchantPanel() {
         )}
       </div>
     );
+  };
+
+  const selectedTerminal = locationConfigQuery.data?.locationId === selectedLocationId
+    ? locationConfigQuery.data
+    : undefined;
+  const terminalStatus = selectedTerminal?.terminalStatus || "not_registered";
+  const terminalLocked = !["not_registered", "create_failed"].includes(terminalStatus);
+  const commonConfigReady = Boolean(
+    form.apiBaseUrl.trim()
+    && form.serviceCode.trim()
+    && form.serviceCode.length <= 7
+    && form.clientId.trim()
+    && configQuery.data?.hasClientSecret
+    && configQuery.data?.hasSymmetricKey
+    && form.clientCertificate.trim()
+    && configQuery.data?.hasPrivateKey,
+  );
+  const locationFormReady = Boolean(
+    locationForm.terminalCode.trim()
+    && locationForm.terminalName.trim()
+    && locationForm.merchantType.trim()
+    && locationForm.accountName.trim()
+    && locationForm.identity.trim()
+    && locationForm.mobile.trim()
+    && locationForm.accountNo.trim(),
+  );
+  const terminalStatusLabel: Record<string, string> = {
+    not_registered: "Chưa đăng ký",
+    creating: "Đang gửi đăng ký",
+    create_failed: "Đăng ký chưa thành công",
+    create_unknown: "Chưa xác định kết quả đăng ký",
+    otp_pending: "Đang chờ OTP",
+    confirming: "Đang xác nhận OTP",
+    confirm_unknown: "Chưa xác định kết quả xác nhận",
+    registered: "Đã đăng ký",
   };
 
   if (!isSuperAdmin) {
@@ -389,7 +484,7 @@ export function BidvSmallMerchantPanel() {
                 value={form.serviceCode}
                 onChange={(event) => update("serviceCode", event.target.value)}
                 placeholder="Mã dịch vụ BIDV cấp"
-                maxLength={20}
+                maxLength={7}
                 data-testid="input-bidv-small-merchant-service-code"
               />
             </div>
@@ -545,7 +640,7 @@ export function BidvSmallMerchantPanel() {
                   type="button"
                   onClick={() => {
                     setSelectedLocationId(location.id);
-                    setLocationForm(emptyLocationTerminalForm);
+                    setOtpNumber("");
                   }}
                   data-testid={`button-bidv-small-merchant-location-${location.id}`}
                   className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors ${
@@ -577,6 +672,23 @@ export function BidvSmallMerchantPanel() {
                 </div>
               ) : (
                 <div className="space-y-4">
+                  <div className="rounded-md border bg-muted/20 p-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">Trạng thái Terminal:</span>
+                      <span className={terminalStatus === "registered" ? "text-green-700" : "text-foreground"}>
+                        {terminalStatusLabel[terminalStatus] || terminalStatus}
+                      </span>
+                    </div>
+                    {selectedTerminal?.terminalError && (
+                      <p className="mt-1 text-xs text-muted-foreground">{selectedTerminal.terminalError}</p>
+                    )}
+                    {["create_unknown", "confirm_unknown"].includes(terminalStatus) && (
+                      <p className="mt-2 text-xs text-amber-700">
+                        Không gửi lại yêu cầu. Cần kiểm tra trạng thái với BIDV trước để tránh tạo trùng hoặc xác nhận lặp.
+                      </p>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block text-sm font-medium">
@@ -585,6 +697,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.terminalCode}
                         onChange={(event) => updateLocation("terminalCode", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Mã duy nhất, chỉ chữ và số"
                         maxLength={25}
                         data-testid="input-bidv-terminal-code"
@@ -597,6 +710,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.terminalName}
                         onChange={(event) => updateLocation("terminalName", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Tên không dấu, tối đa 100 ký tự"
                         maxLength={100}
                         data-testid="input-bidv-terminal-name"
@@ -612,6 +726,7 @@ export function BidvSmallMerchantPanel() {
                         max={99}
                         value={locationForm.merchantType}
                         onChange={(event) => updateLocation("merchantType", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Mã nhóm do hai bên thống nhất"
                         data-testid="input-bidv-terminal-merchant-type"
                       />
@@ -626,6 +741,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.accountName}
                         onChange={(event) => updateLocation("accountName", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Tên theo hồ sơ BIDV, nhập không dấu"
                         maxLength={70}
                         data-testid="input-bidv-terminal-account-name"
@@ -638,6 +754,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.accountNo}
                         onChange={(event) => updateLocation("accountNo", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Số tài khoản của chủ thể tại BIDV"
                         maxLength={20}
                         data-testid="input-bidv-terminal-account-no"
@@ -653,6 +770,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.identity}
                         onChange={(event) => updateLocation("identity", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="CCCD, hộ chiếu hoặc mã số thuế"
                         maxLength={20}
                         data-testid="input-bidv-terminal-identity"
@@ -666,6 +784,7 @@ export function BidvSmallMerchantPanel() {
                         type="tel"
                         value={locationForm.mobile}
                         onChange={(event) => updateLocation("mobile", event.target.value)}
+                        disabled={terminalLocked}
                         placeholder="Bắt đầu bằng 0 hoặc +"
                         maxLength={12}
                         data-testid="input-bidv-terminal-mobile"
@@ -679,6 +798,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.businessLocation}
                         onChange={(event) => updateLocation("businessLocation", event.target.value)}
+                        disabled={terminalLocked}
                         maxLength={256}
                         data-testid="input-bidv-terminal-business-location"
                       />
@@ -688,6 +808,7 @@ export function BidvSmallMerchantPanel() {
                       <Input
                         value={locationForm.businessType}
                         onChange={(event) => updateLocation("businessType", event.target.value)}
+                        disabled={terminalLocked}
                         maxLength={256}
                         data-testid="input-bidv-terminal-business-type"
                       />
@@ -695,20 +816,107 @@ export function BidvSmallMerchantPanel() {
                   </div>
 
                   <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
-                    Thông tin này được lưu riêng theo cơ sở và sẽ dùng cho hồ sơ Terminal. Hiện tại chỉ lưu dữ liệu;
-                    chưa gửi đăng ký, OTP hoặc yêu cầu tạo QR sang BIDV.
+                    Hồ sơ này được gửi riêng theo cơ sở. Khi Terminal đã chờ OTP hoặc đã đăng ký, thông tin sẽ bị khóa
+                    để tránh lệch với hồ sơ BIDV; cập nhật Terminal hiện chưa thuộc bước này.
                   </div>
 
                   <div className="flex justify-end border-t pt-3">
                     <Button
                       onClick={() => void saveLocation()}
-                      disabled={savingLocation || locationConfigQuery.isLoading}
+                      disabled={savingLocation || locationConfigQuery.isLoading || terminalLocked}
                       data-testid="button-save-bidv-terminal-location"
                     >
                       {savingLocation && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                       Lưu thông tin cơ sở
                     </Button>
                   </div>
+
+                  {!commonConfigReady && terminalStatus !== "registered" && (
+                    <p className="text-xs text-amber-700">
+                      Trước khi gửi đăng ký, hãy hoàn tất và lưu các thông tin kết nối chung ở tab “Kết nối chung”.
+                    </p>
+                  )}
+
+                  {terminalStatus === "otp_pending" ? (
+                    <div className="space-y-3 rounded-md border p-3">
+                      <p className="text-sm font-medium">BIDV đã tiếp nhận hồ sơ. Nhập OTP để xác nhận và tạo QR.</p>
+                      <div className="flex flex-wrap items-end gap-3">
+                        <div className="w-full max-w-xs">
+                          <label className="mb-1.5 block text-sm font-medium">OTP 6 chữ số</label>
+                          <Input
+                            value={otpNumber}
+                            onChange={(event) => setOtpNumber(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                            inputMode="numeric"
+                            maxLength={6}
+                            placeholder="Nhập OTP BIDV gửi"
+                            data-testid="input-bidv-terminal-otp"
+                          />
+                        </div>
+                        <Button
+                          onClick={() => void confirmTerminalOtp()}
+                          disabled={processingTerminal || otpNumber.length !== 6}
+                          data-testid="button-confirm-bidv-terminal-otp"
+                        >
+                          {processingTerminal && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                          Xác nhận OTP và tạo QR
+                        </Button>
+                      </div>
+                    </div>
+                  ) : terminalStatus === "registered" ? (
+                    <div className="space-y-3 rounded-md border p-3">
+                      <p className="text-sm font-medium">Terminal đã đăng ký với BIDV</p>
+                      {selectedTerminal?.vaNumber && (
+                        <p className="text-sm">
+                          <span className="text-muted-foreground">Tài khoản định danh:</span>{" "}
+                          <span className="font-mono">{selectedTerminal.vaNumber}</span>
+                        </p>
+                      )}
+                      {selectedTerminal?.vietQRImage && (
+                        <img
+                          src={selectedTerminal.vietQRImage.startsWith("data:image/")
+                            ? selectedTerminal.vietQRImage
+                            : `data:image/png;base64,${selectedTerminal.vietQRImage}`}
+                          alt="Mã QR BIDV tiểu thương"
+                          className="max-h-64 max-w-64 rounded border bg-white p-2"
+                        />
+                      )}
+                      {selectedTerminal?.vietQR && (
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                            Dữ liệu VietQR do BIDV trả về
+                          </label>
+                          <textarea
+                            readOnly
+                            value={selectedTerminal.vietQR}
+                            className="min-h-20 w-full rounded-md border bg-muted/20 p-2 font-mono text-xs"
+                            data-testid="textarea-bidv-terminal-vietqr"
+                          />
+                        </div>
+                      )}
+                      {!selectedTerminal?.vietQRImage && !selectedTerminal?.vietQR && (
+                        <p className="text-xs text-muted-foreground">
+                          BIDV xác nhận Terminal nhưng chưa trả dữ liệu QR trong phản hồi.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <Button
+                        onClick={() => void startTerminalRegistration()}
+                        disabled={
+                          processingTerminal
+                          || savingLocation
+                          || terminalLocked
+                          || !locationFormReady
+                          || !commonConfigReady
+                        }
+                        data-testid="button-create-bidv-terminal"
+                      >
+                        {processingTerminal && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                        Lưu hồ sơ và gửi đăng ký Terminal
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
