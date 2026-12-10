@@ -23,6 +23,7 @@ export interface InvoiceBatchPrintTarget {
 
 interface Props {
   targets: InvoiceBatchPrintTarget[];
+  templateOverride?: InvoicePrintTemplateRow | null;
   onClose: () => void;
 }
 
@@ -124,7 +125,7 @@ function getPageName(pageSize: string, orientation: string): string {
   return `invoice-${safeSize}-${safeOrientation}`;
 }
 
-export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
+export function InvoiceBatchPrintPreview({ targets, templateOverride, onClose }: Props) {
   const printFrameRef = useRef<HTMLIFrameElement>(null);
   const { data: currentUser } = useAuth();
   const { data: staffList = [], isLoading: loadingStaff } = useStaff(undefined, true, true);
@@ -163,7 +164,7 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
         if (!response.ok) throw new Error("fetch_error");
         return response.json() as Promise<InvoicePrintTemplateRow>;
       },
-      enabled: scheduleCounts[index] != null,
+      enabled: !templateOverride && scheduleCounts[index] != null,
       retry: false,
     })),
   });
@@ -219,8 +220,8 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
     const invoiceData = target.schedule
       ? buildInstallmentPrintData(parentData, target.schedule)
       : parentData;
-    const template = templateQuery?.data;
-    const templateError = templateQuery?.error;
+    const template = templateOverride ?? templateQuery?.data;
+    const templateError = templateOverride ? null : templateQuery?.error;
     const invoiceError = invoiceQuery?.error;
     const message = invoiceError
       ? "Không thể tải dữ liệu hóa đơn."
@@ -269,6 +270,7 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
     surchargeOptions,
     mainLogoUrl,
     currentCollectorName,
+    templateOverride,
   ]);
 
   const isLoading =
@@ -354,7 +356,9 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
               Xem trước {targets.length} hóa đơn
             </DialogTitle>
             <p className="text-xs text-muted-foreground">
-              Mỗi hóa đơn dùng mẫu mặc định theo loại và số đợt; khi in, mỗi hóa đơn bắt đầu ở trang mới.
+              {templateOverride
+                ? `Tất cả hóa đơn và đợt dùng mẫu “${templateOverride.name}”; khi in, mỗi mục bắt đầu ở trang mới.`
+                : "Mỗi hóa đơn dùng mẫu mặc định theo loại và số đợt; khi in, mỗi hóa đơn bắt đầu ở trang mới."}
             </p>
           </DialogHeader>
 
@@ -424,7 +428,9 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
               </div>
               <div className="flex-1 overflow-auto px-4 py-4">
                 <p className="text-sm">
-                  {targets.length} hóa đơn hoặc đợt được chọn. Mẫu in và khổ giấy được lấy riêng cho từng mục.
+                  {templateOverride
+                    ? `${targets.length} hóa đơn hoặc đợt được chọn. Tất cả dùng mẫu “${templateOverride.name}”.`
+                    : `${targets.length} hóa đơn hoặc đợt được chọn. Mẫu in và khổ giấy được lấy riêng cho từng mục.`}
                 </p>
                 {previewDocuments.length > 0 && (
                   <div className="mt-4 space-y-2">
@@ -451,7 +457,9 @@ export function InvoiceBatchPrintPreview({ targets, onClose }: Props) {
                 </Button>
                 {hasErrors && !isLoading && (
                   <p className="mt-2 text-xs text-destructive">
-                    Hãy cấu hình mẫu in mặc định phù hợp cho từng hóa đơn trước khi in hàng loạt.
+                    {templateOverride
+                      ? "Không thể tải dữ liệu hóa đơn để in bằng mẫu đã chọn."
+                      : "Hãy cấu hình mẫu in mặc định phù hợp cho từng hóa đơn trước khi in hàng loạt."}
                   </p>
                 )}
               </div>

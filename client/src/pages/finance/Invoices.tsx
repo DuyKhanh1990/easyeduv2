@@ -66,6 +66,7 @@ import { ScheduleAdjustmentDialog } from "./components/ScheduleAdjustmentDialog"
 import { InvoiceTemplateList } from "./InvoiceTemplateList";
 import { InvoicePrintPreview } from "./InvoicePrintPreview";
 import { InvoiceBatchPrintPreview, type InvoiceBatchPrintTarget } from "./InvoiceBatchPrintPreview";
+import { InvoiceBatchPrintOptionsDialog } from "./InvoiceBatchPrintOptionsDialog";
 import { InvoiceQRDialog } from "./components/InvoiceQRDialog";
 import { ScheduleProgressPopover } from "./components/ScheduleProgressPopover";
 import {
@@ -87,6 +88,7 @@ import {
   INVOICE_STATUS_ACTION_PERMISSIONS,
 } from "@shared/invoice-visibility-permissions";
 import { canSendEInvoice } from "@shared/einvoice-send-eligibility";
+import type { InvoicePrintTemplateRow } from "@shared/schema";
 
 type TabKey = "all" | "unpaid" | "paid" | "confirmed" | "debt" | "history" | "print-template";
 type DebtCondition = "all" | "overdue" | "today" | "soon" | "upcoming" | "no-due-date";
@@ -1678,6 +1680,8 @@ export default function Invoices() {
   });
   const isUsbSigning = (einvoiceCfg?.signingType ?? "usb") === "usb";
   const [bulkPrintTargets, setBulkPrintTargets] = useState<InvoiceBatchPrintTarget[] | null>(null);
+  const [bulkPrintOptionsTargets, setBulkPrintOptionsTargets] = useState<InvoiceBatchPrintTarget[] | null>(null);
+  const [bulkPrintTemplateOverride, setBulkPrintTemplateOverride] = useState<InvoicePrintTemplateRow | null>(null);
   const [bulkAssignClassOpen, setBulkAssignClassOpen] = useState(false);
   const [bulkAssignClassId, setBulkAssignClassId] = useState<string>("");
   const [bulkDueDateOpen, setBulkDueDateOpen] = useState(false);
@@ -2868,7 +2872,7 @@ export default function Invoices() {
                             variant: "destructive",
                           });
                         }
-                        setBulkPrintTargets(targets);
+                        setBulkPrintOptionsTargets(targets);
                       }}
                     >
                       <FileText className="w-4 h-4 text-cyan-600" /><span>{t("finance.printInvoice")}</span>
@@ -3971,10 +3975,27 @@ export default function Invoices() {
         />
       )}
 
+      {bulkPrintOptionsTargets && (
+        <InvoiceBatchPrintOptionsDialog
+          open
+          selectedCount={bulkPrintOptionsTargets.length}
+          onCancel={() => setBulkPrintOptionsTargets(null)}
+          onConfirm={(choice) => {
+            setBulkPrintTemplateOverride(choice.mode === "manual" ? choice.template : null);
+            setBulkPrintTargets(bulkPrintOptionsTargets);
+            setBulkPrintOptionsTargets(null);
+          }}
+        />
+      )}
+
       {bulkPrintTargets && (
         <InvoiceBatchPrintPreview
           targets={bulkPrintTargets}
-          onClose={() => setBulkPrintTargets(null)}
+          templateOverride={bulkPrintTemplateOverride}
+          onClose={() => {
+            setBulkPrintTargets(null);
+            setBulkPrintTemplateOverride(null);
+          }}
         />
       )}
 
