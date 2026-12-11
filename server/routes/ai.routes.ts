@@ -907,7 +907,6 @@ Quy tắc nhận diện:
 - Với sơ đồ, bảng và nhãn nằm trong ảnh, đọc số ở từng ô từ hình PDF. Chỉ tạo slot cho các số câu được in trong sơ đồ; giữ nguyên ID số câu trong cả placeholder {N} và options[].id. Nếu không đọc rõ nội dung nhãn, giữ đúng slot và ghi reviewNotes, không đoán thêm hoặc đổi số.
 - Với câu điền liên tục, gộp thành fill_blank và đặt placeholder có số câu thật, ví dụ {17}, {18}; options có đúng một phần tử cho mỗi số. Với câu độc lập, tạo một câu riêng cho mỗi số.
 - Với dạng chọn chữ từ answer bank chung, tạo một single_choice dropdown cho từng số, giữ choiceBank dùng chung. Với câu chọn hai chữ cái cho hai số, tạo đúng hai slot riêng.
-- Số đứng trước dòng chấm là mã ô trả lời, không phải nội dung câu; không chép số đó vào question.content. Đặt [[select]] đúng tại vị trí dòng chấm và ghi số vào questionNumbers.
 - Không suy đoán đáp án. Chỉ điền đáp án khi tài liệu hoặc answer key ghi rõ; nếu không thì để rỗng và ghi reviewNotes.
 - Ghi sourcePage và requiresVisualSupport=true cho nhóm phụ thuộc sơ đồ/hình.
 
