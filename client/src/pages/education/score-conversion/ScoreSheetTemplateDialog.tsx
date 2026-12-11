@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
+import { BookOpen, Check, ChevronsUpDown, CircleAlert, Plus, Trash2 } from "lucide-react";
 import {
   getRawScoreCoverageIssues,
   hasFullRawScoreCoverageForEverySection,
@@ -45,6 +45,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { apiRequest } from "@/lib/queryClient";
 import {
@@ -94,6 +95,10 @@ function skillColorAt(index: number): Skill["color"] {
 function conversionSkillMaxScore(skill: Skill | undefined, section: ScoreConversionTemplate["sections"][number]) {
   if (!skill || (skill.rawMaxScore === 0 && skill.parts.length === 0)) return section.rawMaxScore;
   return skill.rawMaxScore;
+}
+
+function formatRoundingValue(value: number): string {
+  return value.toLocaleString("vi-VN", { maximumFractionDigits: 6 });
 }
 
 function skillIdentifier(skill: Skill): string {
@@ -357,6 +362,7 @@ export function ScoreSheetTemplateDialog({
   const linkedOverallRule = selectedConversion
     ? { method: selectedConversion.overallRule.method, formula: selectedConversion.overallRule.formula }
     : overallRule;
+  const linkedRoundingRule = selectedConversion?.overallRule.roundingRule ?? { mode: "none" as const };
   const deadlineOffsetMinutes = draft.scoreDeadlineOffsetMinutes ?? 0;
   const deadlineDays = Math.floor(deadlineOffsetMinutes / (24 * 60));
   const deadlineHours = Math.floor((deadlineOffsetMinutes % (24 * 60)) / 60);
@@ -607,9 +613,48 @@ export function ScoreSheetTemplateDialog({
                     </p>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Tự động lấy từ cấu hình của bảng quy đổi quốc tế đã chọn.
-                </p>
+                <div className="space-y-1 text-[10px] leading-4 text-muted-foreground">
+                  <p>Tự động lấy từ cấu hình của bảng quy đổi quốc tế đã chọn.</p>
+                  <div className="flex items-center gap-1.5">
+                    <span>Quy tắc làm tròn</span>
+                    <TooltipProvider delayDuration={250}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label="Xem quy tắc làm tròn"
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-amber-600 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                            data-testid="score-sheet-rounding-tooltip-trigger"
+                          >
+                            <CircleAlert className="h-4 w-4 fill-amber-100" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" align="start" portal className="max-w-sm text-xs">
+                          <div className="space-y-1.5">
+                            <p className="font-medium">Quy tắc làm tròn điểm tổng</p>
+                            {linkedRoundingRule.mode === "custom" ? (
+                              <>
+                                <ul className="space-y-0.5">
+                                  {linkedRoundingRule.rules.map((rule, index) => (
+                                    <li key={`${rule.fractionFrom}-${rule.fractionTo}-${index}`}>
+                                      Phần thập phân {formatRoundingValue(rule.fractionFrom)}–{formatRoundingValue(rule.fractionTo)}
+                                      {" → làm tròn về "}
+                                      {formatRoundingValue(rule.fractionTarget)}
+                                    </li>
+                                  ))}
+                                </ul>
+                                <p>Ngoài các khoảng trên, điểm được giữ nguyên.</p>
+                              </>
+                            ) : (
+                              <p>Không làm tròn.</p>
+                            )}
+                            <p>Áp dụng sau khi tính tổng các kỹ năng.</p>
+                          </div>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+                </div>
               </div>
             </section>
 
