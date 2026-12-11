@@ -57,6 +57,33 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     });
   });
 
+  it("uses paragraph labels A-F as the shared dropdown bank", () => {
+    const sourceText = [
+      "Reading Passage: the passage has paragraphs A-F.",
+      "Questions 1-5 Read paragraphs A-F. Which paragraph contains the following information? NB You may use any letter more than once.",
+      "1 Humans' imaginations can cause yawning.",
+      "2 Research shows yawning is closely related to occupations.",
+      "3 An overview of the latest research in yawning.",
+      "4 Yawning is used to regulate brain temperature.",
+      "5 Scientists discovered evidence disproving the early understanding of yawning.",
+      "Questions 6-9 Match each result with the university.",
+    ].join("\n");
+
+    expect(classifyIELTSReadingQuestionRanges(sourceText)[0]).toMatchObject({
+      start: 1,
+      end: 5,
+      family: "shared_bank_selection",
+      responseMode: "shared_bank_dropdown",
+      layout: "independent_items",
+    });
+    expect(extractIELTSReadingLetterBank(sourceText, 1, 5)).toEqual(
+      ["A", "B", "C", "D", "E", "F"].map((id) => ({
+        id,
+        text: `Paragraph ${id}`,
+      })),
+    );
+  });
+
   it("keeps a true multi-select as checkboxes when there is only one answer slot", () => {
     const result = classifyIELTSReadingQuestionRanges(
       "Questions 25-25. Choose two correct letters from A, B, C, D or E.",

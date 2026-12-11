@@ -638,7 +638,9 @@ function normalizeIELTSImport(
         answerSlotEnd !== null
         ? extractIELTSReadingLetterBank(sourceText, answerSlotStart, answerSlotEnd)
         : [];
-      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
+      const rawChoiceBank = sourceChoiceBank.length > 0
+        ? sourceChoiceBank
+        : Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
         ? rawGroup.choiceBank
         : hasChoiceQuestions
           ? rawQuestions.find((question: any) =>

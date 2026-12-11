@@ -183,6 +183,20 @@ export function extractIELTSReadingLetterBank(
   const section = sourceText.slice(sectionStart, sectionEnd)
     .replace(/---\s*PAGE\s+\d+\s*---/gi, " ");
   const allLabels = [...section.matchAll(/(?:^|\s)([A-H])[.)]\s+/gi)];
+  const declaredParagraphRange = section.match(
+    /\bparagraphs?\s+([A-H])\s*[-–—]\s*([A-H])\b/i,
+  );
+  const paragraphBank = declaredParagraphRange
+    ? (() => {
+        const first = declaredParagraphRange[1].toUpperCase().charCodeAt(0);
+        const last = declaredParagraphRange[2].toUpperCase().charCodeAt(0);
+        if (last < first || last - first > 7) return [];
+        return Array.from({ length: last - first + 1 }, (_, offset) => {
+          const id = String.fromCharCode(first + offset);
+          return { id, text: `Paragraph ${id}` };
+        });
+      })()
+    : [];
   const declaredLetterRange = section.match(/(?:listed|following|from)\s+(?:the\s+following\s+)?A\s*[-–—]\s*([B-H])\b/i);
   const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-H])\b/i);
   const declaredEnd = declaredLetterList?.[1]?.toUpperCase() ?? declaredLetterRange?.[1]?.toUpperCase();
@@ -202,6 +216,7 @@ export function extractIELTSReadingLetterBank(
     return chain.length >= 2 ? [chain] : [];
   });
   const labels = candidateChains.sort((a, b) => b.length - a.length)[0] ?? [];
+  if (paragraphBank.length > labels.length) return paragraphBank;
   if (labels.length < 2) return [];
 
   return labels.flatMap((match, optionIndex) => {
