@@ -129,13 +129,16 @@ function SharedBankSummary({
   choiceBank: { id: string; text: string }[];
   onSelect: (blankId: string, answerId: string) => void;
 }) {
-  const chunks = content.split(/(\{\d+\})/g);
+  const chunks = content.split(/(\[\[\s*select\s*\]\])/gi);
   const renderedIds = new Set<string>();
+  let nextSlotIndex = 0;
   const parts = chunks.map((chunk, index) => {
-    const slot = chunk.match(/^\{(\d+)\}$/);
-    if (!slot) return <span key={`text-${index}`}>{chunk}</span>;
-    const blankId = slot[1];
-    const blank = options.find((option) => String(option?.id) === blankId);
+    if (!/^\[\[\s*select\s*\]\]$/i.test(chunk)) {
+      return <span key={`text-${index}`}>{chunk}</span>;
+    }
+    const blank = options[nextSlotIndex++];
+    if (!blank) return <span key={`missing-slot-${index}`}>{chunk}</span>;
+    const blankId = String(blank.id);
     renderedIds.add(blankId);
     return (
       <select

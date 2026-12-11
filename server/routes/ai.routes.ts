@@ -13,6 +13,7 @@ import {
   repairReadingDropdownQuestionMarkers,
   repairReadingChoiceBankSummary,
   repairReadingFillBlankQuestions,
+  replaceNumberedBlankMarkersWithDropdownMarkers,
 } from "../lib/ielts-reading-repair";
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
 import {
@@ -193,6 +194,7 @@ const IMPORT_QUESTION_TYPES = new Set([
   "single_choice",
   "multiple_choice",
   "fill_blank",
+  "dropdown",
   "essay",
   "matching",
 ]);
@@ -284,7 +286,7 @@ function normalizeAIImportedQuestions(
   const fallbackSlots = rawQuestions.map((raw) => {
     const start = nextFallbackNumber;
     let count = 1;
-    if (raw?.type === "fill_blank") {
+    if (raw?.type === "fill_blank" || raw?.type === "dropdown") {
       const content = typeof raw.content === "string" ? raw.content : "";
       const markerCount = [...content.matchAll(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]|\.{3,}|_{3,}/gi)].length;
       const detectedCount = Math.max(
@@ -394,6 +396,60 @@ function normalizeAIImportedQuestions(
       if (options.length > 0) {
         score = String(options.reduce((total: number, blank: any) => total + (Number(blank.score) || 0), 0));
       }
+    } else if (type === "dropdown") {
+      options = Array.isArray(raw.options)
+        ? raw.options.slice(0, 20).flatMap((blank: any, blankIndex: number) => {
+          if (!blank || typeof blank !== "object") return [];
+          const answers = Array.isArray(blank.answers)
+            ? blank.answers.filter((answer: unknown) => typeof answer === "string" && answer.trim()).slice(0, 20)
+            : [];
+          const choices = Array.isArray(blank.choices)
+            ? blank.choices.slice(0, 8).flatMap((choice: any, choiceIndex: number) => {
+              const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 10_000) : "";
+              if (!text) return [];
+              return [{
+                id: String(choice.id || String.fromCharCode(65 + choiceIndex)).slice(0, 20),
+                text,
+              }];
+            })
+            : [];
+          return [{
+            id: String(blank.id || fallback.start + blankIndex).slice(0, 20),
+            score: Number.isFinite(Number(blank.score)) && Number(blank.score) > 0 ? Number(blank.score) : 1,
+            answers,
+            ...(typeof blank.answerMode === "string" ? { answerMode: blank.answerMode } : {}),
+            choices,
+          }];
+        })
+        : [];
+      const dropdownMarkers = [...content.matchAll(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi)];
+      const requiredDropdownCount = Math.max(options.length, dropdownMarkers.length);
+      while (options.length < requiredDropdownCount) {
+        options.push({
+          id: String(fallback.start + options.length),
+          score: 1,
+          answers: [],
+          choices: [],
+        });
+      }
+      options = options.map((blank: any, blankIndex: number) => ({
+        ...blank,
+        answers: blank.answers.length
+          ? blank.answers
+          : getFillBlankAcceptedAnswers(correctAnswer, String(blank.id), blankIndex, options.length),
+      }));
+      content = content.replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, "[[select]]");
+      if (dropdownMarkers.length < options.length) {
+        content = `${content.trim()} ${Array.from(
+          { length: options.length - dropdownMarkers.length },
+          () => "[[select]]",
+        ).join(" ")}`.trim();
+        reviewNotes.push("Kiểm tra vị trí các ô dropdown trong câu hỏi.");
+      }
+      if (!options.length) reviewNotes.push("Kiểm tra lại danh sách ô dropdown.");
+      score = options.length
+        ? String(options.reduce((total: number, blank: any) => total + (Number(blank.score) || 0), 0))
+        : score;
     } else if (type === "matching") {
       options = Array.isArray(raw.options)
         ? raw.options.slice(0, 30).flatMap((pair: any, pairIndex: number) => {
@@ -651,7 +707,7 @@ function normalizeIELTSImport(
           /^(?:(?:questions?|câu)\s*)?\d+(?:\s*[–-]\s*\d+)?\.?$/i.test(question.title.trim()));
         const normalizedQuestion = isNumberOnlyTitle ? { ...question, title: null } : question;
         if (
-          normalizedQuestion.type === "fill_blank" &&
+          (normalizedQuestion.type === "fill_blank" || normalizedQuestion.type === "dropdown") &&
           choiceBank.length > 0 &&
           isSharedBankDropdownSummary &&
           (choiceBankSummaryRepaired || rawQuestions.every((rawQuestion: any) => rawQuestion?.type === "fill_blank"))
@@ -659,6 +715,7 @@ function normalizeIELTSImport(
           return {
             ...normalizedQuestion,
             type: "dropdown",
+            content: replaceNumberedBlankMarkersWithDropdownMarkers(normalizedQuestion.content),
             options: Array.isArray(normalizedQuestion.options)
               ? normalizedQuestion.options.map((blank: any) => ({
                   ...blank,

@@ -23,6 +23,10 @@ export type ReadingChoiceBankSummaryRepair = {
   repaired: boolean;
 };
 
+export function replaceNumberedBlankMarkersWithDropdownMarkers(content: string): string {
+  return content.replace(/\{\d+\}/g, "[[select]]");
+}
+
 function hasPrintedNumberedBlank(sourceText: string, questionNumber: number): boolean {
   const pattern = new RegExp(`\\b${questionNumber}\\s*(?:\\.{3,}|_{3,}|…{2,})`);
   return pattern.test(sourceText);
@@ -147,9 +151,8 @@ function extractSourceFillBlankContent(
 }
 
 /**
- * Rebuilds a continuous answer-bank summary as one fill-blank question when
- * the PDF text contains every numbered blank. Each blank receives the shared
- * choice bank later during normalization.
+ * Rebuilds a continuous answer-bank summary as one dropdown question when
+ * the PDF text contains every numbered answer slot.
  */
 export function repairReadingChoiceBankSummary(
   rawQuestions: RawFillBlankQuestion[],
@@ -163,7 +166,7 @@ export function repairReadingChoiceBankSummary(
     expectedCount < 2 ||
     !rawQuestions.length ||
     rawQuestions.some((question) =>
-      !["single_choice", "multiple_choice", "fill_blank"].includes(String(question?.type)),
+      !["single_choice", "multiple_choice", "fill_blank", "dropdown"].includes(String(question?.type)),
     )
   ) {
     return { questions: rawQuestions, repaired: false };
@@ -195,11 +198,17 @@ export function repairReadingChoiceBankSummary(
   return {
     questions: [{
       ...firstQuestion,
-      type: "fill_blank",
+      type: "dropdown",
       title: null,
-      content,
+      content: replaceNumberedBlankMarkersWithDropdownMarkers(content),
       questionNumbers,
-      options: questionNumbers.map((id) => ({ id: String(id), score: 1, answers: [] })),
+      options: questionNumbers.map((id) => ({
+        id: String(id),
+        score: 1,
+        answers: [],
+        answerMode: "shared_bank_dropdown",
+        choices: choiceBank,
+      })),
       correctAnswer: null,
       score: expectedCount,
       reviewNotes: [

@@ -155,19 +155,20 @@ describe("repairReadingChoiceBankSummary", () => {
 
     expect(result.repaired).toBe(true);
     expect(result.questions).toHaveLength(1);
-    expect(result.questions[0].type).toBe("fill_blank");
+    expect(result.questions[0].type).toBe("dropdown");
     expect(result.questions[0].questionNumbers).toEqual([20, 21, 22, 23, 24]);
-    expect(result.questions[0].content).toContain("system is {20}");
-    expect(result.questions[0].content).toContain("however, {21}");
-    expect(result.questions[0].content).toContain("and {22} The");
-    expect(result.questions[0].content).toContain("are {23} and {24} In comparison");
+    expect(result.questions[0].content).toContain("system is [[select]]");
+    expect(result.questions[0].content).toContain("however, [[select]]");
+    expect(result.questions[0].content).toContain("and [[select]] The");
+    expect(result.questions[0].content).toContain("are [[select]] and [[select]] In comparison");
+    expect(result.questions[0].content).not.toContain("{20}");
     expect(result.questions[0].content).not.toContain("A. it requires several beds");
     expect(result.questions[0].options).toEqual([
-      { id: "20", score: 1, answers: [] },
-      { id: "21", score: 1, answers: [] },
-      { id: "22", score: 1, answers: [] },
-      { id: "23", score: 1, answers: [] },
-      { id: "24", score: 1, answers: [] },
+      { id: "20", score: 1, answers: [], answerMode: "shared_bank_dropdown", choices: choiceBank },
+      { id: "21", score: 1, answers: [], answerMode: "shared_bank_dropdown", choices: choiceBank },
+      { id: "22", score: 1, answers: [], answerMode: "shared_bank_dropdown", choices: choiceBank },
+      { id: "23", score: 1, answers: [], answerMode: "shared_bank_dropdown", choices: choiceBank },
+      { id: "24", score: 1, answers: [], answerMode: "shared_bank_dropdown", choices: choiceBank },
     ]);
     expect(result.questions[0].score).toBe(5);
   });
