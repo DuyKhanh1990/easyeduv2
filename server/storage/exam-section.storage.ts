@@ -1,6 +1,7 @@
 import { db, eq, asc, sql } from "./base";
 import { examSections, examSectionQuestions, examQuestionGroups, questions } from "./base";
 import type { ExamSection, InsertExamSection } from "./base";
+import type { IELTSAnswerFormat } from "@shared/ielts-import";
 
 export type IELTSImportQuestionInput = {
   type: string;
@@ -13,7 +14,28 @@ export type IELTSImportQuestionInput = {
   score: string;
   difficulty: string | null;
   explanation: string | null;
+  questionNumbers?: number[];
+  answerFormat?: IELTSAnswerFormat;
 };
+
+function addIELTSAnswerMetadata(
+  options: unknown,
+  questionNumbers?: number[],
+  answerFormat?: IELTSAnswerFormat,
+): unknown {
+  if (!Array.isArray(options) || (!questionNumbers?.length && !answerFormat)) return options;
+  return options.map((option, index) => {
+    if (!option || typeof option !== "object" || Array.isArray(option)) return option;
+    const optionQuestionNumbers = questionNumbers?.length === options.length
+      ? [questionNumbers[index]]
+      : questionNumbers;
+    return {
+      ...option,
+      ...(optionQuestionNumbers?.length ? { questionNumbers: optionQuestionNumbers } : {}),
+      ...(answerFormat ? { answerFormat } : {}),
+    };
+  });
+}
 
 export type IELTSImportGroupInput = {
   title: string;
@@ -162,7 +184,11 @@ export async function importIELTSParts(
           content: question.content,
           mediaImageUrl: question.mediaImageUrl ?? null,
           mediaAudioUrl: question.mediaAudioUrl ?? null,
-          options: question.options,
+          options: addIELTSAnswerMetadata(
+            question.options,
+            question.questionNumbers,
+            question.answerFormat,
+          ),
           correctAnswer: question.correctAnswer,
           score: question.score,
           difficulty: question.difficulty,

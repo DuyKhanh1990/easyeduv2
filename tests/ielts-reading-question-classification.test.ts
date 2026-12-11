@@ -56,6 +56,13 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       responseMode: "unknown",
       layout: "unknown",
       confidence: "low",
+      answerFormat: {
+        responseType: "unknown",
+        choiceSource: "unknown",
+        control: "unknown",
+        layout: "unknown",
+        reusePolicy: "unknown",
+      },
     });
   });
 
@@ -84,6 +91,13 @@ describe("classifyIELTSReadingQuestionRanges", () => {
         text: `Paragraph ${id}`,
       })),
     );
+    expect(classifyIELTSReadingQuestionRanges(sourceText)[0].answerFormat).toEqual({
+      responseType: "single_select",
+      choiceSource: "shared_bank",
+      control: "dropdown",
+      layout: "separate_items",
+      reusePolicy: "allow",
+    });
   });
 
   it("extracts source-numbered prompts separately from shared letter banks", () => {
@@ -128,6 +142,34 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       responseMode: "checkboxes",
       layout: "independent_items",
     });
+    expect(result[0].answerFormat).toMatchObject({
+      responseType: "multi_select",
+      control: "checkboxes",
+    });
+  });
+
+  it("classifies inline and separate shared-bank layouts without changing response type", () => {
+    const result = classifyIELTSReadingQuestionRanges([
+      "Questions 1-2 Match each result with a university. You may use any letter more than once. A. University A B. University B",
+      "Questions 3-4 Match the statements using letters A-B. Write answers in boxes 3-4. The first is 3........ and 4........ A. First B. Second",
+    ].join("\n"));
+
+    expect(result.map((item) => item.answerFormat)).toEqual([
+      {
+        responseType: "single_select",
+        choiceSource: "shared_bank",
+        control: "dropdown",
+        layout: "separate_items",
+        reusePolicy: "allow",
+      },
+      {
+        responseType: "single_select",
+        choiceSource: "shared_bank",
+        control: "dropdown",
+        layout: "inline",
+        reusePolicy: "unknown",
+      },
+    ]);
   });
 
   it("extracts the A–E bank without treating the instruction's E as an option", () => {
@@ -229,5 +271,26 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       },
     ]);
     expect(questions.every((question) => !("exclusiveChoiceSetId" in question))).toBe(true);
+  });
+
+  it("only enforces distinct bank choices when the source policy requires it", () => {
+    const reusable = buildIELTSSharedBankDropdownQuestions(
+      {},
+      6,
+      7,
+      [{ id: "A", text: "First" }, { id: "B", text: "Second" }],
+      "allow",
+    );
+    const unique = buildIELTSSharedBankDropdownQuestions(
+      {},
+      8,
+      9,
+      [{ id: "A", text: "First" }, { id: "B", text: "Second" }],
+      "unique",
+    );
+
+    expect(reusable.every((question) => !question.exclusiveChoiceSetId)).toBe(true);
+    expect(unique.map((question) => question.exclusiveChoiceSetId))
+      .toEqual(["answers-8-9", "answers-8-9"]);
   });
 });

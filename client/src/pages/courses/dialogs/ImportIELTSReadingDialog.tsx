@@ -11,7 +11,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { IELTS_IMPORT_SKILLS, type IELTSImportSkill } from "@shared/ielts-import";
+import {
+  getIELTSQuestionAnswerSlotCount,
+  inferIELTSAnswerFormat,
+  IELTS_IMPORT_SKILLS,
+  type IELTSAnswerFormat,
+  type IELTSImportSkill,
+} from "@shared/ielts-import";
 import {
   AnswerKeyMultipleChoice,
   AnswerKeySelect,
@@ -43,12 +49,15 @@ type IELTSQuestion = {
   explanation: string | null;
   reviewNotes: string[];
   mediaImageUrl?: string | null;
+  questionNumbers?: number[];
+  answerFormat?: IELTSAnswerFormat;
 };
 
 type IELTSQuestionGroup = {
   title: string;
   instructions: string | null;
   choiceBank?: { id: string; text: string }[];
+  answerFormat?: IELTSAnswerFormat;
   sourcePage: number | null;
   requiresVisualSupport: boolean;
   questions: IELTSQuestion[];
@@ -81,26 +90,23 @@ function getErrorMessage(error: unknown, fallback: string) {
   return raw || fallback;
 }
 
-function getQuestionTypeLabel(type: string) {
-  return ({
-    single_choice: "Một đáp án",
-    multiple_choice: "Nhiều đáp án",
-    fill_blank: "Điền từ",
-    dropdown: "Dropdown chọn đáp án",
-    essay: "Tự luận",
-    matching: "Nối",
-  } as Record<string, string>)[type] ?? type;
+function getAnswerFormatLabel(format: IELTSAnswerFormat) {
+  const responseLabel = ({
+    single_select: "Chọn một đáp án",
+    multi_select: "Chọn nhiều đáp án",
+    text_entry: "Điền từ",
+    matching: "Nối cặp",
+    unknown: "Cần phân loại",
+  } as const)[format.responseType];
+  if (format.responseType === "single_select" && format.control === "dropdown") {
+    return `${responseLabel} · Dropdown`;
+  }
+  if (format.responseType === "multi_select") return `${responseLabel} · Checkbox`;
+  return responseLabel;
 }
 
 function getIELTSQuestionSlotCount(question: IELTSQuestion): number {
-  if (question.type === "fill_blank" || question.type === "dropdown" || question.type === "matching") {
-    return Array.isArray(question.options) ? question.options.length : 0;
-  }
-  if (question.type === "multiple_choice" && Array.isArray(question.options)) {
-    const slotNumbers = question.options.find((option: any) => Array.isArray(option?.answerSlotNumbers))?.answerSlotNumbers;
-    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) return slotNumbers.length;
-  }
-  return 1;
+  return getIELTSQuestionAnswerSlotCount(question);
 }
 
 function normalizeDropdownMarkerContent(content: string): string {
@@ -128,11 +134,13 @@ function SharedBankSummary({
   content,
   options,
   choiceBank,
+  reusePolicy,
   onSelect,
 }: {
   content: string;
   options: any[];
   choiceBank: { id: string; text: string }[];
+  reusePolicy: IELTSAnswerFormat["reusePolicy"];
   onSelect: (blankId: string, answerId: string) => void;
 }) {
   const chunks = content.split(/(\[\[\s*select\s*\]\])/gi);
@@ -145,6 +153,12 @@ function SharedBankSummary({
     const blank = options[nextSlotIndex++];
     if (!blank) return <span key={`missing-slot-${index}`}>{chunk}</span>;
     const blankId = String(blank.id);
+    const usedBySiblingIds = reusePolicy === "unique"
+      ? options
+          .filter((option) => String(option?.id) !== blankId)
+          .flatMap((option) => Array.isArray(option?.answers) ? option.answers.map(String) : [])
+          .map((answer) => answer.toUpperCase())
+      : [];
     renderedIds.add(blankId);
     return (
       <AnswerKeySelect
@@ -154,6 +168,7 @@ function SharedBankSummary({
         placeholder={`Câu ${blankId} · chọn đáp án`}
         value={(blank?.answers ?? [])[0] ?? ""}
         choices={choiceBank}
+        disabledChoiceIds={usedBySiblingIds}
         onChange={(answerId) => onSelect(blankId, answerId)}
       />
     );
@@ -568,6 +583,43 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }));
   }
 
+  function setSharedBankReusePolicy(
+    partNumber: number,
+    groupIndex: number,
+    reusePolicy: IELTSAnswerFormat["reusePolicy"],
+  ) {
+    const group = parts.find((part) => part.partNumber === partNumber)?.groups[groupIndex];
+    if (!group) return;
+    const currentFormat = group.answerFormat ??
+      group.questions[0]?.answerFormat ??
+      inferIELTSAnswerFormat(group.questions[0] ?? { type: "single_choice", content: "", options: [] }, true);
+    const answerFormat = { ...currentFormat, reusePolicy };
+    const range = getQuestionRangeFromTitle(group.title);
+    const choiceSetId = `ielts-${partNumber}-${range?.start ?? groupIndex}-${range?.end ?? groupIndex}`;
+    const questions = group.questions.map((question) => {
+      const questionFormat = { ...(question.answerFormat ?? currentFormat), reusePolicy };
+      const { exclusiveChoiceSetId: _questionSetId, ...questionWithoutSet } = question;
+      const options = Array.isArray(question.options)
+        ? question.options.map((option: any) => {
+            const { exclusiveChoiceSetId: _optionSetId, ...optionWithoutSet } = option;
+            return {
+              ...optionWithoutSet,
+              ...(reusePolicy === "unique" ? { exclusiveChoiceSetId: choiceSetId } : {}),
+            };
+          })
+        : question.options;
+      return {
+        ...questionWithoutSet,
+        answerFormat: questionFormat,
+        options,
+        ...(reusePolicy === "unique" && question.type === "single_choice"
+          ? { exclusiveChoiceSetId: choiceSetId }
+          : {}),
+      };
+    });
+    updateGroup(partNumber, groupIndex, { answerFormat, questions });
+  }
+
   function updateQuestion(partNumber: number, groupIndex: number, questionIndex: number, patch: Partial<IELTSQuestion>) {
     setParts((current) => current.map((part) => {
       if (part.partNumber !== partNumber) return part;
@@ -859,10 +911,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     ...(question.type === "single_choice" ? {
                       displayMode: question.displayMode ?? "radio",
                       dropdownLabelMode: question.dropdownLabelMode ?? "full",
-                      ...(question.exclusiveChoiceSetId
-                        ? { exclusiveChoiceSetId: question.exclusiveChoiceSetId }
-                        : {}),
                     } : {}),
+                    ...((question.type === "single_choice" || question.type === "dropdown") &&
+                      question.exclusiveChoiceSetId
+                      ? { exclusiveChoiceSetId: question.exclusiveChoiceSetId }
+                      : {}),
                   };
                 })
               : question.options,
@@ -1480,6 +1533,31 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     </div>
                                   ))}
                                 </div>
+                                <div className="flex flex-wrap items-center gap-2 border-t border-violet-200 pt-2">
+                                  <span className="text-xs font-medium">Có thể dùng lại cùng một đáp án?</span>
+                                  {([
+                                    ["unknown", "Theo đề / chưa rõ"],
+                                    ["allow", "Được lặp"],
+                                    ["unique", "Không lặp"],
+                                  ] as const).map(([reusePolicy, label]) => (
+                                    <Button
+                                      key={reusePolicy}
+                                      type="button"
+                                      size="sm"
+                                      variant={(group.answerFormat?.reusePolicy ??
+                                        group.questions[0]?.answerFormat?.reusePolicy ??
+                                        "unknown") === reusePolicy ? "default" : "outline"}
+                                      onClick={() => setSharedBankReusePolicy(
+                                        currentPart.partNumber,
+                                        groupIndex,
+                                        reusePolicy,
+                                      )}
+                                      disabled={isBusy}
+                                    >
+                                      {label}
+                                    </Button>
+                                  ))}
+                                </div>
                               </div>
                             )}
 
@@ -1488,6 +1566,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 .slice(0, questionIndex)
                                 .reduce((count, previous) => count + getIELTSQuestionSlotCount(previous), 0);
                               const questionSlotCount = getIELTSQuestionSlotCount(question);
+                              const answerFormat = question.answerFormat ??
+                                inferIELTSAnswerFormat(question, Boolean(group.choiceBank?.length));
                               const questionNumberLabel = questionSlotCount > 1
                                 ? `${questionStartNumber}–${questionStartNumber + questionSlotCount - 1}`
                                 : String(questionStartNumber);
@@ -1498,7 +1578,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   (Array.isArray(blank?.choices) && blank.choices.length > 0),
                                 );
                               const hasSharedBankSingleChoice = question.type === "single_choice" &&
-                                question.displayMode === "dropdown" &&
+                                answerFormat.responseType === "single_select" &&
+                                answerFormat.choiceSource === "shared_bank" &&
+                                answerFormat.control === "dropdown" &&
                                 Array.isArray(question.options) &&
                                 Boolean(group.choiceBank?.length);
                               const siblingSelectedAnswers = question.exclusiveChoiceSetId
@@ -1514,7 +1596,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 Array.isArray(question.options)
                                 ? Number(question.options.find((option: any) => Number(option?.requiredSelectionCount) > 0)?.requiredSelectionCount ?? 0)
                                 : 0;
-                              const isMultipleChoice = question.type === "multiple_choice";
+                              const isMultipleChoice = answerFormat.responseType === "multi_select" ||
+                                question.type === "multiple_choice";
                               const answerChoices: IELTSAnswerChoice[] = group.choiceBank?.length
                                 ? group.choiceBank
                                 : (Array.isArray(question.options) ? question.options : [])
@@ -1539,13 +1622,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       {questionNumberLabel}
                                     </Badge>
                                     <Badge variant="outline">
-                                      {hasSharedBankBlanks
-                                        ? "Dropdown chọn đáp án"
-                                        : hasSharedBankSingleChoice
-                                          ? "Dropdown chọn đáp án"
-                                        : requiredSelectionCount > 1
-                                          ? `Nhiều lựa chọn · ${requiredSelectionCount}`
-                                          : getQuestionTypeLabel(question.type)}
+                                      {getAnswerFormatLabel(answerFormat)}
+                                      {requiredSelectionCount > 1 ? ` · ${requiredSelectionCount} lựa chọn` : ""}
                                     </Badge>
                                   </div>
                                   <div className="flex items-center gap-2">
@@ -1566,7 +1644,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   <p className="text-xs text-muted-foreground">
                                     Kiểu trả lời: Dropdown — hai ô trong cặp không được chọn trùng chữ cái.
                                   </p>
-                                ) : question.type === "single_choice" && (
+                                ) : question.type === "single_choice" &&
+                                  answerFormat.choiceSource !== "shared_bank" && (
                                   <div className="flex flex-wrap items-center gap-2">
                                     <Label className="text-xs">Hiển thị đáp án:</Label>
                                     <Button
@@ -1575,6 +1654,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       variant={(question.displayMode ?? "radio") === "radio" ? "default" : "outline"}
                                       onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
                                         displayMode: "radio",
+                                        answerFormat: { ...answerFormat, control: "radio" },
                                       })}
                                     >
                                       Nút chọn
@@ -1586,6 +1666,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
                                         displayMode: "dropdown",
                                         dropdownLabelMode: group.choiceBank?.length ? "id" : "full",
+                                        answerFormat: { ...answerFormat, control: "dropdown" },
                                       })}
                                     >
                                       Dropdown
@@ -1602,6 +1683,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     <SharedBankSummary
                                       content={question.content}
                                       options={question.options}
+                                      reusePolicy={answerFormat.reusePolicy}
                                       choiceBank={
                                         group.choiceBank?.length
                                           ? group.choiceBank

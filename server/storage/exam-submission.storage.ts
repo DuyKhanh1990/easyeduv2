@@ -93,13 +93,42 @@ function parseFillBlankAnswers(raw: string | null | undefined, options: unknown)
   }).filter(Boolean);
 }
 
+function getInvalidExclusiveBlankIndexes(options: unknown, given: string[]): Set<number> {
+  if (!Array.isArray(options)) return new Set();
+  const groups = new Map<string, Map<string, number[]>>();
+  options.forEach((option: any, index) => {
+    const setId = typeof option?.exclusiveChoiceSetId === "string"
+      ? option.exclusiveChoiceSetId
+      : "";
+    const selected = String(given[index] ?? "").trim().toUpperCase();
+    if (!setId || !selected) return;
+    const selections = groups.get(setId) ?? new Map<string, number[]>();
+    const indexes = selections.get(selected) ?? [];
+    indexes.push(index);
+    selections.set(selected, indexes);
+    groups.set(setId, selections);
+  });
+  const invalid = new Set<number>();
+  for (const selections of groups.values()) {
+    for (const indexes of selections.values()) {
+      if (indexes.length > 1) indexes.forEach((index) => invalid.add(index));
+    }
+  }
+  return invalid;
+}
+
 function calcFillBlankEarned(q: { score: unknown; correctAnswer?: string | null; options?: unknown }, a: unknown): number {
   const given = ((a as string) || "").split("|||");
   if (Array.isArray(q.options) && q.options.length > 0 && (q.options[0] as any).answers !== undefined) {
     const blanks = q.options as { id: string; answers: string[]; score: number }[];
     const sorted = [...blanks].sort((ba, bb) => Number(ba.id) - Number(bb.id));
+    const duplicateSelectionIndexes = getInvalidExclusiveBlankIndexes(
+      sorted,
+      sorted.map((_, index) => given[index] ?? ""),
+    );
     let earned = 0;
     sorted.forEach((blank, i) => {
+      if (duplicateSelectionIndexes.has(i)) return;
       const givenVal = (given[i] || "").trim().toLowerCase();
       if (!givenVal) return;
       if (blank.answers.some(ans => ans.trim().toLowerCase() === givenVal)) earned += parseFloat(String(blank.score)) || 0;
@@ -117,7 +146,12 @@ function getFillBlankCorrectCount(q: { correctAnswer?: string | null; options?: 
   if (Array.isArray(q.options) && q.options.length > 0 && (q.options[0] as any).answers !== undefined) {
     const blanks = [...(q.options as { id: string; answers: string[]; score: number }[])]
       .sort((left, right) => Number(left.id) - Number(right.id));
+    const duplicateSelectionIndexes = getInvalidExclusiveBlankIndexes(
+      blanks,
+      blanks.map((_, index) => given[index] ?? ""),
+    );
     return blanks.filter((blank, index) => {
+      if (duplicateSelectionIndexes.has(index)) return false;
       const value = (given[index] || "").trim().toLowerCase();
       return value !== "" && blank.answers.some((answer) => answer.trim().toLowerCase() === value);
     }).length;

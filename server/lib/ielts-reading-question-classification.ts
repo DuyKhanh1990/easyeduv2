@@ -1,6 +1,9 @@
+import type { IELTSAnswerFormat } from "@shared/ielts-import";
+
 export type IELTSReadingQuestionFamily =
   | "shared_bank_selection"
   | "multiple_selection"
+  | "pair_matching"
   | "true_false_not_given"
   | "text_completion"
   | "single_choice"
@@ -11,6 +14,7 @@ export type IELTSReadingResponseMode =
   | "checkboxes"
   | "radio"
   | "text_entry"
+  | "matching_pairs"
   | "unknown";
 
 export type IELTSReadingLayout =
@@ -27,6 +31,7 @@ export type IELTSReadingQuestionClassification = {
   layout: IELTSReadingLayout;
   confidence: "high" | "low";
   evidence: string;
+  answerFormat: IELTSAnswerFormat;
 };
 
 export function buildIELTSSharedBankDropdownQuestions<T extends object>(
@@ -34,6 +39,7 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
   start: number,
   end: number,
   choices: Array<{ id: string; text: string }>,
+  reusePolicy: IELTSAnswerFormat["reusePolicy"] = "unique",
 ): Array<T & {
   type: "single_choice";
   title: null;
@@ -41,7 +47,7 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
   options: Array<{ id: string; text: string }>;
   displayMode: "dropdown";
   dropdownLabelMode: "id";
-  exclusiveChoiceSetId: string;
+  exclusiveChoiceSetId?: string;
   correctAnswer: null;
   score: string;
 }> {
@@ -54,7 +60,7 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
     options: choices,
     displayMode: "dropdown",
     dropdownLabelMode: "id",
-    exclusiveChoiceSetId,
+    ...(reusePolicy === "unique" ? { exclusiveChoiceSetId } : {}),
     correctAnswer: null,
     score: "1",
   })) as Array<T & {
@@ -64,7 +70,7 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
     options: Array<{ id: string; text: string }>;
     displayMode: "dropdown";
     dropdownLabelMode: "id";
-    exclusiveChoiceSetId: string;
+    exclusiveChoiceSetId?: string;
     correctAnswer: null;
     score: string;
   }>;
@@ -74,6 +80,7 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
   template: T,
   stems: Array<{ questionNumber: number; content: string }>,
   choices: Array<{ id: string; text: string }>,
+  reusePolicy: IELTSAnswerFormat["reusePolicy"] = "allow",
 ): Array<T & {
   type: "single_choice";
   title: null;
@@ -82,6 +89,7 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
   displayMode: "dropdown";
   dropdownLabelMode: "id";
   questionNumbers: number[];
+  exclusiveChoiceSetId?: string;
   correctAnswer: null;
   score: string;
 }> {
@@ -94,6 +102,7 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
     displayMode: "dropdown",
     dropdownLabelMode: "id",
     questionNumbers: [questionNumber],
+    ...(reusePolicy === "unique" ? { exclusiveChoiceSetId: `answers-${stems[0]?.questionNumber}-${stems.at(-1)?.questionNumber}` } : {}),
     correctAnswer: null,
     score: "1",
   })) as Array<T & {
@@ -104,6 +113,7 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
     displayMode: "dropdown";
     dropdownLabelMode: "id";
     questionNumbers: number[];
+    exclusiveChoiceSetId?: string;
     correctAnswer: null;
     score: string;
   }>;
@@ -169,11 +179,16 @@ function findNumberedQuestionSeriesStart(
   return findNumberedQuestionSeries(text, start, end)?.[0]?.start ?? -1;
 }
 
+type IELTSReadingQuestionClassificationBase = Omit<
+  IELTSReadingQuestionClassification,
+  "answerFormat"
+>;
+
 function classifyQuestionRange(
   start: number,
   end: number,
   sectionText: string,
-): IELTSReadingQuestionClassification {
+): IELTSReadingQuestionClassificationBase {
   const text = sectionText.replace(/\s+/g, " ").trim().slice(0, 2_000);
   const hasLetterBank = /\b[A-H]\s*[-–—]\s*[A-H]\b/i.test(text) ||
     /\b[A-H][.)]\s+\S+/i.test(text) ||
@@ -217,6 +232,14 @@ function classifyQuestionRange(
     };
   }
 
+  if (hasMatchInstruction && !hasLetterBank) {
+    return {
+      start, end, family: "pair_matching", responseMode: "matching_pairs",
+      layout: "independent_items", confidence: "high",
+      evidence: "hướng dẫn nối hai cột, không có ngân hàng lựa chọn dạng chữ cái",
+    };
+  }
+
   if (
     /\bcomplete\b[\s\S]*?\b(?:summary|diagram|notes?|table|flow[\s-]?chart|sentences?)\b/i.test(text) ||
     /\bchoose\s+(?:one\s+word|no more than|up to)\b[\s\S]*?\bwords?\b/i.test(text) ||
@@ -246,6 +269,76 @@ function classifyQuestionRange(
   };
 }
 
+function getCanonicalAnswerFormat(
+  classification: IELTSReadingQuestionClassificationBase,
+  sectionText: string,
+): IELTSAnswerFormat {
+  const { family, responseMode, layout, start, end } = classification;
+  const hasLetterBank = /\b[A-H]\s*[-–—]\s*[A-H]\b/i.test(sectionText) ||
+    /\b[A-H][.)]\s+\S+/i.test(sectionText) ||
+    /\b(?:following|from)\s+A\s*,\s*B\b/i.test(sectionText) ||
+    /(?:choose|select)\s+(?:two|2)[\s\S]{0,80}\b[A-H]\b/i.test(sectionText);
+  const responseType: IELTSAnswerFormat["responseType"] =
+    family === "text_completion"
+      ? "text_entry"
+      : family === "pair_matching"
+        ? "matching"
+      : family === "multiple_selection" && responseMode === "checkboxes"
+        ? "multi_select"
+        : family === "unknown"
+          ? "unknown"
+          : "single_select";
+  const choiceSource: IELTSAnswerFormat["choiceSource"] =
+    responseType === "text_entry"
+      ? "none"
+      : responseType === "matching"
+        ? "per_question"
+      : family === "unknown"
+        ? "unknown"
+        : family === "shared_bank_selection" ||
+            (family === "multiple_selection" && hasLetterBank)
+          ? "shared_bank"
+          : responseType === "single_select" || responseType === "multi_select"
+            ? "per_question"
+            : "unknown";
+  const control: IELTSAnswerFormat["control"] =
+    responseType === "text_entry"
+      ? "text"
+      : responseType === "matching"
+        ? "matching_pairs"
+      : responseType === "multi_select"
+        ? "checkboxes"
+        : responseMode === "shared_bank_dropdown"
+          ? "dropdown"
+          : responseMode === "radio"
+            ? "radio"
+            : "unknown";
+  const normalizedLayout: IELTSAnswerFormat["layout"] =
+    layout === "continuous_text"
+      ? "inline"
+      : layout === "independent_items"
+        ? "separate_items"
+        : layout === "diagram"
+          ? "diagram"
+          : "unknown";
+  const reusePolicy: IELTSAnswerFormat["reusePolicy"] =
+    responseType === "matching"
+      ? "not_applicable"
+      :
+    /(?:may|can)\s+use\s+(?:any\s+)?(?:letter|answer|option)[\s\S]{0,60}\bmore than once\b|(?:letter|answer|option)s?\s+(?:may|can)\s+be used more than once/i.test(sectionText)
+      ? "allow"
+      : /(?:do not|don't|cannot|can't|must not)\s+use[\s\S]{0,40}\bmore than once\b|(?:each|every)\s+(?:letter|answer|option)[\s\S]{0,40}\bonly once\b|use each [A-H](?:\s*[-–—]\s*[A-H])? once/i.test(sectionText) ||
+          (family === "multiple_selection" && responseMode === "shared_bank_dropdown" && end > start)
+        ? "unique"
+        : choiceSource === "shared_bank"
+          ? "unknown"
+          : choiceSource === "unknown"
+            ? "unknown"
+          : "not_applicable";
+
+  return { responseType, choiceSource, control, layout: normalizedLayout, reusePolicy };
+}
+
 /**
  * Classifies each explicitly printed IELTS Reading range before the AI call.
  * Unknown groups remain unclassified instead of being guessed.
@@ -260,7 +353,12 @@ export function classifyIELTSReadingQuestionRanges(
     const rangeEnd = (heading.index ?? 0) + heading[0].length;
     const nextHeading = headings[index + 1];
     const sectionEnd = nextHeading?.index ?? sourceText.length;
-    return classifyQuestionRange(start, end, sourceText.slice(rangeEnd, sectionEnd));
+    const sectionText = sourceText.slice(rangeEnd, sectionEnd);
+    const classification = classifyQuestionRange(start, end, sectionText);
+    return {
+      ...classification,
+      answerFormat: getCanonicalAnswerFormat(classification, sectionText),
+    };
   });
 }
 

@@ -8,7 +8,15 @@ import { db } from "../db";
 import { examSections, examSectionQuestions, questions, examSubmissions } from "@shared/schema";
 import { eq, and, asc } from "drizzle-orm";
 import { updateExamSubmission } from "../storage/exam-submission.storage";
-import { isIELTSImportSkill, type IELTSImportSkill } from "@shared/ielts-import";
+import {
+  getIELTSQuestionAnswerSlotCount,
+  inferIELTSAnswerFormat,
+  isIELTSAnswerFormatCompatible,
+  ieltsAnswerFormatSchema,
+  isIELTSImportSkill,
+  type IELTSAnswerFormat,
+  type IELTSImportSkill,
+} from "@shared/ielts-import";
 import {
   repairReadingDropdownQuestionMarkers,
   repairReadingChoiceBankSummary,
@@ -219,6 +227,8 @@ type AIImportedQuestion = {
   difficulty: string | null;
   explanation: string | null;
   reviewNotes: string[];
+  questionNumbers?: number[];
+  answerFormat?: IELTSAnswerFormat;
 };
 
 function parseAIQuestionList(raw: string): any[] {
@@ -335,7 +345,16 @@ function normalizeAIImportedQuestions(
           const text = typeof option.text === "string" ? option.text.trim().slice(0, 10_000) : "";
           if (!text) return [];
           const fallbackId = String.fromCharCode(65 + optionIndex);
-          return [{ id: String(option.id || fallbackId).slice(0, 20), text }];
+          const requiredSelectionCount = Number(option.requiredSelectionCount);
+          const answerSlotNumbers = Array.isArray(option.answerSlotNumbers)
+            ? option.answerSlotNumbers.map(Number).filter(Number.isInteger)
+            : undefined;
+          return [{
+            id: String(option.id || fallbackId).slice(0, 20),
+            text,
+            ...(requiredSelectionCount > 0 ? { requiredSelectionCount } : {}),
+            ...(answerSlotNumbers?.length ? { answerSlotNumbers } : {}),
+          }];
         })
         : [];
       if (options.length < 2) reviewNotes.push("Kiểm tra lại các phương án trả lời.");
@@ -478,6 +497,7 @@ function normalizeAIImportedQuestions(
       raw.displayMode === "dropdown" || hasSelectMarker ? "dropdown" : "radio";
     const dropdownLabelMode: AIImportedQuestion["dropdownLabelMode"] =
       raw.dropdownLabelMode === "id" ? "id" : "full";
+    const rawAnswerFormat = ieltsAnswerFormatSchema.safeParse(raw.answerFormat);
     const normalizedContent = type === "single_choice"
       ? content.replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, "[[select]]")
       : content;
@@ -489,6 +509,9 @@ function normalizeAIImportedQuestions(
       options,
       displayMode,
       dropdownLabelMode,
+      ...(typeof raw.exclusiveChoiceSetId === "string" && raw.exclusiveChoiceSetId.trim()
+        ? { exclusiveChoiceSetId: raw.exclusiveChoiceSetId.trim().slice(0, 100) }
+        : {}),
       correctAnswer,
       score,
       difficulty,
@@ -496,6 +519,15 @@ function normalizeAIImportedQuestions(
         ? raw.explanation.trim().slice(0, 10_000)
         : null,
       reviewNotes,
+      questionNumbers: Array.isArray(raw.questionNumbers)
+        ? raw.questionNumbers.map(Number).filter((number: number) =>
+            Number.isInteger(number) && number > 0,
+          )
+        : Array.from(
+            { length: Math.max(fallback.count, 1) },
+            (_, slotIndex) => fallback.start + slotIndex,
+          ),
+      ...(rawAnswerFormat.success ? { answerFormat: rawAnswerFormat.data } : {}),
     }];
   }).slice(0, 100);
 }
@@ -511,25 +543,13 @@ type NormalizedIELTSPart = {
     choiceBank: Array<{ id: string; text: string }>;
     sourcePage: number | null;
     requiresVisualSupport: boolean;
+    answerFormat: IELTSAnswerFormat;
     questions: AIImportedQuestion[];
   }>;
 };
 
 function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
-  if (
-    question.type === "fill_blank" ||
-    question.type === "dropdown" ||
-    question.type === "matching"
-  ) {
-    return Array.isArray(question.options) ? question.options.length : 0;
-  }
-  if (question.type === "multiple_choice" && Array.isArray(question.options)) {
-    const slotNumbers = (question.options as any[]).find((option) =>
-      Array.isArray(option?.answerSlotNumbers),
-    )?.answerSlotNumbers;
-    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) return slotNumbers.length;
-  }
-  return 1;
+  return getIELTSQuestionAnswerSlotCount(question);
 }
 
 function normalizeIELTSImport(
@@ -693,6 +713,7 @@ function normalizeIELTSImport(
             rawQuestions[0] ?? {},
             sourceStems,
             choiceBank,
+            sourceClassification?.answerFormat.reusePolicy ?? "allow",
           ).map((question) => ({
             ...question,
             reviewNotes: [
@@ -872,6 +893,7 @@ function normalizeIELTSImport(
               answerSlotStart,
               answerSlotEnd,
               choiceBank,
+              sourceClassification?.answerFormat.reusePolicy ?? "unique",
             ).map((question) => ({
               ...question,
               reviewNotes: [
@@ -911,6 +933,88 @@ function normalizeIELTSImport(
         warnings.push(`Một số câu trong phần ${partNumber} cần nhập lại vì AI chưa nhận ra đúng cấu trúc.`);
       }
       if (!questions.length) return [];
+
+      const sourceAnswerFormat = sourceClassification?.answerFormat;
+      const hasAuthoritativeAnswerFormat = Boolean(
+        sourceAnswerFormat && sourceAnswerFormat.responseType !== "unknown",
+      );
+      const aiGroupAnswerFormat = ieltsAnswerFormatSchema.safeParse(rawGroup?.answerFormat);
+      const hasValidAIGroupAnswerFormat = aiGroupAnswerFormat.success &&
+        questions.every((question) =>
+          isIELTSAnswerFormatCompatible(
+            aiGroupAnswerFormat.data,
+            question,
+            choiceBank.length > 0,
+          ),
+        );
+      const groupAnswerFormat = hasAuthoritativeAnswerFormat
+        ? sourceAnswerFormat!
+        : hasValidAIGroupAnswerFormat
+          ? aiGroupAnswerFormat.data
+          : inferIELTSAnswerFormat(questions[0], choiceBank.length > 0);
+      const needsAnswerFormatReview = sectionType === "reading" &&
+        (!sourceClassification ||
+          sourceClassification.confidence !== "high" ||
+          groupAnswerFormat.responseType === "unknown");
+      if (needsAnswerFormatReview) {
+        const warning = `Chưa xác minh chắc loại trả lời của ${rangeTitle || `một nhóm ở Part ${partNumber}`}; hãy so với hướng dẫn in trên PDF.`;
+        warnings.push(warning);
+      }
+      questions = questions.map((question) => ({
+        ...question,
+        answerFormat: hasAuthoritativeAnswerFormat
+          ? groupAnswerFormat
+          : hasValidAIGroupAnswerFormat
+            ? aiGroupAnswerFormat.data
+            : question.answerFormat &&
+                isIELTSAnswerFormatCompatible(
+                  question.answerFormat,
+                  question,
+                  choiceBank.length > 0,
+                )
+              ? question.answerFormat
+              : inferIELTSAnswerFormat(question, choiceBank.length > 0),
+        ...(needsAnswerFormatReview
+          ? {
+              reviewNotes: [
+                ...question.reviewNotes,
+                "Định dạng được AI đề xuất; cần đối chiếu với chỉ dẫn in trên PDF.",
+              ],
+            }
+          : {}),
+      }));
+      if (
+        groupAnswerFormat.responseType === "single_select" &&
+        groupAnswerFormat.choiceSource === "shared_bank"
+      ) {
+        const choiceSetId = `ielts-${partNumber}-${answerSlotStart ?? groupIndex}-${answerSlotEnd ?? groupIndex}`;
+        questions = questions.map((question) => {
+          const { exclusiveChoiceSetId: _existingSetId, ...questionWithoutSet } = question;
+          if (groupAnswerFormat.reusePolicy === "unique") {
+            return { ...questionWithoutSet, exclusiveChoiceSetId: choiceSetId };
+          }
+          if (groupAnswerFormat.reusePolicy === "allow") {
+            return {
+              ...questionWithoutSet,
+              options: Array.isArray(question.options)
+                ? question.options.map((option: any) => {
+                    const { exclusiveChoiceSetId: _optionSetId, ...optionWithoutSet } = option;
+                    return optionWithoutSet;
+                  })
+                : question.options,
+            };
+          }
+          return {
+            ...questionWithoutSet,
+            options: Array.isArray(question.options)
+              ? question.options.map((option: any) => {
+                  const { exclusiveChoiceSetId: _optionSetId, ...optionWithoutSet } = option;
+                  return optionWithoutSet;
+                })
+              : question.options,
+          };
+        });
+      }
 
       const answerSlotCount = questions.reduce(
         (total, question) => total + getIELTSAnswerSlotCount(question),
@@ -1034,6 +1138,7 @@ function normalizeIELTSImport(
         choiceBank,
         sourcePage,
         requiresVisualSupport,
+        answerFormat: groupAnswerFormat,
         questions,
       }];
     });
@@ -1108,6 +1213,7 @@ const IELTS_SHARED_IMPORT_SYSTEM_PROMPT = `Bạn là trợ lý nhập đề IELT
 Người dùng đã chọn kỹ năng trong giao diện. Chỉ phân tích kỹ năng được ghi trong yêu cầu; không tự chuyển sang kỹ năng khác. Tách các phần theo đúng thứ tự và số câu, giữ nguyên câu chữ, bảng, lựa chọn, chỉ dẫn và nguồn đọc/đề bài.
 - Chép nguyên văn tuyệt đối: passageTitle, passageText, group.title, group.instructions và question.content chỉ lấy từ chữ thực sự xuất hiện trong PDF; giữ nguyên từ ngữ, dấu câu, viết hoa và cách diễn đạt. Không viết lại, không tự thêm tiêu đề, chỉ dẫn, thời lượng, số từ hoặc câu mẫu IELTS quen thuộc. Nếu tài liệu không ghi thì để null/chuỗi rỗng.
 - Giữ ranh giới từng Task theo nhãn Task và nội dung/hình ngay cạnh nó. Không sao chép chỉ dẫn của Task trước/sau sang Task hiện tại, kể cả khi hai Task cùng là Task 1. Ví dụ, câu “Summarise the information...” của một biểu đồ khác không được gán cho Task chỉ có mô tả “The graph and chart below...”.
+- Ghi nhận loại trả lời, nguồn lựa chọn, control và layout thành các thuộc tính riêng trong answerFormat; không suy ra layout chỉ từ responseType. Dropdown là control của single_select, không phải một responseType khác.
 - Reading: nhận diện đủ ba Reading Passages khi file có đủ; chép nguyên văn bài đọc vào passageText, giữ chữ cái đoạn A/B/C, đặt tiêu đề vào passageTitle và không đưa câu hỏi vào passageText.
 - Listening: thường có 4 sections; không bịa transcript hay audio. passageText để rỗng nếu không có bài đọc riêng. Tách câu hỏi và các chỉ dẫn; bảng/notes/form completion là fill_blank; chọn một đáp án là single_choice; chọn nhiều đáp án là multiple_choice; chọn chữ từ answer bank cho từng số là single_choice với displayMode="dropdown" và choiceBank.
 - Writing: mỗi Task là một phần writing. Đề bài/yêu cầu trả lời là essay question; nếu có biểu đồ, bảng hoặc văn bản nguồn, chép phần tư liệu đọc được vào passageText để hiển thị ở panel trái. Không tạo đáp án đúng cho bài tự luận.
@@ -1120,6 +1226,9 @@ Chỉ dùng question types: single_choice, multiple_choice, fill_blank, essay, m
 - Dạng chọn hai đáp án có hai số/ô riêng: tạo đúng hai câu/ô riêng, giữ câu dẫn chung trong instructions và không lặp danh sách lựa chọn trong từng câu.
 - Dropdown dùng marker chính xác [[select]] tại đúng vị trí; không viết [[select:22]]. Chỉ fill_blank dùng placeholder có số như {22}. Nếu không có marker, dropdown xuất hiện cuối câu.
 - Với nhóm Questions N–M, số answer slot phải đúng M−N+1. Mỗi fill_blank placeholder và mỗi cặp matching tính là một slot.
+- Mô tả answerFormat bằng năm thuộc tính độc lập: responseType (single_select, multi_select, text_entry, matching, unknown), choiceSource (per_question, shared_bank, none, unknown), control (radio, dropdown, checkboxes, text, matching_pairs, unknown), layout (inline, separate_items, diagram, unknown), reusePolicy (allow, unique, not_applicable, unknown).
+- Dropdown không phải responseType riêng: một câu chọn một đáp án từ ngân hàng chung luôn là single_select + shared_bank + dropdown; đoạn văn liền mạch dùng layout=inline, câu tách riêng dùng layout=separate_items. Hai cách trình bày phải giữ nguyên cùng loại trả lời.
+- Câu điền từ là text_entry + none + text; câu chọn nhiều trong một số câu là multi_select + checkboxes; nối cặp thật sự là matching. “May use any letter more than once” đặt reusePolicy=allow; chỉ đặt unique khi hướng dẫn yêu cầu rõ.
 - Không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều câu.
 - Không tự tạo câu hỏi, không suy đoán đáp án. Chỉ điền correctAnswer/answers khi file ghi rõ (kể cả answer key); nếu không, để null/rỗng và ghi reviewNotes hoặc warnings.
 - Mỗi group có title ngắn, instructions nguyên văn, choiceBank nếu có danh sách dùng chung, sourcePage khi phụ thuộc hình, requiresVisualSupport=true khi cần hình/sơ đồ.
@@ -1137,12 +1246,27 @@ Trả về CHỈ JSON:
         "title": "Questions 1–5 hoặc Task 1",
         "instructions": "hướng dẫn chung hoặc null",
         "choiceBank": [{"id":"A","text":"nội dung"}],
+       "answerFormat": {
+         "responseType": "single_select | multi_select | text_entry | matching | unknown",
+         "choiceSource": "per_question | shared_bank | none | unknown",
+         "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+         "layout": "inline | separate_items | diagram | unknown",
+         "reusePolicy": "allow | unique | not_applicable | unknown"
+       },
         "sourcePage": null,
         "requiresVisualSupport": false,
         "questions": [{
           "type": "single_choice | multiple_choice | fill_blank | essay | matching",
           "title": null,
           "content": "nội dung câu hỏi/yêu cầu",
+         "questionNumbers": [1],
+         "answerFormat": {
+           "responseType": "single_select | multi_select | text_entry | matching | unknown",
+           "choiceSource": "per_question | shared_bank | none | unknown",
+           "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+           "layout": "inline | separate_items | diagram | unknown",
+           "reusePolicy": "allow | unique | not_applicable | unknown"
+         },
           "displayMode": "radio | dropdown",
           "dropdownLabelMode": "full | id",
           "options": [],
@@ -1185,6 +1309,13 @@ Chỉ trả JSON object theo cấu trúc:
       "title": "Questions 1–5",
       "instructions": "hướng dẫn nguyên văn hoặc null",
       "choiceBank": [{"id":"A","text":"nội dung"}],
+         "answerFormat": {
+           "responseType": "single_select | multi_select | text_entry | matching | unknown",
+           "choiceSource": "per_question | shared_bank | none | unknown",
+           "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+           "layout": "inline | separate_items | diagram | unknown",
+           "reusePolicy": "allow | unique | not_applicable | unknown"
+         },
       "sourcePage": null,
       "requiresVisualSupport": false,
       "questions": [{
@@ -1192,6 +1323,13 @@ Chỉ trả JSON object theo cấu trúc:
         "title": null,
         "content": "nội dung nguyên văn",
         "questionNumbers": [1],
+           "answerFormat": {
+             "responseType": "single_select | multi_select | text_entry | matching | unknown",
+             "choiceSource": "per_question | shared_bank | none | unknown",
+             "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+             "layout": "inline | separate_items | diagram | unknown",
+             "reusePolicy": "allow | unique | not_applicable | unknown"
+           },
         "displayMode": "radio | dropdown",
         "dropdownLabelMode": "full | id",
         "options": [],

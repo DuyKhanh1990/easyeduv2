@@ -619,6 +619,7 @@ function renderFillBlankInteractive(
   blankCorrectness?: boolean[],
   blankOptions?: unknown,
   questionNumbers: number[] = [],
+  reusePolicy: "allow" | "unique" | "not_applicable" | "unknown" = "unknown",
 ) {
   const parts = content.split(/(\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
   const isBlankToken = (part: string) =>
@@ -681,11 +682,18 @@ function renderFillBlankInteractive(
                   data-testid={`fill-blank-select-${blankIdx}`}
                 >
                   <option value="">Chọn đáp án</option>
-                  {choices.map((choice: any) => (
-                    <option key={choice.id} value={choice.id}>
+                  {choices.map((choice: any) => {
+                    const choiceId = String(choice.id);
+                    const alreadyUsed = reusePolicy === "unique" &&
+                      values.some((selectedValue, selectedIndex) =>
+                        selectedIndex !== blankIdx && String(selectedValue ?? "") === choiceId,
+                      );
+                    return (
+                    <option key={choiceId} value={choiceId} disabled={alreadyUsed}>
                       {choice.id}
                     </option>
-                  ))}
+                    );
+                  })}
                 </select>
               ) : (
                 <input
@@ -855,6 +863,10 @@ function QuestionCard({
   const fillBlankCorrectness = showResult && isSlotFillType(q.type)
     ? getFillBlankCorrectness(q, answer)
     : undefined;
+  const fillBlankReusePolicy = Array.isArray(q.options)
+    ? (q.options as any[]).find((option) => option?.answerFormat?.reusePolicy)
+      ?.answerFormat?.reusePolicy
+    : undefined;
 
   return (
     <div
@@ -908,6 +920,7 @@ function QuestionCard({
                     fillBlankCorrectness,
                     q.options,
                     questionSlotNumbers,
+                    fillBlankReusePolicy,
                   )
                 : displayContent}
             </div>

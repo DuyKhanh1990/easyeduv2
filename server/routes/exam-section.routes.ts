@@ -12,6 +12,10 @@ import {
 import { getExam } from "../storage/exam.storage";
 import { insertExamSectionSchema } from "@shared/schema";
 import { examPreviewCache } from "../cache/exam-preview.cache";
+import {
+  getIELTSQuestionAnswerSlotCount,
+  ieltsAnswerFormatSchema,
+} from "@shared/ielts-import";
 
 const ieltsImportedQuestionSchema = z.object({
   type: z.enum(["single_choice", "multiple_choice", "fill_blank", "dropdown", "essay", "matching"]),
@@ -25,6 +29,8 @@ const ieltsImportedQuestionSchema = z.object({
   difficulty: z.enum(["easy", "medium", "hard"]).nullable().optional(),
   explanation: z.string().max(10_000).nullable().optional(),
   reviewNotes: z.array(z.string().max(1_000)).max(8).optional(),
+  questionNumbers: z.array(z.number().int().positive()).max(100).optional(),
+  answerFormat: ieltsAnswerFormatSchema.optional(),
 });
 
 const ieltsImportSchema = z.object({
@@ -65,18 +71,10 @@ const ieltsImportSchema = z.object({
         const expectedCount = end - start + 1;
         if (expectedCount < 1) return;
 
-        const actualCount = group.questions.reduce((total, question) => {
-          if (question.type === "fill_blank" || question.type === "dropdown" || question.type === "matching") {
-            return total + (Array.isArray(question.options) ? question.options.length : 0);
-          }
-          if (question.type === "multiple_choice" && Array.isArray(question.options)) {
-            const slots = question.options.find((option: any) =>
-              Array.isArray(option?.answerSlotNumbers),
-            )?.answerSlotNumbers;
-            if (Array.isArray(slots) && slots.length > 0) return total + slots.length;
-          }
-          return total + 1;
-        }, 0);
+        const actualCount = group.questions.reduce(
+          (total, question) => total + getIELTSQuestionAnswerSlotCount(question),
+          0,
+        );
         if (actualCount !== expectedCount) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -211,6 +209,8 @@ export function registerExamSectionRoutes(app: Express): void {
               score: question.score,
               difficulty: question.difficulty ?? null,
               explanation: question.explanation ?? null,
+              questionNumbers: question.questionNumbers,
+              answerFormat: question.answerFormat,
             })),
           })),
         })),
