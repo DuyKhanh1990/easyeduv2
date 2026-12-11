@@ -7,12 +7,13 @@ import {
 const skillId = "33333333-3333-4333-8333-333333333333";
 const firstPartId = "44444444-4444-4444-8444-444444444444";
 const secondPartId = "55555555-5555-4555-8555-555555555555";
+const conversionTemplateId = "66666666-6666-4666-8666-666666666666";
 
 function templateInput(parentMaximum?: number) {
   return {
     code: "TEST",
     name: "Bảng điểm kiểm tra",
-    scoreConversionTemplateId: null,
+    scoreConversionTemplateId: conversionTemplateId,
     skills: [{
       id: skillId,
       name: "Reading",
@@ -42,6 +43,20 @@ describe("score-sheet skill raw maximum", () => {
     if (!result.success) {
       expect(result.error.issues.some((issue) =>
         issue.message.includes("không được vượt quá điểm tối đa của kỹ năng"),
+      )).toBe(true);
+    }
+  });
+
+  it("requires a linked international conversion template", () => {
+    const result = scoreSheetTemplateInputSchema.safeParse({
+      ...templateInput(),
+      scoreConversionTemplateId: null,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((issue) =>
+        issue.path.includes("scoreConversionTemplateId"),
       )).toBe(true);
     }
   });

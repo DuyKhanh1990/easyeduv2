@@ -157,7 +157,9 @@ function validateScoreSheetTemplate(
   }
 }
 
-export const scoreSheetTemplateInputSchema = scoreSheetTemplateBaseSchema.superRefine(validateScoreSheetTemplate);
+export const scoreSheetTemplateInputSchema = scoreSheetTemplateBaseSchema.extend({
+  scoreConversionTemplateId: z.string().uuid(),
+}).superRefine(validateScoreSheetTemplate);
 
 export const scoreSheetTemplateSchema = scoreSheetTemplateBaseSchema.extend({
   id: z.string().uuid(),

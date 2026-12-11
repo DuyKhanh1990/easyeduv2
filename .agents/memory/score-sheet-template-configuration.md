@@ -5,7 +5,7 @@ description: Durable rules for conversion-linked and manually authored score-she
 
 Manual score-sheet templates use named skills with stable IDs and no conversion-section link. Removing a conversion link preserves the current skills, parts, and formulas for manual editing. Switching to another conversion source regenerates the skill list and carries part configuration only for sections that match by section ID or normalized name.
 
-The score-sheet template owns its overall scoring rule separately from the conversion template. When an older linked template has no saved overall rule, opening it should initialize from the linked conversion rule; once saved, the score-sheet rule is its own editable copy. Selecting a different conversion source initializes from that source's rule.
+The score-sheet template requires a linked international conversion template. Its overall method and formula are derived from the currently linked conversion configuration and are not independently editable. New or edited attempts use the latest linked rule; previously entered or published attempts keep their saved snapshot. Legacy templates without a conversion link remain readable, but must be linked before they can be saved.
 
 Actual score-entry calculation from these configuration rules is a later phase; do not silently add it to the configuration editor.
 
@@ -15,9 +15,9 @@ The staff view should treat each assigned conversion assessment as another score
 
 Deletion eligibility is based on current class-session assignments resolved through their reusable assessment definitions. The schema cannot prove that a template was assigned in the past if that assignment was later cleared; if policy changes to block any historically used template, add durable assignment history rather than inferring it from snapshots or score attempts.
 
-**Why:** A score sheet may be a standalone structure or use an international conversion table, and the overall formula must remain editable without mutating the shared conversion table. The same reusable definition can be assigned on different dates or shifts, so its deadline must be resolved per session instead of storing one absolute date on the reusable definition.
+**Why:** The user requires every score-sheet template to use an international conversion table and wants its total formula to come from that table rather than be selected separately. The same reusable definition can be assigned on different dates or shifts, so its deadline must be resolved per session instead of storing one absolute date on the reusable definition.
 
-**How to apply:** For deletion or assignment-protection changes, resolve the assigned session's assessment ID to its snapshot/template IDs; do not treat a stale unassigned assessment definition as an active class-session assignment.
+**How to apply:** Resolve the linked conversion configuration for template display and save, and snapshot the rule only into newly entered or explicitly edited attempts. For deletion or assignment-protection changes, resolve the assigned session's assessment ID to its snapshot/template IDs; do not treat a stale unassigned assessment definition as an active class-session assignment.
 
 **Why:** Editing the linked template's deadline or criteria must affect its assigned assessment; using the old snapshot for those fields left the wrong due date and hid configured evaluation inputs. The user also wants new or explicitly edited student scores to use the latest saved score configuration, without changing any other student's completed or published result.
 

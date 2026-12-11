@@ -167,7 +167,42 @@ async function readScoreSheetTemplates(): Promise<ScoreSheetTemplate[]> {
     .where(eq(systemSettings.key, SCORE_SHEET_TEMPLATE_SETTINGS_KEY))
     .limit(1);
   if (!row) return [];
-  return parseScoreSheetTemplates(row.value);
+  const templates = parseScoreSheetTemplates(row.value);
+  const conversionsById = new Map(
+    (await readScoreConversionTemplates()).map((template) => [template.id, template]),
+  );
+  return templates.map((template) => {
+    const conversion = template.scoreConversionTemplateId
+      ? conversionsById.get(template.scoreConversionTemplateId)
+      : undefined;
+    return conversion
+      ? {
+          ...template,
+          overallRule: {
+            method: conversion.overallRule.method,
+            formula: conversion.overallRule.formula,
+          },
+        }
+      : template;
+  });
+}
+
+function inheritScoreSheetOverallRule(
+  input: ScoreSheetTemplateInput,
+  conversionTemplates: ScoreConversionTemplate[],
+): ScoreSheetTemplateInput {
+  const conversion = conversionTemplates.find(
+    (template) => template.id === input.scoreConversionTemplateId,
+  );
+  return conversion
+    ? {
+        ...input,
+        overallRule: {
+          method: conversion.overallRule.method,
+          formula: conversion.overallRule.formula,
+        },
+      }
+    : input;
 }
 
 async function mutateScoreSheetTemplates(
@@ -3739,8 +3774,12 @@ export function registerConfigRoutes(app: Express): void {
         return res.status(403).json({ message: "Bạn không có quyền tạo bảng điểm mẫu." });
       }
       const parsed = scoreSheetTemplateInputSchema.parse(req.body);
-      const input = { ...parsed, code: parsed.code.trim().toUpperCase() };
-      validateScoreSheetTemplateConversion(input, await readScoreConversionTemplates());
+      const conversionTemplates = await readScoreConversionTemplates();
+      validateScoreSheetTemplateConversion(parsed, conversionTemplates);
+      const input = inheritScoreSheetOverallRule(
+        { ...parsed, code: parsed.code.trim().toUpperCase() },
+        conversionTemplates,
+      );
       const now = new Date().toISOString();
       const template = scoreSheetTemplateSchema.parse({
         ...input,
@@ -3779,8 +3818,11 @@ export function registerConfigRoutes(app: Express): void {
         return res.status(403).json({ message: "Bạn không có quyền chỉnh sửa bảng điểm mẫu." });
       }
       const parsed = scoreSheetTemplateInputSchema.parse(req.body);
-      const input = { ...parsed, code: parsed.code.trim().toUpperCase() };
       const conversionTemplates = await readScoreConversionTemplates();
+      const input = inheritScoreSheetOverallRule(
+        { ...parsed, code: parsed.code.trim().toUpperCase() },
+        conversionTemplates,
+      );
       const updated = await mutateScoreSheetTemplates(async (templates, tx) => {
         const index = templates.findIndex((template) => template.id === req.params.id);
         if (index < 0) return { templates, result: null };

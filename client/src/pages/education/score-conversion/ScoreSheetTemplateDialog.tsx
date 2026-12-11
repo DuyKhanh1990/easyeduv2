@@ -14,7 +14,6 @@ import {
   DEFAULT_SCORE_SHEET_SKILL_COLOR,
   SCORE_SHEET_SKILL_COLORS,
 } from "@shared/score-sheet-template";
-import { validateScoreConversionFormula } from "@shared/score-conversion-formula";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -62,6 +61,9 @@ type Skill = ScoreSheetTemplateInput["skills"][number];
 type PartFormula = ScoreSheetTemplateInput["skills"][number]["partFormula"];
 type OverallRule = NonNullable<ScoreSheetTemplateInput["overallRule"]>;
 type PassThreshold = NonNullable<ScoreSheetTemplateInput["passThreshold"]>;
+type ScoreSheetTemplateDraft = Omit<ScoreSheetTemplateInput, "scoreConversionTemplateId"> & {
+  scoreConversionTemplateId: string | null;
+};
 type EvaluationSubCriterion = {
   id: string;
   name: string;
@@ -120,7 +122,7 @@ type ScoreSheetTemplateDialogProps = {
   onSave: (draft: ScoreSheetTemplateInput) => Promise<void>;
 };
 
-function emptyDraft(): ScoreSheetTemplateInput {
+function emptyDraft(): ScoreSheetTemplateDraft {
   return {
     code: "",
     name: "",
@@ -149,7 +151,7 @@ export function ScoreSheetTemplateDialog({
   onOpenChange,
   onSave,
 }: ScoreSheetTemplateDialogProps) {
-  const [draft, setDraft] = useState<ScoreSheetTemplateInput>(emptyDraft);
+  const [draft, setDraft] = useState<ScoreSheetTemplateDraft>(emptyDraft);
   const [formError, setFormError] = useState("");
   const [conversionSelectorOpen, setConversionSelectorOpen] = useState(false);
   const [pendingConversionTemplateId, setPendingConversionTemplateId] = useState<string | null | undefined>();
@@ -174,10 +176,10 @@ export function ScoreSheetTemplateDialog({
           code: sourceTemplate.code,
           name: sourceTemplate.name,
           scoreConversionTemplateId: sourceTemplate.scoreConversionTemplateId,
-          overallRule: sourceTemplate.overallRule
-            ? { ...sourceTemplate.overallRule }
-            : linkedConversion
-              ? { method: linkedConversion.overallRule.method, formula: linkedConversion.overallRule.formula }
+          overallRule: linkedConversion
+            ? { method: linkedConversion.overallRule.method, formula: linkedConversion.overallRule.formula }
+            : sourceTemplate.overallRule
+              ? { ...sourceTemplate.overallRule }
               : DEFAULT_OVERALL_RULE,
           skills: sourceTemplate.skills.map((skill, skillIndex) => {
             const conversionSection = linkedConversion?.sections.find(
@@ -255,7 +257,7 @@ export function ScoreSheetTemplateDialog({
   };
 
   const handleConversionChange = (value: string) => {
-    const conversionTemplateId = value === "none" ? null : value;
+    const conversionTemplateId = value;
     if (conversionTemplateId === draft.scoreConversionTemplateId) return;
     if (draft.skills.length > 0) {
       setPendingConversionTemplateId(conversionTemplateId);
@@ -352,6 +354,9 @@ export function ScoreSheetTemplateDialog({
   };
 
   const overallRule = draft.overallRule ?? DEFAULT_OVERALL_RULE;
+  const linkedOverallRule = selectedConversion
+    ? { method: selectedConversion.overallRule.method, formula: selectedConversion.overallRule.formula }
+    : overallRule;
   const deadlineOffsetMinutes = draft.scoreDeadlineOffsetMinutes ?? 0;
   const deadlineDays = Math.floor(deadlineOffsetMinutes / (24 * 60));
   const deadlineHours = Math.floor((deadlineOffsetMinutes % (24 * 60)) / 60);
@@ -369,28 +374,6 @@ export function ScoreSheetTemplateDialog({
       };
     });
   };
-  const updateOverallRule = (update: Partial<OverallRule>) => {
-    setDraft((current) => ({
-      ...current,
-      overallRule: { ...(current.overallRule ?? DEFAULT_OVERALL_RULE), ...update },
-    }));
-  };
-
-  const setOverallRuleMethod = (value: string) => {
-    const method = value as OverallRule["method"];
-    if (method === "custom" && !overallRule.formula.trim()) {
-      updateOverallRule({ method, formula: "=" });
-      return;
-    }
-    updateOverallRule({ method });
-  };
-
-  const appendSkillVariable = (skillName: string) => {
-    updateOverallRule({
-      formula: appendFormulaVariable(overallRule.formula, skillName),
-    });
-  };
-
   const visibleSkills = selectedConversion
     ? selectedConversion.sections.map((section, index) => {
         const savedSkill = draft.skills.find((skill) => skill.sectionId === section.id);
@@ -417,14 +400,14 @@ export function ScoreSheetTemplateDialog({
     skill.parts.reduce((total, part) => total + part.rawMaxScore, 0) > skill.rawMaxScore + 1e-9
     || (!!skill.conversionSection && skill.rawMaxScore > skill.conversionSection.rawMaxScore + 1e-9),
   );
-  const overallFormulaError = overallRule.method === "custom" && visibleSkills.length > 0
-    ? validateScoreConversionFormula(overallRule.formula, visibleSkills.map((skill) => skill.name))
-    : null;
-
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (readOnly) return;
     setFormError("");
+    if (!selectedConversion) {
+      setFormError("Vui lòng chọn bảng quy đổi quốc tế.");
+      return;
+    }
     const gradeBands = draft.gradeBands ?? [];
     if (gradeBands.some((band) => !band.label.trim())) {
       setFormError("Vui lòng nhập tên cho từng ngưỡng xếp loại.");
@@ -470,8 +453,9 @@ export function ScoreSheetTemplateDialog({
         ...draft,
         code: draft.code.trim().toUpperCase(),
         name: draft.name.trim(),
+        scoreConversionTemplateId: selectedConversion.id,
         skills,
-        overallRule,
+        overallRule: linkedOverallRule,
         gradeBands,
         passThreshold,
       });
@@ -497,7 +481,7 @@ export function ScoreSheetTemplateDialog({
             <DialogDescription>
               {readOnly
                 ? "Thông tin bảng điểm đã lưu ở chế độ chỉ xem."
-                : "Tạo cấu trúc bảng điểm và tùy chọn liên kết với một bảng quy đổi quốc tế."}
+                : "Tạo cấu trúc bảng điểm và liên kết bắt buộc với một bảng quy đổi quốc tế."}
             </DialogDescription>
           </DialogHeader>
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit}>
@@ -528,7 +512,7 @@ export function ScoreSheetTemplateDialog({
                 />
               </div>
               <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="score-sheet-template-conversion">Bảng quy đổi quốc tế (không bắt buộc)</Label>
+                <Label htmlFor="score-sheet-template-conversion">Bảng quy đổi quốc tế</Label>
                 <Popover open={conversionSelectorOpen} onOpenChange={setConversionSelectorOpen}>
                   <PopoverTrigger asChild>
                     <Button
@@ -541,7 +525,7 @@ export function ScoreSheetTemplateDialog({
                       className="w-full justify-between font-normal"
                     >
                       <span className={draft.scoreConversionTemplateId ? "" : "text-muted-foreground"}>
-                        {selectedConversion?.typeName ?? "Không áp dụng"}
+                        {selectedConversion?.typeName ?? "Chọn bảng quy đổi quốc tế"}
                       </span>
                       <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                     </Button>
@@ -555,18 +539,6 @@ export function ScoreSheetTemplateDialog({
                       <CommandList className="max-h-72">
                         <CommandEmpty>Không tìm thấy bảng quy đổi.</CommandEmpty>
                         <CommandGroup>
-                          <CommandItem
-                            value="Không áp dụng"
-                            onSelect={() => {
-                              handleConversionChange("none");
-                              setConversionSelectorOpen(false);
-                            }}
-                          >
-                            <Check
-                              className={`h-4 w-4 ${draft.scoreConversionTemplateId ? "opacity-0" : "opacity-100"}`}
-                            />
-                            Không áp dụng
-                          </CommandItem>
                           {conversionTemplates.map((conversion) => {
                             const coverageIssues = getRawScoreCoverageIssues(conversion);
                             const isConfigured = coverageIssues.length === 0;
@@ -615,56 +587,29 @@ export function ScoreSheetTemplateDialog({
               </div>
 
               <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="score-sheet-template-overall-method">Công thức tính điểm Tổng</Label>
-                <Select value={overallRule.method} onValueChange={setOverallRuleMethod}>
-                  <SelectTrigger id="score-sheet-template-overall-method">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="average">Trung bình các phần thi</SelectItem>
-                    <SelectItem value="sum">Cộng điểm các phần thi</SelectItem>
-                    <SelectItem value="custom">Tùy chỉnh công thức</SelectItem>
-                  </SelectContent>
-                </Select>
-                {overallRule.method === "custom" && (
-                  <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-                    <Label htmlFor="score-sheet-template-overall-formula">Công thức tùy chỉnh</Label>
-                    <Input
-                      id="score-sheet-template-overall-formula"
-                      value={overallRule.formula}
-                      onChange={(event) => updateOverallRule({ formula: event.target.value })}
-                      placeholder={`=[${visibleSkills[0]?.name ?? "Kỹ năng 1"}] + [${visibleSkills[1]?.name ?? visibleSkills[0]?.name ?? "Kỹ năng 2"}]`}
-                      maxLength={1000}
-                    />
-                    {visibleSkills.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted-foreground">Biến có sẵn:</span>
-                        {visibleSkills.filter((skill) => skill.name.trim()).map((skill) => (
-                          <Button
-                            key={skill.id}
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => appendSkillVariable(skill.name)}
-                          >
-                            {skill.name}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      Dùng tên kỹ năng trong dấu ngoặc vuông; hỗ trợ +, -, *, /, ngoặc và %.
+                <Label>Công thức tính điểm Tổng</Label>
+                <div
+                  id="score-sheet-template-overall-method"
+                  className="space-y-1.5 rounded-md border bg-muted/30 px-3 py-2.5"
+                  aria-readonly="true"
+                  data-testid="score-sheet-template-overall-rule"
+                >
+                  <p className="text-sm font-medium">
+                    {linkedOverallRule.method === "average"
+                      ? "Trung bình các phần thi"
+                      : linkedOverallRule.method === "sum"
+                        ? "Cộng điểm các phần thi"
+                        : "Tùy chỉnh công thức"}
+                  </p>
+                  {linkedOverallRule.method === "custom" && (
+                    <p className="break-all font-mono text-xs text-muted-foreground">
+                      {linkedOverallRule.formula || "Chưa có công thức"}
                     </p>
-                    {overallRule.formula.trim() && visibleSkills.length > 0 && (
-                      <p
-                        className={`text-xs ${overallFormulaError ? "text-destructive" : "text-muted-foreground"}`}
-                        role="status"
-                      >
-                        {overallFormulaError ?? "Công thức hợp lệ."}
-                      </p>
-                    )}
-                  </div>
-                )}
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Tự động lấy từ cấu hình của bảng quy đổi quốc tế đã chọn.
+                </p>
               </div>
             </section>
 
