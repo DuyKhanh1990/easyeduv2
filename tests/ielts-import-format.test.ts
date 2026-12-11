@@ -105,4 +105,27 @@ describe("IELTS canonical answer format", () => {
       choiceSource: "unknown",
     });
   });
+
+  it("maps independent single-choice options to radio and shared banks to dropdown", () => {
+    expect(inferIELTSAnswerFormat({
+      type: "single_choice",
+      content: "Which answer is correct?",
+      displayMode: "radio",
+      options: [{ id: "A", text: "First" }, { id: "B", text: "Second" }],
+    })).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "per_question",
+      control: "radio",
+    });
+    expect(inferIELTSAnswerFormat({
+      type: "single_choice",
+      content: "Which paragraph?",
+      displayMode: "dropdown",
+      options: [{ id: "A", text: "Paragraph A" }, { id: "B", text: "Paragraph B" }],
+    }, true)).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "shared_bank",
+      control: "dropdown",
+    });
+  });
 });

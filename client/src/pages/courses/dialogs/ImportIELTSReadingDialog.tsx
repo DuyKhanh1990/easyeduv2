@@ -101,6 +101,9 @@ function getAnswerFormatLabel(format: IELTSAnswerFormat) {
   if (format.responseType === "single_select" && format.control === "dropdown") {
     return `${responseLabel} · Dropdown`;
   }
+  if (format.responseType === "single_select" && format.control === "radio") {
+    return `${responseLabel} · Nút chọn`;
+  }
   if (format.responseType === "multi_select") return `${responseLabel} · Checkbox`;
   return responseLabel;
 }
@@ -1640,40 +1643,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 </div>
 
-                                {question.type === "single_choice" && question.exclusiveChoiceSetId ? (
+                                {question.type === "single_choice" && question.exclusiveChoiceSetId && (
                                   <p className="text-xs text-muted-foreground">
                                     Kiểu trả lời: Dropdown — hai ô trong cặp không được chọn trùng chữ cái.
                                   </p>
-                                ) : question.type === "single_choice" &&
-                                  answerFormat.choiceSource !== "shared_bank" && (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Label className="text-xs">Hiển thị đáp án:</Label>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant={(question.displayMode ?? "radio") === "radio" ? "default" : "outline"}
-                                      onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
-                                        displayMode: "radio",
-                                        answerFormat: { ...answerFormat, control: "radio" },
-                                      })}
-                                    >
-                                      Nút chọn
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant={question.displayMode === "dropdown" ? "default" : "outline"}
-                                      onClick={() => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
-                                        displayMode: "dropdown",
-                                        dropdownLabelMode: group.choiceBank?.length ? "id" : "full",
-                                        answerFormat: { ...answerFormat, control: "dropdown" },
-                                      })}
-                                    >
-                                      Dropdown
-                                    </Button>
-                                  </div>
                                 )}
-
                                 {question.exclusiveChoiceSetId ? (
                                   <div className="rounded-md border bg-background px-3 py-2 text-sm leading-6">
                                     Ô trả lời câu {questionNumberLabel} — chọn một mã từ danh sách đáp án chung.

@@ -37,6 +37,11 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { range: "27-32", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
       { range: "33-40", family: "text_completion", responseMode: "text_entry", layout: "independent_items" },
     ]);
+    expect(result.find(({ start }) => start === 14)?.answerFormat).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "per_question",
+      control: "radio",
+    });
     expect(extractIELTSReadingLetterBank(sourceText, 20, 24)).toEqual([
       { id: "A", text: "option one" },
       { id: "B", text: "option two" },
@@ -97,6 +102,22 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       control: "dropdown",
       layout: "separate_items",
       reusePolicy: "allow",
+    });
+  });
+
+  it("uses radio controls for per-question answer choices", () => {
+    const sourceText = [
+      "Questions 1-2 Choose the correct answer for each question.",
+      "1. Which statement is correct? A. First answer B. Second answer C. Third answer",
+      "2. Which statement is correct? A. First answer B. Second answer C. Third answer",
+    ].join("\n");
+
+    expect(classifyIELTSReadingQuestionRanges(sourceText)[0].answerFormat).toEqual({
+      responseType: "single_select",
+      choiceSource: "per_question",
+      control: "radio",
+      layout: "separate_items",
+      reusePolicy: "not_applicable",
     });
   });
 

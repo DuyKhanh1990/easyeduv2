@@ -216,6 +216,18 @@ function findNumberedQuestionSeriesStart(
   return findNumberedQuestionSeries(text, start, end)?.[0]?.start ?? -1;
 }
 
+function hasRepeatedPerQuestionChoiceSets(text: string, start: number, end: number): boolean {
+  const markers = findNumberedQuestionSeries(text, start, end);
+  if (!markers || markers.length < 2) return false;
+
+  return markers.every((marker, index) => {
+    const nextStart = markers[index + 1]?.start ?? text.length;
+    const questionBlock = text.slice(marker.contentStart, nextStart);
+    const optionLabels = [...questionBlock.matchAll(/(?:^|\s)[A-K][.)]\s+\S+/g)];
+    return optionLabels.length >= 2;
+  });
+}
+
 type IELTSReadingQuestionClassificationBase = Omit<
   IELTSReadingQuestionClassification,
   "answerFormat"
@@ -234,13 +246,15 @@ function classifyQuestionRange(
     /any letter more than once/i.test(text);
   const hasRomanHeadingBank = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(text) &&
     /(?:^|\s)(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)(?:[.)]\s*|\s+)(?=[A-Z])/.test(text);
-  const hasSharedBank = hasLetterBank || hasRomanHeadingBank;
-  const hasMatchInstruction =
+  const hasPerQuestionChoiceSets = hasRepeatedPerQuestionChoiceSets(text, start, end);
+  const hasSharedBank = (hasLetterBank || hasRomanHeadingBank) && !hasPerQuestionChoiceSets;
+  const hasMatchInstruction = !hasPerQuestionChoiceSets && (
     /\bmatch(?:ing)?\b/i.test(text) ||
     /\bwhich\s+(?:paragraph|university|person|researcher|research result|statement)\b/i.test(text) ||
     /\bchoose\s+the\s+correct\s+heading\b/i.test(text) ||
     /\bbelongs?\s+to\s+(?:the\s+)?(?:visitor\s+)?categor(?:y|ies)\b/i.test(text) ||
-    /\bcorrect\s+ending\b/i.test(text);
+    /\bcorrect\s+ending\b/i.test(text)
+  );
   const hasSingleSelectBankInstruction =
     hasMatchInstruction ||
     /choose\s+(?:(?:the\s+)?(?:correct\s+)?(?:letter|heading)|(?:two|2)\s+(?:correct\s+)?letters?)\b[\s\S]{0,160}\b(?:from|list|below|A\s*[-–—]\s*[B-K])\b/i.test(text) ||
@@ -361,7 +375,11 @@ function getCanonicalAnswerFormat(
       : responseType === "multi_select"
         ? "checkboxes"
         : responseType === "single_select"
-          ? "dropdown"
+          ? choiceSource === "shared_bank"
+            ? "dropdown"
+            : choiceSource === "per_question"
+              ? "radio"
+              : "unknown"
           : "unknown";
   const normalizedLayout: IELTSAnswerFormat["layout"] =
     layout === "continuous_text"
