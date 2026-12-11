@@ -12,6 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { IELTS_IMPORT_SKILLS, type IELTSImportSkill } from "@shared/ielts-import";
+import {
+  AnswerKeyMultipleChoice,
+  AnswerKeySelect,
+  AnswerKeyTextInput,
+  type IELTSAnswerChoice,
+} from "./IELTSAnswerKeyControls";
 
 if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
   pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
@@ -141,20 +147,15 @@ function SharedBankSummary({
     const blankId = String(blank.id);
     renderedIds.add(blankId);
     return (
-      <select
+      <AnswerKeySelect
         key={`slot-${blankId}-${index}`}
+        label={`Đáp án đúng câu ${blankId}`}
+        inline
+        placeholder={`Câu ${blankId} · chọn đáp án`}
         value={(blank?.answers ?? [])[0] ?? ""}
-        onChange={(event) => onSelect(blankId, event.target.value)}
-        aria-label={`Đáp án đúng câu ${blankId}`}
-        className="mx-1 inline-flex h-8 max-w-[min(18rem,42vw)] align-baseline rounded-md border border-blue-300 bg-white px-2 text-sm font-medium text-blue-800 shadow-sm"
-      >
-        <option value="">Câu {blankId} · chọn đáp án</option>
-        {choiceBank.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.id} — {choice.text}
-          </option>
-        ))}
-      </select>
+        choices={choiceBank}
+        onChange={(answerId) => onSelect(blankId, answerId)}
+      />
     );
   });
   const missingOptions = options.filter((option) => !renderedIds.has(String(option?.id)));
@@ -165,20 +166,15 @@ function SharedBankSummary({
       {missingOptions.length > 0 && (
         <span className="ml-2 inline-flex flex-wrap gap-2">
           {missingOptions.map((blank) => (
-            <select
+            <AnswerKeySelect
               key={`fallback-slot-${blank.id}`}
+              label={`Đáp án đúng câu ${blank.id}`}
+              placeholder={`Câu ${blank.id} · chọn đáp án`}
+              inline
               value={(blank.answers ?? [])[0] ?? ""}
-              onChange={(event) => onSelect(String(blank.id), event.target.value)}
-              aria-label={`Đáp án đúng câu ${blank.id}`}
-              className="h-8 max-w-[min(18rem,42vw)] rounded-md border border-blue-300 bg-white px-2 text-sm font-medium text-blue-800 shadow-sm"
-            >
-              <option value="">Câu {blank.id} · chọn đáp án</option>
-              {choiceBank.map((choice) => (
-                <option key={choice.id} value={choice.id}>
-                  {choice.id} — {choice.text}
-                </option>
-              ))}
-            </select>
+              choices={choiceBank}
+              onChange={(answerId) => onSelect(String(blank.id), answerId)}
+            />
           ))}
         </span>
       )}
@@ -1518,6 +1514,15 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 Array.isArray(question.options)
                                 ? Number(question.options.find((option: any) => Number(option?.requiredSelectionCount) > 0)?.requiredSelectionCount ?? 0)
                                 : 0;
+                              const isMultipleChoice = question.type === "multiple_choice";
+                              const answerChoices: IELTSAnswerChoice[] = group.choiceBank?.length
+                                ? group.choiceBank
+                                : (Array.isArray(question.options) ? question.options : [])
+                                    .map((option: any) => ({
+                                      id: String(option?.id ?? ""),
+                                      text: String(option?.text ?? option?.id ?? ""),
+                                    }))
+                                    .filter((choice: IELTSAnswerChoice) => choice.id);
                               const savedCorrectAnswers = (question.correctAnswer ?? "")
                                 .split(",").map((answer) => answer.trim()).filter(Boolean);
                               const draftCorrectAnswers = Array.isArray(question.options)
@@ -1672,39 +1677,47 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
                                   <div key={blankIndex} className="flex items-center gap-2">
                                     <Badge variant="secondary" className="w-8 justify-center">{blank.id}</Badge>
-                                    {hasSharedBankBlanks ? (
-                                      <select
-                                        value={(blank.answers ?? [])[0] ?? ""}
-                                        onChange={(event) => {
-                                          const options = [...question.options];
-                                          options[blankIndex] = {
-                                            ...blank,
-                                            answers: event.target.value ? [event.target.value] : [],
-                                          };
-                                          updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
-                                        }}
-                                        className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                        aria-label={`Đáp án đúng câu ${blank.id}`}
-                                      >
-                                        <option value="">Chọn mã đáp án đúng</option>
-                                        {(group.choiceBank ?? []).map((choice) => (
-                                          <option key={choice.id} value={choice.id}>
-                                            {choice.id} — {choice.text}
-                                          </option>
-                                        ))}
-                                      </select>
+                                    {question.type === "dropdown" ? (
+                                      <div className="min-w-0 flex-1">
+                                        <AnswerKeySelect
+                                          label={`Đáp án đúng câu ${blank.id}`}
+                                          value={(blank.answers ?? [])[0] ?? ""}
+                                          choices={
+                                            Array.isArray(blank.choices)
+                                              ? blank.choices
+                                              : group.choiceBank ?? []
+                                          }
+                                          disabled={
+                                            !Array.isArray(blank.choices) &&
+                                            !(group.choiceBank?.length)
+                                          }
+                                          onChange={(answer) => {
+                                            const options = [...question.options];
+                                            options[blankIndex] = {
+                                              ...blank,
+                                              answers: answer ? [answer] : [],
+                                            };
+                                            updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                          }}
+                                        />
+                                        {!Array.isArray(blank.choices) && !group.choiceBank?.length && (
+                                          <p className="mt-1 text-xs text-amber-800">
+                                            Thiếu danh sách lựa chọn cho dropdown này.
+                                          </p>
+                                        )}
+                                      </div>
                                     ) : (
-                                      <Input
+                                      <AnswerKeyTextInput
+                                        label={`Đáp án đúng câu ${blank.id}`}
                                         value={(blank.answers ?? []).join(" | ")}
-                                        onChange={(event) => {
+                                        onChange={(value) => {
                                           const options = [...question.options];
                                           options[blankIndex] = {
                                             ...blank,
-                                            answers: event.target.value.split("|").map((answer: string) => answer.trim()).filter(Boolean),
+                                            answers: value.split("|").map((answer: string) => answer.trim()).filter(Boolean),
                                           };
                                           updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
                                         }}
-                                        placeholder="Đáp án được chấp nhận, dùng | để phân cách"
                                       />
                                     )}
                                   </div>
@@ -1735,67 +1748,53 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
                                 {hasSharedBankSingleChoice ? (
                                   <div className="space-y-1">
-                                    <Label className="text-xs">Đáp án đúng câu {questionNumberLabel}</Label>
-                                    <select
+                                    <AnswerKeySelect
+                                      label={`Đáp án đúng câu ${questionNumberLabel}`}
                                       value={question.correctAnswer ?? ""}
-                                      onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
-                                        correctAnswer: event.target.value || null,
+                                      choices={group.choiceBank ?? []}
+                                      disabledChoiceIds={siblingSelectedAnswers}
+                                      onChange={(answer) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                        correctAnswer: answer || null,
                                       })}
-                                      aria-label={`Đáp án đúng câu ${questionNumberLabel}`}
-                                      className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                                    >
-                                      <option value="">Chọn đáp án đúng</option>
-                                      {(group.choiceBank ?? []).map((choice) => (
-                                        <option
-                                          key={choice.id}
-                                          value={choice.id}
-                                          disabled={siblingSelectedAnswers.includes(choice.id.toUpperCase())}
-                                        >
-                                          {choice.id} — {choice.text}
-                                        </option>
-                                      ))}
-                                    </select>
+                                    />
                                   </div>
-                                ) : requiredSelectionCount > 1 ? (
-                                  <div className="space-y-2">
-                                    <Label className="text-xs">Đáp án đúng — chọn đúng {requiredSelectionCount} lựa chọn</Label>
-                                    {(question.options ?? []).map((option: any) => {
-                                      const selected = selectedCorrectAnswers.includes(String(option.id));
-                                      return (
-                                        <label key={option.id} className="flex items-center gap-2 rounded border px-2 py-1.5 text-sm">
-                                          <input
-                                            type="checkbox"
-                                            checked={selected}
-                                            disabled={!selected && selectedCorrectAnswers.length >= requiredSelectionCount}
-                                            onChange={() => {
-                                              const next = selected
-                                                ? selectedCorrectAnswers.filter((answer) => answer !== String(option.id))
-                                                : [...selectedCorrectAnswers, String(option.id)];
-                                              updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
-                                                correctAnswer: next.length === requiredSelectionCount ? next.join(",") : null,
-                                                options: question.options.map((currentOption: any) => ({
-                                                  ...currentOption,
-                                                  answerKeySelected: next.includes(String(currentOption.id)),
-                                                })),
-                                              });
-                                            }}
-                                          />
-                                          <span className="font-medium">{option.id}.</span>
-                                          <span>{option.text}</span>
-                                        </label>
-                                      );
+                                ) : isMultipleChoice ? (
+                                  <AnswerKeyMultipleChoice
+                                    choices={answerChoices}
+                                    selected={selectedCorrectAnswers}
+                                    requiredCount={requiredSelectionCount}
+                                    onChange={(next) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                      correctAnswer: requiredSelectionCount === 0 || next.length === requiredSelectionCount
+                                        ? next.join(",") || null
+                                        : null,
+                                      options: question.options.map((currentOption: any) => ({
+                                        ...currentOption,
+                                        answerKeySelected: next.includes(String(currentOption.id)),
+                                      })),
                                     })}
-                                  </div>
+                                  />
                                 ) : question.type !== "essay" && question.type !== "fill_blank" && question.type !== "dropdown" && (
                                   <div className="space-y-1">
-                                    <Label className="text-xs">Đáp án đúng (để trống nếu tài liệu không có)</Label>
-                                    <Input
-                                      value={question.correctAnswer ?? ""}
-                                      onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
-                                        correctAnswer: event.target.value || null,
-                                      })}
-                                      placeholder="Rà soát hoặc nhập đáp án"
-                                    />
+                                    {answerChoices.length > 0 ? (
+                                      <AnswerKeySelect
+                                        label={`Đáp án đúng câu ${questionNumberLabel}`}
+                                        value={question.correctAnswer ?? ""}
+                                        choices={answerChoices}
+                                        disabledChoiceIds={siblingSelectedAnswers}
+                                        onChange={(answer) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                          correctAnswer: answer || null,
+                                        })}
+                                      />
+                                    ) : (
+                                      <AnswerKeyTextInput
+                                        label={`Đáp án đúng câu ${questionNumberLabel}`}
+                                        value={question.correctAnswer ?? ""}
+                                        onChange={(answer) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                          correctAnswer: answer || null,
+                                        })}
+                                        placeholder="Nhập đáp án đúng"
+                                      />
+                                    )}
                                   </div>
                                 )}
 

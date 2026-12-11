@@ -1,6 +1,7 @@
 import { db, eq, sql, desc, inArray } from "./base";
 import { examSubmissions, examSectionQuestions, examSections, questions } from "./base";
 import type { ExamSubmission, InsertExamSubmission } from "@shared/schema";
+import { scoreExclusiveChoiceSlots } from "@shared/exclusive-choice-scoring";
 
 export type SubmitterInfo = {
   name: string | null;
@@ -167,11 +168,32 @@ export async function computeExamScore(
     let partEarned = 0;
     let partCorrect = 0;
     let partTotal = 0;
-    const exclusiveChoiceSelections = new Map<string, Set<string>>();
+    const exclusiveChoiceCorrectness = new Map<string, boolean>();
+    const exclusiveChoiceSlotsBySet = new Map<string, Array<{
+      sqId: string;
+      selectedAnswer: string;
+      acceptedAnswers: string[];
+    }>>();
+    for (const { sqId, q } of sqs) {
+      const setId = getExclusiveChoiceSetId(q.options);
+      if (!setId) continue;
+      const slots = exclusiveChoiceSlotsBySet.get(setId) ?? [];
+      slots.push({
+        sqId,
+        selectedAnswer: String(answers[sqId] ?? ""),
+        acceptedAnswers: parseMultipleChoiceAnswers(q.correctAnswer),
+      });
+      exclusiveChoiceSlotsBySet.set(setId, slots);
+    }
+    for (const slots of exclusiveChoiceSlotsBySet.values()) {
+      const correctness = scoreExclusiveChoiceSlots(slots);
+      slots.forEach((slot, index) => exclusiveChoiceCorrectness.set(slot.sqId, correctness[index]));
+    }
 
     for (const { sqId, q } of sqs) {
       const scoreVal = parseFloat(String(q.score)) || 0;
-      partTotal += q.type === "fill_blank" && Array.isArray(q.options) && q.options.length > 0
+      partTotal += (q.type === "fill_blank" || q.type === "dropdown") &&
+        Array.isArray(q.options) && q.options.length > 0
         ? q.options.length
         : 1;
       const a = answers[sqId];
@@ -180,15 +202,10 @@ export async function computeExamScore(
       if (q.type === "single_choice") {
         const exclusiveChoiceSetId = getExclusiveChoiceSetId(q.options);
         if (exclusiveChoiceSetId) {
-          const selected = String(a).trim().toUpperCase();
-          const accepted = parseMultipleChoiceAnswers(q.correctAnswer);
-          const usedAnswers = exclusiveChoiceSelections.get(exclusiveChoiceSetId) ?? new Set<string>();
-          if (selected && accepted.includes(selected) && !usedAnswers.has(selected)) {
+          if (exclusiveChoiceCorrectness.get(sqId)) {
             partEarned += scoreVal;
             partCorrect++;
           }
-          if (selected) usedAnswers.add(selected);
-          exclusiveChoiceSelections.set(exclusiveChoiceSetId, usedAnswers);
         } else if (a === q.correctAnswer) {
           partEarned += scoreVal;
           partCorrect++;
@@ -199,7 +216,7 @@ export async function computeExamScore(
         if (correct.length > 0 && correct.length === given.length && correct.every(c => given.includes(c))) {
           partEarned += scoreVal; partCorrect++;
         }
-      } else if (q.type === "fill_blank") {
+      } else if (q.type === "fill_blank" || q.type === "dropdown") {
         const earned = calcFillBlankEarned(q, a);
         partEarned += earned;
         partCorrect += getFillBlankCorrectCount(q, a);

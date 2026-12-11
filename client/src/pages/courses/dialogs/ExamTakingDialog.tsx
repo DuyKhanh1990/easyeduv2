@@ -13,7 +13,7 @@ import {
   Clock, CheckCircle2, AlertCircle, Send, Loader2, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { isExclusiveChoiceSlotCorrect } from "@/lib/exclusive-choice-scoring";
+import { isExclusiveChoiceSlotCorrect } from "@shared/exclusive-choice-scoring";
 import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
 import type { Exam, ExamSection, ExamQuestionGroup, Question, ExamSubmission } from "@shared/schema";
 

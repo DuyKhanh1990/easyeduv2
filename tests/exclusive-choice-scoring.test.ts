@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isExclusiveChoiceSlotCorrect } from "../client/src/lib/exclusive-choice-scoring";
+import {
+  isExclusiveChoiceSlotCorrect,
+  scoreExclusiveChoiceSlots,
+} from "../shared/exclusive-choice-scoring";
 
 describe("isExclusiveChoiceSlotCorrect", () => {
   const accepted = ["B", "D"];
@@ -15,5 +18,25 @@ describe("isExclusiveChoiceSlotCorrect", () => {
 
   it("rejects a choice outside the answer key", () => {
     expect(isExclusiveChoiceSlotCorrect("C", accepted, ["B"])).toBe(false);
+  });
+
+  it("scores two separate answer slots in either order", () => {
+    const answerKey = [
+      { selectedAnswer: "B", acceptedAnswers: ["B"] },
+      { selectedAnswer: "D", acceptedAnswers: ["D"] },
+    ];
+    const reverseOrder = [
+      { selectedAnswer: "D", acceptedAnswers: ["B"] },
+      { selectedAnswer: "B", acceptedAnswers: ["D"] },
+    ];
+    expect(scoreExclusiveChoiceSlots(answerKey)).toEqual([true, true]);
+    expect(scoreExclusiveChoiceSlots(reverseOrder)).toEqual([true, true]);
+  });
+
+  it("does not award the same letter twice across separate slots", () => {
+    expect(scoreExclusiveChoiceSlots([
+      { selectedAnswer: "B", acceptedAnswers: ["B"] },
+      { selectedAnswer: "B", acceptedAnswers: ["D"] },
+    ])).toEqual([true, false]);
   });
 });
