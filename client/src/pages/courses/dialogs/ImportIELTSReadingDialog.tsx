@@ -194,6 +194,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
   const [questionCount, setQuestionCount] = useState(0);
+  const [sourceQuestionNumbers, setSourceQuestionNumbers] = useState<number[] | null>(null);
+  const [questionNumberingWarnings, setQuestionNumberingWarnings] = useState<string[]>([]);
   const [providerUsed, setProviderUsed] = useState<"gemini" | "openai" | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -282,10 +284,62 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     })),
     [parts],
   );
+  const currentAnswerSlotCount = useMemo(
+    () => parts.reduce(
+      (total, part) => total + part.groups.reduce(
+        (partTotal, group) => partTotal + group.questions.reduce(
+          (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+          0,
+        ),
+        0,
+      ),
+      0,
+    ),
+    [parts],
+  );
+  const sourceQuestionWarnings = useMemo(() => {
+    if (selectedSkill !== "reading" || !sourceQuestionNumbers?.length) return [];
+    const assignedNumbers = parts.flatMap((part) => part.groups.flatMap((group) => {
+      const range = getQuestionRangeFromTitle(group.title);
+      return range
+        ? Array.from({ length: range.end - range.start + 1 }, (_, index) => range.start + index)
+        : [];
+    }));
+    const assignedCounts = new Map<number, number>();
+    for (const number of assignedNumbers) {
+      assignedCounts.set(number, (assignedCounts.get(number) ?? 0) + 1);
+    }
+    const expectedNumbers = new Set(sourceQuestionNumbers);
+    const missing = sourceQuestionNumbers.filter((number) => !assignedCounts.has(number));
+    const duplicated = [...assignedCounts.entries()]
+      .filter(([number, count]) => expectedNumbers.has(number) && count > 1)
+      .map(([number]) => number);
+    const unexpected = [...assignedCounts.keys()].filter((number) => !expectedNumbers.has(number));
+    const warnings: string[] = [];
+    if (missing.length || duplicated.length || unexpected.length) {
+      const details = [
+        missing.length ? `thiếu ${missing.slice(0, 8).join(", ")}` : "",
+        duplicated.length ? `trùng ${duplicated.slice(0, 8).join(", ")}` : "",
+        unexpected.length ? `ngoài dải ${unexpected.slice(0, 8).join(", ")}` : "",
+      ].filter(Boolean).join("; ");
+      warnings.push(`Các nhóm câu AI tách chưa phủ đúng danh sách câu trong PDF${details ? ` (${details})` : ""}.`);
+    }
+    if (currentAnswerSlotCount !== sourceQuestionNumbers.length) {
+      warnings.push(
+        `PDF có ${sourceQuestionNumbers.length} số câu, nhưng hiện có ${currentAnswerSlotCount} ô trả lời.`,
+      );
+    }
+    return warnings;
+  }, [currentAnswerSlotCount, parts, selectedSkill, sourceQuestionNumbers]);
+  const blockingQuestionWarnings = [
+    ...slotValidationWarnings,
+    ...sourceQuestionWarnings,
+    ...questionNumberingWarnings,
+  ];
   const audioAttachmentWarnings = parts
     .filter((part) => part.sectionType === "listening" && !partAudioFiles[part.partNumber])
     .map((part) => `Part ${part.partNumber} là Listening nhưng chưa có audio; bạn có thể đính kèm tại đây hoặc bổ sung sau trong phần chỉnh sửa Session.`);
-  const displayWarnings = [...new Set([...warnings, ...slotValidationWarnings, ...audioAttachmentWarnings])];
+  const displayWarnings = [...new Set([...warnings, ...blockingQuestionWarnings, ...audioAttachmentWarnings])];
   const isDraft = examStatus === "draft";
   const getGroupImageKey = (partNumber: number, groupIndex: number) => `${partNumber}-${groupIndex}`;
   function getGroupVisualSourceMode(partNumber: number, groupIndex: number, group: IELTSQuestionGroup): VisualSourceMode | null {
@@ -390,6 +444,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setWarnings([]);
     setPageCount(0);
     setQuestionCount(0);
+    setSourceQuestionNumbers(null);
+    setQuestionNumberingWarnings([]);
     setProviderUsed(null);
   }, [open]);
 
@@ -477,6 +533,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     clearPdfPagePreviews();
     setWarnings([]);
     setQuestionCount(0);
+    setSourceQuestionNumbers(null);
+    setQuestionNumberingWarnings([]);
     setPageCount(0);
     setProviderUsed(null);
     setAnalysisError(null);
@@ -525,6 +583,17 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           : []),
       ]);
       setQuestionCount(Number(data.questionCount) || 0);
+      setSourceQuestionNumbers(
+        Array.isArray(data.sourceQuestionNumbers) &&
+          data.sourceQuestionNumbers.every((number: unknown) => Number.isInteger(number))
+          ? data.sourceQuestionNumbers
+          : null,
+      );
+      setQuestionNumberingWarnings(
+        Array.isArray(data.questionNumberingWarnings)
+          ? data.questionNumberingWarnings.filter((warning: unknown): warning is string => typeof warning === "string")
+          : [],
+      );
       setPageCount(Number(data.pageCount) || 0);
       setProviderUsed(data.provider === "openai" ? "openai" : data.provider === "gemini" ? "gemini" : null);
       setActivePartNumber(data.parts?.[0]?.partNumber ?? 1);
@@ -568,6 +637,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
+    setSourceQuestionNumbers(null);
+    setQuestionNumberingWarnings([]);
     setPageCount(0);
     setProviderUsed(null);
     setAnalysisError(null);
@@ -644,10 +715,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       });
       return;
     }
-    if (slotValidationWarnings.length > 0) {
+    if (blockingQuestionWarnings.length > 0) {
       toast({
-        title: "Số ô trả lời chưa khớp phạm vi câu",
-        description: slotValidationWarnings[0],
+        title: "Danh sách câu chưa khớp đề gốc",
+        description: blockingQuestionWarnings[0],
         variant: "destructive",
       });
       return;
@@ -831,7 +902,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 <Badge variant="secondary" className="max-w-[min(44vw,520px)] truncate">{file?.name}</Badge>
                 {selectedSkill && <Badge variant="outline">Kỹ năng: {sectionTypeLabel(selectedSkill)}</Badge>}
                 <Badge variant="outline">{parts.length} phần</Badge>
-                <Badge variant="outline">{questionCount} câu hỏi</Badge>
+                <Badge variant="outline">
+                  {currentAnswerSlotCount}
+                  {sourceQuestionNumbers?.length ? ` / ${sourceQuestionNumbers.length} ô theo PDF` : " ô trả lời"}
+                </Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
                 <div className="ml-auto flex flex-wrap gap-1.5">
                   <Button
@@ -1516,7 +1590,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             <Button
               type="button"
               onClick={() => void saveImport()}
-              disabled={!isDraft || isBusy || slotValidationWarnings.length > 0}
+              disabled={!isDraft || isBusy || blockingQuestionWarnings.length > 0}
             >
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
