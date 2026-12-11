@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  repairReadingChoiceBankSummary,
   repairReadingDropdownQuestionMarkers,
   repairReadingFillBlankQuestions,
 } from "../server/lib/ielts-reading-repair";
@@ -112,6 +113,75 @@ describe("repairReadingDropdownQuestionMarkers", () => {
       { start: 20, end: 24 },
       "The answer is 20 points.",
       true,
+    );
+
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
+  });
+});
+
+describe("repairReadingChoiceBankSummary", () => {
+  it("restores a continuous letter-matching summary as one multi-slot question", () => {
+    const sourceText = [
+      "--- PAGE 9 --- Questions 20 - 24",
+      "Use the information in the passage to match the advantages and disadvantages.",
+      "Write the appropriate letters A-H in boxes 20-24 on your answer sheet.",
+      "--- PAGE 10 --- IELTS Fighter – Tiên phong phổ cập IELTS cho người Việt",
+      "Website: ielts-fighter.com | Hotline: 0903 411 666",
+      "Fanpage: www.facebook.com/ielts.fighter/",
+      "Group: www.facebook.com/groups/ieltsfighter.support/",
+      "The advantage of the downflow system is 20...................; however, 21 ..................",
+      "and 22.....................The two advantages of the horizontal system are 23....................",
+      "and 24......................In comparison with the downflow system, the horizontal system is less effective.",
+      "A. it requires several beds B. it is easier to construct Questions 25 - 26",
+    ].join(" ");
+    const choiceBank = [
+      { id: "A", text: "it requires several beds" },
+      { id: "B", text: "it is easier to construct" },
+      { id: "C", text: "it builds on a gradient" },
+      { id: "D", text: "it doesn’t need much attention" },
+      { id: "E", text: "it produces less sludges" },
+      { id: "F", text: "it isn’t always working" },
+      { id: "G", text: "it needs deeper bed" },
+      { id: "H", text: "it can deal with more heavily polluted water" },
+    ];
+    const result = repairReadingChoiceBankSummary([{
+      type: "single_choice",
+      questionNumbers: [20],
+      content: "The advantage of the downflow system is {20}",
+      options: [{ id: "A", text: "it requires several beds" }],
+      correctAnswer: null,
+    }], { start: 20, end: 24 }, sourceText, choiceBank);
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0].type).toBe("fill_blank");
+    expect(result.questions[0].questionNumbers).toEqual([20, 21, 22, 23, 24]);
+    expect(result.questions[0].content).toContain("system is {20}");
+    expect(result.questions[0].content).toContain("however, {21}");
+    expect(result.questions[0].content).toContain("and {22} The");
+    expect(result.questions[0].content).toContain("are {23} and {24} In comparison");
+    expect(result.questions[0].content).not.toContain("A. it requires several beds");
+    expect(result.questions[0].options).toEqual([
+      { id: "20", score: 1, answers: [] },
+      { id: "21", score: 1, answers: [] },
+      { id: "22", score: 1, answers: [] },
+      { id: "23", score: 1, answers: [] },
+      { id: "24", score: 1, answers: [] },
+    ]);
+  });
+
+  it("does not merge independent choices without a complete numbered summary in the PDF", () => {
+    const questions = [{
+      type: "single_choice",
+      questionNumbers: [20],
+      content: "The advantage of the downflow system is {20}",
+    }];
+    const result = repairReadingChoiceBankSummary(
+      questions,
+      { start: 20, end: 24 },
+      "Questions 20-24. Match each advantage. 20. It requires several beds. 21. It is easier to construct.",
+      [{ id: "A", text: "it requires several beds" }, { id: "B", text: "it is easier to construct" }],
     );
 
     expect(result.repaired).toBe(false);

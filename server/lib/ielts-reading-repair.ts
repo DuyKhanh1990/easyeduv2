@@ -18,6 +18,11 @@ export type ReadingDropdownMarkerRepair = {
   repaired: boolean;
 };
 
+export type ReadingChoiceBankSummaryRepair = {
+  questions: RawFillBlankQuestion[];
+  repaired: boolean;
+};
+
 function hasPrintedNumberedBlank(sourceText: string, questionNumber: number): boolean {
   const pattern = new RegExp(`\\b${questionNumber}\\s*(?:\\.{3,}|_{3,}|…{2,})`);
   return pattern.test(sourceText);
@@ -115,7 +120,7 @@ function extractSourceFillBlankContent(
     : remainingText.slice(0, nextBoundary);
 
   const answerInstruction = new RegExp(
-    `write your answers in boxes\\s*${range.start}\\s*[-–—]\\s*${range.end}\\s*on your answer sheet\\.?`,
+    `write\\b[\\s\\S]{0,120}?\\bin boxes\\s*${range.start}\\s*[-–—]\\s*${range.end}\\s*on your answer sheet\\.?`,
     "i",
   ).exec(sectionText);
   if (!answerInstruction) return null;
@@ -123,7 +128,7 @@ function extractSourceFillBlankContent(
 
   sectionText = sectionText
     .replace(/---\s*PAGE\s+\d+\s*---/gi, " ")
-    .replace(/IELTS Fighter\s*[–-][\s\S]*?(?=\bREADING PASSAGE\b|\bQuestions?\s+\d+\s*[-–—]\s*\d+\b|$)/gi, " ")
+    .replace(/IELTS Fighter\s*[–-][\s\S]{0,500}?\bGroup:\s*\S+/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -135,7 +140,78 @@ function extractSourceFillBlankContent(
   );
   if (expectedIds.some((id) => !blankIds.includes(id))) return null;
 
-  return sectionText.replace(blankPattern, (_match, id: string) => `{${id}}`).trim() || null;
+  return sectionText
+    .replace(blankPattern, (_match, id: string) => `{${id}}`)
+    .replace(/\{(\d+)\}(?=[A-Za-z])/g, "{$1} ")
+    .trim() || null;
+}
+
+/**
+ * Rebuilds a continuous answer-bank summary as one fill-blank question when
+ * the PDF text contains every numbered blank. Each blank receives the shared
+ * choice bank later during normalization.
+ */
+export function repairReadingChoiceBankSummary(
+  rawQuestions: RawFillBlankQuestion[],
+  range: QuestionRange,
+  sourceText: string,
+  choiceBank: Array<{ id: string; text: string }>,
+): ReadingChoiceBankSummaryRepair {
+  const expectedCount = range.end - range.start + 1;
+  if (
+    !choiceBank.length ||
+    expectedCount < 2 ||
+    !rawQuestions.length ||
+    rawQuestions.every((question) => question?.type === "fill_blank") ||
+    rawQuestions.some((question) =>
+      !["single_choice", "multiple_choice", "fill_blank"].includes(String(question?.type)),
+    )
+  ) {
+    return { questions: rawQuestions, repaired: false };
+  }
+
+  const extractedContent = extractSourceFillBlankContent(sourceText, range);
+  if (!extractedContent) return { questions: rawQuestions, repaired: false };
+
+  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bankOptionStarts = choiceBank.flatMap((choice) => {
+    const id = escapeRegExp(choice.id.trim());
+    const text = escapeRegExp(choice.text.trim()).replace(/\s+/g, "\\s+");
+    if (!id || !text) return [];
+    const match = new RegExp(`(?:^|\\s)${id}[.)]\\s*${text}`, "i").exec(extractedContent);
+    return match ? [match.index] : [];
+  });
+  const optionBankStart = bankOptionStarts.length >= 2
+    ? Math.min(...bankOptionStarts)
+    : -1;
+  const content = (optionBankStart >= 0
+    ? extractedContent.slice(0, optionBankStart)
+    : extractedContent).trim();
+
+  const questionNumbers = Array.from(
+    { length: expectedCount },
+    (_, index) => range.start + index,
+  );
+  const firstQuestion = rawQuestions[0];
+  return {
+    questions: [{
+      ...firstQuestion,
+      type: "fill_blank",
+      title: null,
+      content,
+      questionNumbers,
+      options: questionNumbers.map((id) => ({ id: String(id), score: 1, answers: [] })),
+      correctAnswer: null,
+      score: 1,
+      reviewNotes: [
+        ...(Array.isArray(firstQuestion.reviewNotes)
+          ? firstQuestion.reviewNotes.filter((note): note is string => typeof note === "string")
+          : []),
+        "Đã khôi phục đoạn tóm tắt theo văn bản PDF; cần rà soát đáp án cho từng ô.",
+      ],
+    }],
+    repaired: true,
+  };
 }
 
 function normalizeQuestionOptions(

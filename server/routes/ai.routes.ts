@@ -11,6 +11,7 @@ import { updateExamSubmission } from "../storage/exam-submission.storage";
 import { isIELTSImportSkill, type IELTSImportSkill } from "@shared/ielts-import";
 import {
   repairReadingDropdownQuestionMarkers,
+  repairReadingChoiceBankSummary,
   repairReadingFillBlankQuestions,
 } from "../lib/ielts-reading-repair";
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
@@ -550,20 +551,50 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
       const hasChoiceQuestions = rawQuestions.some((question: any) =>
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
-      const rawChoiceBank = hasChoiceQuestions
-        ? Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
-          ? rawGroup.choiceBank
-          : rawQuestions.find((question: any) =>
+      const rawChoiceBank = Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
+        ? rawGroup.choiceBank
+        : hasChoiceQuestions
+          ? rawQuestions.find((question: any) =>
               (question?.displayMode === "dropdown" ||
                 (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
               Array.isArray(question?.options),
             )?.options
+          : [];
+      const choiceBank = Array.isArray(rawChoiceBank)
+        ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
+          const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
+          if (!text) return [];
+          const fallbackId = String.fromCharCode(65 + index);
+          return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
+        })
         : [];
+      let choiceBankSummaryRepaired = false;
       if (
         sectionType === "reading" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null &&
-        rawChoiceBank.length > 0
+        choiceBank.length > 0
+      ) {
+        const repair = repairReadingChoiceBankSummary(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          sourceText,
+          choiceBank,
+        );
+        if (repair.repaired) {
+          rawQuestions = repair.questions;
+          choiceBankSummaryRepaired = true;
+          warnings.push(
+            `Đã khôi phục đoạn tóm tắt Questions ${answerSlotStart}–${answerSlotEnd} theo PDF và gộp thành một nhóm chọn đáp án; cần kiểm tra đáp án từng ô.`,
+          );
+        }
+      }
+      if (
+        !choiceBankSummaryRepaired &&
+        sectionType === "reading" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        choiceBank.length > 0
       ) {
         const repair = repairReadingDropdownQuestionMarkers(
           rawQuestions,
@@ -578,14 +609,6 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
           );
         }
       }
-      const choiceBank = Array.isArray(rawChoiceBank)
-        ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
-          const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
-          if (!text) return [];
-          const fallbackId = String.fromCharCode(65 + index);
-          return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
-        })
-        : [];
       const normalizedQuestions = normalizeAIImportedQuestions(
         rawQuestions,
         answerSlotStart !== null && answerSlotEnd !== null
@@ -596,6 +619,21 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
         const isNumberOnlyTitle = Boolean(question.title &&
           /^(?:(?:questions?|câu)\s*)?\d+(?:\s*[–-]\s*\d+)?\.?$/i.test(question.title.trim()));
         const normalizedQuestion = isNumberOnlyTitle ? { ...question, title: null } : question;
+        if (
+          normalizedQuestion.type === "fill_blank" &&
+          choiceBank.length > 0 &&
+          (choiceBankSummaryRepaired || rawQuestions.every((rawQuestion: any) => rawQuestion?.type === "fill_blank"))
+        ) {
+          return {
+            ...normalizedQuestion,
+            options: Array.isArray(normalizedQuestion.options)
+              ? normalizedQuestion.options.map((blank: any) => ({
+                  ...blank,
+                  choices: choiceBank,
+                }))
+              : normalizedQuestion.options,
+          };
+        }
         if (normalizedQuestion.type !== "single_choice") return normalizedQuestion;
         const shouldUseDropdown = choiceBank.length > 0 || normalizedQuestion.displayMode === "dropdown";
         return {

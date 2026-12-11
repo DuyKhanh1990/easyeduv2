@@ -775,6 +775,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             options: Array.isArray(question.options)
               ? question.options.map((option: any) => ({
                   ...option,
+                  ...(question.type === "fill_blank" && group.choiceBank?.length
+                    ? { choices: group.choiceBank }
+                    : {}),
                   ...(question.type === "single_choice" ? {
                     displayMode: question.displayMode ?? "radio",
                     dropdownLabelMode: question.dropdownLabelMode ?? "full",
@@ -1409,6 +1412,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               const questionNumberLabel = questionSlotCount > 1
                                 ? `${questionStartNumber}–${questionStartNumber + questionSlotCount - 1}`
                                 : String(questionStartNumber);
+                              const hasSharedBankBlanks = question.type === "fill_blank" &&
+                                Array.isArray(question.options) &&
+                                question.options.some((blank: any) =>
+                                  Array.isArray(blank?.choices) && blank.choices.length > 0,
+                                );
                               return (
                               <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/30 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1416,7 +1424,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     <Badge className="h-7 min-w-7 justify-center rounded-full border-blue-200 bg-blue-100 px-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">
                                       {questionNumberLabel}
                                     </Badge>
-                                    <Badge variant="outline">{getQuestionTypeLabel(question.type)}</Badge>
+                                    <Badge variant="outline">
+                                      {hasSharedBankBlanks ? "Chọn đáp án" : getQuestionTypeLabel(question.type)}
+                                    </Badge>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <Label className="text-xs">Điểm</Label>
@@ -1483,6 +1493,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     Dùng dấu [[select]] trong câu để đặt ô dropdown đúng vị trí; nếu không có dấu, ô sẽ xuất hiện sau câu.
                                   </p>
                                 )}
+                                {hasSharedBankBlanks && (
+                                  <p className="text-xs text-muted-foreground">
+                                    Mỗi ô chọn một mã trong danh sách đáp án dùng chung ở trên.
+                                  </p>
+                                )}
 
                                 {(question.type === "single_choice" || question.type === "multiple_choice") &&
                                   !question.exclusiveChoiceSetId && Array.isArray(question.options) && (
@@ -1518,7 +1533,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                         };
                                         updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
                                       }}
-                                      placeholder="Đáp án được chấp nhận, dùng | để phân cách"
+                                      placeholder={hasSharedBankBlanks
+                                        ? "Mã đáp án đúng, ví dụ A"
+                                        : "Đáp án được chấp nhận, dùng | để phân cách"}
                                     />
                                   </div>
                                 ))}
