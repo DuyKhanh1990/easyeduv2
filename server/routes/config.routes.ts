@@ -2880,6 +2880,15 @@ export function registerConfigRoutes(app: Express): void {
           "subtab:/shifts:register": false,
           "item:/reconciliation": false,
         };
+        const fundTransactionsMigrationKey = "sidebarVisibilityFundTransactionsDefaultOffV1";
+        await tx.insert(systemSettings)
+          .values({ key: fundTransactionsMigrationKey, value: "pending" })
+          .onConflictDoNothing();
+        const [fundTransactionsMigration] = await tx.select({ value: systemSettings.value })
+          .from(systemSettings)
+          .where(eq(systemSettings.key, fundTransactionsMigrationKey))
+          .for("update")
+          .limit(1);
         const availabilityMigrationKey = "sidebarVisibilityAvailabilityDefaultOffV1";
         const scheduleRegistrationMigrationKey = "sidebarVisibilityScheduleRegistrationDefaultOffV1";
         await tx.insert(systemSettings)
@@ -2911,6 +2920,9 @@ export function registerConfigRoutes(app: Express): void {
         if (migration?.value !== "done") {
           Object.assign(current, defaultOffs);
         }
+        if (fundTransactionsMigration?.value !== "done") {
+          current["item:/fund-transactions"] = false;
+        }
         if (availabilityMigration?.value !== "done") {
           current["item:/my-space/availability"] = false;
         }
@@ -2919,6 +2931,7 @@ export function registerConfigRoutes(app: Express): void {
         }
         if (
           migration?.value !== "done"
+          || fundTransactionsMigration?.value !== "done"
           || availabilityMigration?.value !== "done"
           || scheduleRegistrationMigration?.value !== "done"
         ) {
@@ -2932,6 +2945,9 @@ export function registerConfigRoutes(app: Express): void {
           await tx.update(systemSettings)
             .set({ value: "done", updatedAt: new Date() })
             .where(eq(systemSettings.key, migrationKey));
+          await tx.update(systemSettings)
+            .set({ value: "done", updatedAt: new Date() })
+            .where(eq(systemSettings.key, fundTransactionsMigrationKey));
           await tx.insert(systemSettings)
             .values({ key: availabilityMigrationKey, value: "done" })
             .onConflictDoUpdate({
