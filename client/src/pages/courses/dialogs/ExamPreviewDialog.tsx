@@ -49,12 +49,20 @@ function isImageFile(name: string) {
   return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name);
 }
 
-function renderFillBlankContent(content: string) {
+function renderFillBlankContent(content: string, isDropdown = false) {
   const parts = content.split(/(\{\d+\})/g);
   return (
     <span>
       {parts.map((part, i) => {
-        if (/^\{\d+\}$/.test(part)) {
+        const slotNumber = part.match(/^\{(\d+)\}$/)?.[1];
+        if (slotNumber && isDropdown) {
+          return (
+            <span key={i} className="mx-1 inline-flex items-center rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+              Câu {slotNumber} ▾
+            </span>
+          );
+        }
+        if (slotNumber) {
           return (
             <span key={i} className="inline-block min-w-[60px] border-b-2 border-foreground/40 mx-1 text-center text-muted-foreground text-xs align-bottom pb-0.5">
               &nbsp;&nbsp;&nbsp;&nbsp;
@@ -239,7 +247,7 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
               </div>
               <div className="text-sm text-foreground leading-relaxed">
                 {sq.question.type === "fill_blank" || sq.question.type === "dropdown"
-                  ? renderFillBlankContent(sq.question.content)
+                  ? renderFillBlankContent(sq.question.content, sq.question.type === "dropdown")
                   : sq.question.content}
               </div>
               {(sq.question.type === "single_choice" || sq.question.type === "multiple_choice") &&

@@ -604,6 +604,20 @@ export default function Assessments() {
   function handleSaveQuestion(data: SingleChoiceData) {
     const payload = mapDialogDataToApi(data);
     if (editingQuestion) {
+      if (Array.isArray(editingQuestion.options) && Array.isArray(payload.options)) {
+        const existingOptions = editingQuestion.options as any[];
+        payload.options = payload.options.map((option: any) => {
+          const existing = existingOptions.find((item) => String(item.id) === String(option.id));
+          return existing
+            ? {
+                ...option,
+                ...(existing.exclusiveChoiceSetId ? { exclusiveChoiceSetId: existing.exclusiveChoiceSetId } : {}),
+                ...(existing.displayMode ? { displayMode: existing.displayMode } : {}),
+                ...(existing.dropdownLabelMode ? { dropdownLabelMode: existing.dropdownLabelMode } : {}),
+              }
+            : option;
+        });
+      }
       updateMutation.mutate({ id: editingQuestion.id, data: payload as any });
       setEditingQuestion(null);
     } else {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildIELTSSharedBankDropdownQuestions,
   classifyIELTSReadingQuestionRanges,
   extractIELTSReadingLetterBank,
   extractIELTSReadingQuestionStem,
@@ -30,7 +31,7 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { range: "14-16", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
       { range: "17-19", family: "text_completion", responseMode: "text_entry", layout: "diagram" },
       { range: "20-24", family: "shared_bank_selection", responseMode: "shared_bank_dropdown", layout: "continuous_text" },
-      { range: "25-26", family: "multiple_selection", responseMode: "checkboxes", layout: "independent_items" },
+      { range: "25-26", family: "multiple_selection", responseMode: "shared_bank_dropdown", layout: "independent_items" },
       { range: "27-32", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
       { range: "33-40", family: "text_completion", responseMode: "text_entry", layout: "independent_items" },
     ]);
@@ -56,6 +57,18 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     });
   });
 
+  it("keeps a true multi-select as checkboxes when there is only one answer slot", () => {
+    const result = classifyIELTSReadingQuestionRanges(
+      "Questions 25-25. Choose two correct letters from A, B, C, D or E.",
+    );
+
+    expect(result[0]).toMatchObject({
+      family: "multiple_selection",
+      responseMode: "checkboxes",
+      layout: "independent_items",
+    });
+  });
+
   it("extracts the A–E bank without treating the instruction's E as an option", () => {
     const sourceText = [
       "Questions 25-26 Choose two correct letters, from the following A, B, C, D or E.",
@@ -73,5 +86,35 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { id: "D", text: "It is visually good-looking" },
       { id: "E", text: "It can function in all climates" },
     ]);
+  });
+
+  it("creates one distinct dropdown question per printed answer slot", () => {
+    const questions = buildIELTSSharedBankDropdownQuestions(
+      { reviewNotes: [] },
+      25,
+      26,
+      [{ id: "A", text: "First" }, { id: "B", text: "Second" }],
+    );
+
+    expect(questions).toHaveLength(2);
+    expect(questions.map(({ type, content, score, correctAnswer, exclusiveChoiceSetId }) => ({
+      type, content, score, correctAnswer, exclusiveChoiceSetId,
+    }))).toEqual([
+      {
+        type: "single_choice",
+        content: "[[select]]",
+        score: "1",
+        correctAnswer: null,
+        exclusiveChoiceSetId: "answers-25-26",
+      },
+      {
+        type: "single_choice",
+        content: "[[select]]",
+        score: "1",
+        correctAnswer: null,
+        exclusiveChoiceSetId: "answers-25-26",
+      },
+    ]);
+    expect(questions.every((question) => question.displayMode === "dropdown")).toBe(true);
   });
 });

@@ -13,6 +13,7 @@ import {
   Clock, CheckCircle2, AlertCircle, Send, Loader2, RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isExclusiveChoiceSlotCorrect } from "@/lib/exclusive-choice-scoring";
 import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
 import type { Exam, ExamSection, ExamQuestionGroup, Question, ExamSubmission } from "@shared/schema";
 
@@ -320,17 +321,21 @@ function isSingleChoiceAnswerCorrect(
   answers: Answers,
 ): boolean {
   const selected = String(answers[sq.id] ?? "").trim().toUpperCase();
-  if (!selected || !sq.question.correctAnswer) return false;
+  if (!selected) return false;
   const setId = getExclusiveChoiceSetId(sq.question);
-  if (!setId) return selected === sq.question.correctAnswer.trim().toUpperCase();
+  if (!setId) {
+    return Boolean(sq.question.correctAnswer) &&
+      selected === sq.question.correctAnswer!.trim().toUpperCase();
+  }
 
-  const accepted = parseMultipleChoiceAnswers(sq.question.correctAnswer);
-  if (!accepted.includes(selected)) return false;
+  const accepted = new Set(siblings
+    .filter((row) => getExclusiveChoiceSetId(row.question) === setId)
+    .flatMap((row) => parseMultipleChoiceAnswers(row.question.correctAnswer)));
   const currentIndex = siblings.findIndex((row) => row.id === sq.id);
-  return !siblings.slice(0, Math.max(0, currentIndex)).some((row) =>
-    getExclusiveChoiceSetId(row.question) === setId &&
-    String(answers[row.id] ?? "").trim().toUpperCase() === selected,
-  );
+  const previousSelections = siblings.slice(0, Math.max(0, currentIndex))
+    .filter((row) => getExclusiveChoiceSetId(row.question) === setId)
+    .map((row) => String(answers[row.id] ?? ""));
+  return isExclusiveChoiceSlotCorrect(selected, [...accepted], previousSelections);
 }
 
 function renderSingleChoiceDropdown(

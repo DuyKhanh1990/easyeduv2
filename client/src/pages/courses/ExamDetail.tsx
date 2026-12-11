@@ -118,12 +118,20 @@ const TYPE_BADGE_COLOR: Record<string, string> = {
   matching:        "bg-pink-50 text-pink-700 border-pink-200",
 };
 
-function renderFillBlankContent(content: string) {
+function renderFillBlankContent(content: string, isDropdown = false) {
   const parts = content.split(/(\{\d+\})/g);
   return (
     <span>
       {parts.map((part, i) => {
-        if (/^\{\d+\}$/.test(part)) {
+        const slotNumber = part.match(/^\{(\d+)\}$/)?.[1];
+        if (slotNumber && isDropdown) {
+          return (
+            <span key={i} className="mx-1 inline-flex items-center rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+              Câu {slotNumber} ▾
+            </span>
+          );
+        }
+        if (slotNumber) {
           return (
             <span
               key={i}
@@ -289,7 +297,7 @@ function ExamQuestionCard({
         {/* Question content */}
         <div className="text-sm text-foreground leading-relaxed">
           {question.type === "fill_blank" || question.type === "dropdown"
-            ? renderFillBlankContent(question.content)
+            ? renderFillBlankContent(question.content, question.type === "dropdown")
             : isDropdownChoice
               ? renderDropdownChoicePreview(question.content, options, question.correctAnswer)
             : question.content
@@ -1060,9 +1068,29 @@ export function ExamDetail() {
           (row.question.options as any[]).some((option) => option?.exclusiveChoiceSetId === exclusiveChoiceSetId),
         );
         try {
-          await Promise.all(pairRows.map((row) =>
-            apiRequest("PUT", `/api/questions/${row.question.id}`, payload),
-          ));
+          await Promise.all(pairRows.map((row) => {
+            const rowOptions = Array.isArray(row.question.options) ? row.question.options as any[] : [];
+            const synchronizedOptions = Array.isArray(payload.options)
+              ? payload.options.map((option: any) => {
+                  const existing = rowOptions.find((rowOption) => String(rowOption.id) === String(option.id));
+                  return existing
+                    ? {
+                        ...option,
+                        ...(existing.exclusiveChoiceSetId
+                          ? { exclusiveChoiceSetId: existing.exclusiveChoiceSetId }
+                          : {}),
+                        ...(existing.displayMode ? { displayMode: existing.displayMode } : {}),
+                        ...(existing.dropdownLabelMode ? { dropdownLabelMode: existing.dropdownLabelMode } : {}),
+                      }
+                    : option;
+                })
+              : payload.options;
+            return apiRequest("PUT", `/api/questions/${row.question.id}`, {
+              ...payload,
+              correctAnswer: row.question.correctAnswer,
+              options: synchronizedOptions,
+            });
+          }));
           queryClient.invalidateQueries({ queryKey: ["/api/questions"] });
           queryClient.invalidateQueries({ queryKey: ["/api/exam-sections", activeSection, "questions"] });
           toast({ title: "Đã cập nhật cả cặp câu hỏi" });

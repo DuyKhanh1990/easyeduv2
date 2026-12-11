@@ -118,6 +118,71 @@ function getQuestionRangeFromTitle(title: string): { start: number; end: number 
   return start > 0 && end >= start ? { start, end } : null;
 }
 
+function SharedBankSummary({
+  content,
+  options,
+  choiceBank,
+  onSelect,
+}: {
+  content: string;
+  options: any[];
+  choiceBank: { id: string; text: string }[];
+  onSelect: (blankId: string, answerId: string) => void;
+}) {
+  const chunks = content.split(/(\{\d+\})/g);
+  const renderedIds = new Set<string>();
+  const parts = chunks.map((chunk, index) => {
+    const slot = chunk.match(/^\{(\d+)\}$/);
+    if (!slot) return <span key={`text-${index}`}>{chunk}</span>;
+    const blankId = slot[1];
+    const blank = options.find((option) => String(option?.id) === blankId);
+    renderedIds.add(blankId);
+    return (
+      <select
+        key={`slot-${blankId}-${index}`}
+        value={(blank?.answers ?? [])[0] ?? ""}
+        onChange={(event) => onSelect(blankId, event.target.value)}
+        aria-label={`Đáp án đúng câu ${blankId}`}
+        className="mx-1 inline-flex h-8 max-w-[min(18rem,42vw)] align-baseline rounded-md border border-blue-300 bg-white px-2 text-sm font-medium text-blue-800 shadow-sm"
+      >
+        <option value="">Câu {blankId} · chọn đáp án</option>
+        {choiceBank.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.id} — {choice.text}
+          </option>
+        ))}
+      </select>
+    );
+  });
+  const missingOptions = options.filter((option) => !renderedIds.has(String(option?.id)));
+
+  return (
+    <div className="rounded-md border bg-background px-3 py-3 text-sm leading-8 text-foreground whitespace-pre-wrap">
+      {parts}
+      {missingOptions.length > 0 && (
+        <span className="ml-2 inline-flex flex-wrap gap-2">
+          {missingOptions.map((blank) => (
+            <select
+              key={`fallback-slot-${blank.id}`}
+              value={(blank.answers ?? [])[0] ?? ""}
+              onChange={(event) => onSelect(String(blank.id), event.target.value)}
+              aria-label={`Đáp án đúng câu ${blank.id}`}
+              className="h-8 max-w-[min(18rem,42vw)] rounded-md border border-blue-300 bg-white px-2 text-sm font-medium text-blue-800 shadow-sm"
+            >
+              <option value="">Câu {blank.id} · chọn đáp án</option>
+              {choiceBank.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.id} — {choice.text}
+                </option>
+              ))}
+            </select>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function getGroupFirstQuestionNumber(part: IELTSPart, groupIndex: number): number {
   const currentRange = getQuestionRangeFromTitle(part.groups[groupIndex]?.title ?? "");
   if (currentRange) return currentRange.start;
@@ -1433,6 +1498,19 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   blank?.answerMode === "shared_bank_dropdown" ||
                                   (Array.isArray(blank?.choices) && blank.choices.length > 0),
                                 );
+                              const hasSharedBankSingleChoice = question.type === "single_choice" &&
+                                question.displayMode === "dropdown" &&
+                                Array.isArray(question.options) &&
+                                Boolean(group.choiceBank?.length);
+                              const siblingSelectedAnswers = question.exclusiveChoiceSetId
+                                ? group.questions
+                                    .filter((sibling, siblingIndex) =>
+                                      siblingIndex !== questionIndex &&
+                                      sibling.exclusiveChoiceSetId === question.exclusiveChoiceSetId,
+                                    )
+                                    .map((sibling) => sibling.correctAnswer?.trim().toUpperCase())
+                                    .filter((answer): answer is string => Boolean(answer))
+                                : [];
                               const requiredSelectionCount = question.type === "multiple_choice" &&
                                 Array.isArray(question.options)
                                 ? Number(question.options.find((option: any) => Number(option?.requiredSelectionCount) > 0)?.requiredSelectionCount ?? 0)
@@ -1455,6 +1533,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                     <Badge variant="outline">
                                       {hasSharedBankBlanks
                                         ? "Dropdown chọn đáp án"
+                                        : hasSharedBankSingleChoice
+                                          ? "Dropdown chọn đáp án"
                                         : requiredSelectionCount > 1
                                           ? `Nhiều lựa chọn · ${requiredSelectionCount}`
                                           : getQuestionTypeLabel(question.type)}
@@ -1506,8 +1586,38 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 )}
 
                                 {question.exclusiveChoiceSetId ? (
-                                  <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
-                                    Ô trả lời {questionNumberLabel} — câu dẫn dùng chung nằm trong hướng dẫn nhóm.
+                                  <div className="rounded-md border bg-background px-3 py-2 text-sm leading-6">
+                                    Ô trả lời câu {questionNumberLabel} — chọn một mã từ danh sách đáp án chung.
+                                  </div>
+                                ) : hasSharedBankBlanks && Array.isArray(question.options) ? (
+                                  <div className="space-y-2">
+                                    <SharedBankSummary
+                                      content={question.content}
+                                      options={question.options}
+                                      choiceBank={
+                                        group.choiceBank?.length
+                                          ? group.choiceBank
+                                          : question.options.find((blank: any) => Array.isArray(blank?.choices))?.choices ?? []
+                                      }
+                                      onSelect={(blankId, answerId) => {
+                                        const options = question.options.map((blank: any) =>
+                                          String(blank.id) === blankId
+                                            ? { ...blank, answers: answerId ? [answerId] : [] }
+                                            : blank,
+                                        );
+                                        updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                      }}
+                                    />
+                                    <details className="text-xs text-muted-foreground">
+                                      <summary className="cursor-pointer">Chỉnh sửa văn bản gốc</summary>
+                                      <Textarea
+                                        value={question.content}
+                                        onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
+                                        rows={2}
+                                        className="mt-2 resize-y"
+                                        aria-label="Chỉnh sửa đoạn văn câu hỏi"
+                                      />
+                                    </details>
                                   </div>
                                 ) : (
                                   <Textarea
@@ -1527,7 +1637,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 )}
                                 {hasSharedBankBlanks && (
                                   <p className="text-xs text-muted-foreground">
-                                    Mỗi ô dùng một dropdown lấy từ danh sách đáp án dùng chung ở trên.
+                                    Mỗi số trong đoạn văn có dropdown chọn đáp án riêng.
                                   </p>
                                 )}
 
@@ -1554,7 +1664,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 )}
 
-                                {(question.type === "fill_blank" || question.type === "dropdown") && Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
+                                {(question.type === "fill_blank" || question.type === "dropdown") &&
+                                  !hasSharedBankBlanks &&
+                                  Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
                                   <div key={blankIndex} className="flex items-center gap-2">
                                     <Badge variant="secondary" className="w-8 justify-center">{blank.id}</Badge>
                                     {hasSharedBankBlanks ? (
@@ -1618,7 +1730,30 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 ))}
 
-                                {requiredSelectionCount > 1 ? (
+                                {hasSharedBankSingleChoice ? (
+                                  <div className="space-y-1">
+                                    <Label className="text-xs">Đáp án đúng câu {questionNumberLabel}</Label>
+                                    <select
+                                      value={question.correctAnswer ?? ""}
+                                      onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                        correctAnswer: event.target.value || null,
+                                      })}
+                                      aria-label={`Đáp án đúng câu ${questionNumberLabel}`}
+                                      className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                    >
+                                      <option value="">Chọn đáp án đúng</option>
+                                      {(group.choiceBank ?? []).map((choice) => (
+                                        <option
+                                          key={choice.id}
+                                          value={choice.id}
+                                          disabled={siblingSelectedAnswers.includes(choice.id.toUpperCase())}
+                                        >
+                                          {choice.id} — {choice.text}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                ) : requiredSelectionCount > 1 ? (
                                   <div className="space-y-2">
                                     <Label className="text-xs">Đáp án đúng — chọn đúng {requiredSelectionCount} lựa chọn</Label>
                                     {(question.options ?? []).map((option: any) => {

@@ -17,6 +17,7 @@ import {
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
 import {
   classifyIELTSReadingQuestionRanges,
+  buildIELTSSharedBankDropdownQuestions,
   extractIELTSReadingLetterBank,
   extractIELTSReadingQuestionStem,
   type IELTSReadingQuestionClassification,
@@ -738,12 +739,16 @@ function normalizeIELTSImport(
         ) ?? questions[0];
         const sourceStem = extractIELTSReadingQuestionStem(sourceText, answerSlotStart, answerSlotEnd);
         const questionStem = sourceStem || template?.content.trim() || "";
-        if (sourceStem) {
-          const stemWords = sourceStem.match(/[\p{L}\p{N}]+/gu) ?? [];
+        if (questionStem) {
+          const stemWords = questionStem.match(/[\p{L}\p{N}]+/gu) ?? [];
           if (stemWords.length > 0) {
             const escapedWords = stemWords.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
             const sourceStemPattern = new RegExp(escapedWords.join("[\\s\\p{P}]+"), "iu");
-            normalizedInstructionsText = normalizedInstructionsText.replace(sourceStemPattern, "").trim();
+            if (!sourceStemPattern.test(normalizedInstructionsText)) {
+              normalizedInstructionsText = [normalizedInstructionsText.trim(), questionStem]
+                .filter(Boolean)
+                .join("\n");
+            }
           }
         }
         const answerSlotNumbers = Array.from(
@@ -751,28 +756,45 @@ function normalizeIELTSImport(
           (_, offset) => answerSlotStart + offset,
         );
         if (template && questionStem && choiceBank.length >= 2) {
-          questions = [{
-            ...template,
-            type: "multiple_choice",
-            title: null,
-            content: questionStem,
-            options: choiceBank.map((choice) => ({
-              ...choice,
-              answerSlotNumbers,
-              requiredSelectionCount: answerSlotNumbers.length,
-            })),
-            correctAnswer: null,
-            score: String(answerSlotNumbers.length),
-            reviewNotes: [
-              ...template.reviewNotes.filter((note) =>
-                note !== "Kiểm tra lại các phương án trả lời." &&
-                note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
-              ),
-              "PDF không có đáp án chính thức; nhập đáp án đúng trước khi công bố.",
-            ],
-          }];
+          if (answerSlotNumbers.length > 1) {
+            questions = buildIELTSSharedBankDropdownQuestions(
+              template,
+              answerSlotStart,
+              answerSlotEnd,
+              choiceBank,
+            ).map((question) => ({
+              ...question,
+              reviewNotes: [
+                ...template.reviewNotes.filter((note) =>
+                  note !== "Kiểm tra lại các phương án trả lời." &&
+                  note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
+                ),
+                "PDF không có đáp án chính thức; nhập đáp án đúng trước khi công bố.",
+              ],
+            }));
+          } else {
+            questions = [{
+              ...template,
+              type: "multiple_choice",
+              title: null,
+              content: questionStem,
+              options: choiceBank.map((choice) => ({
+                ...choice,
+                requiredSelectionCount: 2,
+              })),
+              correctAnswer: null,
+              score: "2",
+              reviewNotes: [
+                ...template.reviewNotes.filter((note) =>
+                  note !== "Kiểm tra lại các phương án trả lời." &&
+                  note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
+                ),
+                "PDF không có đáp án chính thức; nhập đáp án đúng trước khi công bố.",
+              ],
+            }];
+          }
         } else {
-          warnings.push(`Không thể khôi phục Questions ${answerSlotStart}–${answerSlotEnd} thành câu nhiều lựa chọn; cần rà soát thủ công.`);
+          warnings.push(`Không thể khôi phục Questions ${answerSlotStart}–${answerSlotEnd} từ danh sách đáp án chung; cần rà soát thủ công.`);
         }
       }
       if (questions.length < rawQuestions.length && !isClassifiedMultipleSelection) {

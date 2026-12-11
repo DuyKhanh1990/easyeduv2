@@ -29,6 +29,47 @@ export type IELTSReadingQuestionClassification = {
   evidence: string;
 };
 
+export function buildIELTSSharedBankDropdownQuestions<T extends object>(
+  template: T,
+  start: number,
+  end: number,
+  choices: Array<{ id: string; text: string }>,
+): Array<T & {
+  type: "single_choice";
+  title: null;
+  content: string;
+  options: Array<{ id: string; text: string }>;
+  displayMode: "dropdown";
+  dropdownLabelMode: "id";
+  exclusiveChoiceSetId: string;
+  correctAnswer: null;
+  score: string;
+}> {
+  const exclusiveChoiceSetId = `answers-${start}-${end}`;
+  return Array.from({ length: end - start + 1 }, () => ({
+    ...template,
+    type: "single_choice",
+    title: null,
+    content: "[[select]]",
+    options: choices,
+    displayMode: "dropdown",
+    dropdownLabelMode: "id",
+    exclusiveChoiceSetId,
+    correctAnswer: null,
+    score: "1",
+  })) as Array<T & {
+    type: "single_choice";
+    title: null;
+    content: string;
+    options: Array<{ id: string; text: string }>;
+    displayMode: "dropdown";
+    dropdownLabelMode: "id";
+    exclusiveChoiceSetId: string;
+    correctAnswer: null;
+    score: string;
+  }>;
+}
+
 const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})/gi;
 
 function classifyQuestionRange(
@@ -39,11 +80,20 @@ function classifyQuestionRange(
   const text = sectionText.replace(/\s+/g, " ").trim().slice(0, 2_000);
   const hasLetterBank = /\b[A-H]\s*[-–—]\s*[A-H]\b/i.test(text) ||
     /\b[A-H][.)]\s+\S+/i.test(text) ||
+    /\b(?:following|from)\s+A\s*,\s*B\b/i.test(text) ||
     /any letter more than once/i.test(text);
   const hasMatchInstruction = /\bmatch(?:ing)?\b/i.test(text) ||
     /\bwhich\s+(?:paragraph|university|person|research result|statement)\b/i.test(text);
 
   if (/choose\s+(?:two|2)\s+(?:correct\s+)?letters?\b/i.test(text)) {
+    const hasMultiplePrintedAnswerSlots = end - start + 1 > 1;
+    if (hasLetterBank && hasMultiplePrintedAnswerSlots) {
+      return {
+        start, end, family: "multiple_selection", responseMode: "shared_bank_dropdown",
+        layout: "independent_items", confidence: "high",
+        evidence: "yêu cầu chọn nhiều chữ cái nhưng có một ô riêng cho từng số câu",
+      };
+    }
     return {
       start, end, family: "multiple_selection", responseMode: "checkboxes",
       layout: "independent_items", confidence: "high", evidence: "đề yêu cầu chọn hai chữ cái",
