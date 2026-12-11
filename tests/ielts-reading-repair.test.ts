@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { repairReadingFillBlankQuestions } from "../server/lib/ielts-reading-repair";
+import {
+  repairReadingDropdownQuestionMarkers,
+  repairReadingFillBlankQuestions,
+} from "../server/lib/ielts-reading-repair";
 
 describe("repairReadingFillBlankQuestions", () => {
   it("restores summary blanks from the printed PDF text and exact range", () => {
@@ -52,6 +55,64 @@ describe("repairReadingFillBlankQuestions", () => {
       options: [{ id: "17" }, { id: "19" }],
     }];
     const result = repairReadingFillBlankQuestions(questions, { start: 17, end: 19 }, "");
+
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
+  });
+});
+
+describe("repairReadingDropdownQuestionMarkers", () => {
+  it("replaces a printed slot number with a dropdown marker when the PDF confirms the blank", () => {
+    const questions = [{
+      type: "single_choice",
+      displayMode: "dropdown",
+      questionNumbers: [20],
+      content: "The advantage of the downflow system is 20",
+    }];
+    const result = repairReadingDropdownQuestionMarkers(
+      questions,
+      { start: 20, end: 24 },
+      "Questions 20 - 24. The advantage of the downflow system is 20..................; however,",
+      true,
+    );
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions[0].content).toBe("The advantage of the downflow system is [[select]]");
+    expect(result.questions[0].questionNumbers).toEqual([20]);
+  });
+
+  it("uses the source slot order when AI omitted questionNumbers", () => {
+    const questions = Array.from({ length: 5 }, (_, index) => ({
+      type: "single_choice",
+      displayMode: "dropdown",
+      content: `Answer ${20 + index}`,
+    }));
+    const sourceText = Array.from({ length: 5 }, (_, index) => `${20 + index}........`).join(" ");
+    const result = repairReadingDropdownQuestionMarkers(
+      questions,
+      { start: 20, end: 24 },
+      sourceText,
+      true,
+    );
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions.map((question) => question.content))
+      .toEqual(Array.from({ length: 5 }, () => "Answer [[select]]"));
+  });
+
+  it("does not rewrite an ordinary number without a numbered blank in the PDF", () => {
+    const questions = [{
+      type: "single_choice",
+      displayMode: "dropdown",
+      questionNumbers: [20],
+      content: "The answer is 20",
+    }];
+    const result = repairReadingDropdownQuestionMarkers(
+      questions,
+      { start: 20, end: 24 },
+      "The answer is 20 points.",
+      true,
+    );
 
     expect(result.repaired).toBe(false);
     expect(result.questions).toBe(questions);

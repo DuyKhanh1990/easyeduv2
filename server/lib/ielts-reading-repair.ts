@@ -13,6 +13,85 @@ export type ReadingFillBlankRepair = {
   repaired: boolean;
 };
 
+export type ReadingDropdownMarkerRepair = {
+  questions: RawFillBlankQuestion[];
+  repaired: boolean;
+};
+
+function hasPrintedNumberedBlank(sourceText: string, questionNumber: number): boolean {
+  const pattern = new RegExp(`\\b${questionNumber}\\s*(?:\\.{3,}|_{3,}|…{2,})`);
+  return pattern.test(sourceText);
+}
+
+function getQuestionNumber(
+  question: RawFillBlankQuestion,
+  questionIndex: number,
+  questionCount: number,
+  range: QuestionRange,
+): number | null {
+  const declared = Array.isArray(question.questionNumbers)
+    ? question.questionNumbers.map(Number).filter(Number.isInteger)
+    : [];
+  if (declared.length === 1) return declared[0];
+
+  const title = typeof question.title === "string" ? question.title.trim() : "";
+  const titleNumber = title.match(/^(?:questions?|question|q)?\s*(\d{1,3})\.?$/i)?.[1];
+  if (titleNumber) return Number(titleNumber);
+
+  if (questionCount === range.end - range.start + 1) return range.start + questionIndex;
+  return null;
+}
+
+/**
+ * Replaces a printed question number that AI copied into a dropdown prompt
+ * with the dropdown marker, but only when the PDF confirms a dotted blank.
+ */
+export function repairReadingDropdownQuestionMarkers(
+  rawQuestions: RawFillBlankQuestion[],
+  range: QuestionRange,
+  sourceText: string,
+  hasSharedChoiceBank: boolean,
+): ReadingDropdownMarkerRepair {
+  if (!hasSharedChoiceBank || !rawQuestions.length) {
+    return { questions: rawQuestions, repaired: false };
+  }
+
+  let repaired = false;
+  const questions = rawQuestions.map((question, index) => {
+    if (
+      question?.type !== "single_choice" ||
+      typeof question.content !== "string" ||
+      /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(question.content)
+    ) {
+      return question;
+    }
+
+    const questionNumber = getQuestionNumber(question, index, rawQuestions.length, range);
+    if (
+      questionNumber === null ||
+      questionNumber < range.start ||
+      questionNumber > range.end ||
+      !hasPrintedNumberedBlank(sourceText, questionNumber)
+    ) {
+      return question;
+    }
+
+    const trailingNumberPattern = new RegExp(
+      `(^|\\s)${questionNumber}\\s*(?:\\.{3,}|_{3,}|…{2,})?\\s*$`,
+    );
+    const match = question.content.match(trailingNumberPattern);
+    if (!match) return question;
+
+    repaired = true;
+    return {
+      ...question,
+      content: `${question.content.slice(0, match.index ?? 0)}${match[1]}[[select]]`.trim(),
+    };
+  });
+
+  return { questions: repaired ? questions : rawQuestions, repaired };
+}
+
 function extractSourceFillBlankContent(
   sourceText: string,
   range: QuestionRange,

@@ -9,7 +9,10 @@ import { examSections, examSectionQuestions, questions, examSubmissions } from "
 import { eq, and, asc } from "drizzle-orm";
 import { updateExamSubmission } from "../storage/exam-submission.storage";
 import { isIELTSImportSkill, type IELTSImportSkill } from "@shared/ielts-import";
-import { repairReadingFillBlankQuestions } from "../lib/ielts-reading-repair";
+import {
+  repairReadingDropdownQuestionMarkers,
+  repairReadingFillBlankQuestions,
+} from "../lib/ielts-reading-repair";
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
@@ -556,6 +559,25 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
               Array.isArray(question?.options),
             )?.options
         : [];
+      if (
+        sectionType === "reading" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        rawChoiceBank.length > 0
+      ) {
+        const repair = repairReadingDropdownQuestionMarkers(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          sourceText,
+          true,
+        );
+        if (repair.repaired) {
+          rawQuestions = repair.questions;
+          warnings.push(
+            `Đã thay số thứ tự ô trả lời bằng vị trí chọn đáp án trong Questions ${answerSlotStart}–${answerSlotEnd}; hãy rà soát nội dung.`,
+          );
+        }
+      }
       const choiceBank = Array.isArray(rawChoiceBank)
         ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
           const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
@@ -885,6 +907,7 @@ Quy tắc nhận diện:
 - Với sơ đồ, bảng và nhãn nằm trong ảnh, đọc số ở từng ô từ hình PDF. Chỉ tạo slot cho các số câu được in trong sơ đồ; giữ nguyên ID số câu trong cả placeholder {N} và options[].id. Nếu không đọc rõ nội dung nhãn, giữ đúng slot và ghi reviewNotes, không đoán thêm hoặc đổi số.
 - Với câu điền liên tục, gộp thành fill_blank và đặt placeholder có số câu thật, ví dụ {17}, {18}; options có đúng một phần tử cho mỗi số. Với câu độc lập, tạo một câu riêng cho mỗi số.
 - Với dạng chọn chữ từ answer bank chung, tạo một single_choice dropdown cho từng số, giữ choiceBank dùng chung. Với câu chọn hai chữ cái cho hai số, tạo đúng hai slot riêng.
+- Số đứng trước dòng chấm là mã ô trả lời, không phải nội dung câu; không chép số đó vào question.content. Đặt [[select]] đúng tại vị trí dòng chấm và ghi số vào questionNumbers.
 - Không suy đoán đáp án. Chỉ điền đáp án khi tài liệu hoặc answer key ghi rõ; nếu không thì để rỗng và ghi reviewNotes.
 - Ghi sourcePage và requiresVisualSupport=true cho nhóm phụ thuộc sơ đồ/hình.
 
