@@ -70,16 +70,61 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
   }>;
 }
 
+export function buildIELTSSharedBankIndependentQuestions<T extends object>(
+  template: T,
+  stems: Array<{ questionNumber: number; content: string }>,
+  choices: Array<{ id: string; text: string }>,
+): Array<T & {
+  type: "single_choice";
+  title: null;
+  content: string;
+  options: Array<{ id: string; text: string }>;
+  displayMode: "dropdown";
+  dropdownLabelMode: "id";
+  questionNumbers: number[];
+  correctAnswer: null;
+  score: string;
+}> {
+  return stems.map(({ questionNumber, content }) => ({
+    ...template,
+    type: "single_choice",
+    title: null,
+    content: `${content.trim()} [[select]]`,
+    options: choices,
+    displayMode: "dropdown",
+    dropdownLabelMode: "id",
+    questionNumbers: [questionNumber],
+    correctAnswer: null,
+    score: "1",
+  })) as Array<T & {
+    type: "single_choice";
+    title: null;
+    content: string;
+    options: Array<{ id: string; text: string }>;
+    displayMode: "dropdown";
+    dropdownLabelMode: "id";
+    questionNumbers: number[];
+    correctAnswer: null;
+    score: string;
+  }>;
+}
+
 const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})/gi;
 
-function findNumberedQuestionSeriesStart(
+type NumberedQuestionMarker = {
+  number: number;
+  start: number;
+  contentStart: number;
+};
+
+function findNumberedQuestionSeries(
   text: string,
   start: number,
   end: number,
-): number {
+): NumberedQuestionMarker[] | null {
   const findMarker = (questionNumber: number, fromIndex: number) => {
     const marker = new RegExp(
-      `(?:^|\\s)${questionNumber}[.)]?\\s+(?=[A-Z])`,
+      `(?:^|\\s)(${questionNumber})[.)]?\\s+(?=[A-Z])`,
       "g",
     );
     marker.lastIndex = fromIndex;
@@ -88,8 +133,9 @@ function findNumberedQuestionSeriesStart(
 
   for (let fromIndex = 0; fromIndex < text.length;) {
     const first = findMarker(start, fromIndex);
-    if (!first) return -1;
+    if (!first) return null;
 
+    const matches = [first];
     let cursor = first.index + first[0].length;
     let completeSeries = true;
     for (let questionNumber = start + 1; questionNumber <= end; questionNumber++) {
@@ -98,14 +144,29 @@ function findNumberedQuestionSeriesStart(
         completeSeries = false;
         break;
       }
+      matches.push(next);
       cursor = next.index + next[0].length;
     }
 
-    if (completeSeries) return first.index;
+    if (completeSeries) {
+      return matches.map((match, index) => ({
+        number: start + index,
+        start: match.index + match[0].indexOf(match[1]),
+        contentStart: match.index + match[0].length,
+      }));
+    }
     fromIndex = first.index + first[0].length;
   }
 
-  return -1;
+  return null;
+}
+
+function findNumberedQuestionSeriesStart(
+  text: string,
+  start: number,
+  end: number,
+): number {
+  return findNumberedQuestionSeries(text, start, end)?.[0]?.start ?? -1;
 }
 
 function classifyQuestionRange(
@@ -271,6 +332,36 @@ export function extractIELTSReadingLetterBank(
     }
     const text = section.slice(startIndex, endIndex).replace(/\s+/g, " ").trim();
     return text ? [{ id, text: text.slice(0, 500) }] : [];
+  });
+}
+
+export function extractIELTSReadingIndependentQuestionStems(
+  sourceText: string,
+  start: number,
+  end: number,
+): Array<{ questionNumber: number; content: string }> {
+  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const headingIndex = headings.findIndex((heading) =>
+    Number(heading[1]) === start && Number(heading[2]) === end,
+  );
+  if (headingIndex < 0) return [];
+
+  const heading = headings[headingIndex];
+  const sectionStart = (heading.index ?? 0) + heading[0].length;
+  const sectionEnd = headings[headingIndex + 1]?.index ?? sourceText.length;
+  const section = sourceText.slice(sectionStart, sectionEnd);
+  const markers = findNumberedQuestionSeries(section, start, end);
+  if (!markers) return [];
+
+  return markers.flatMap((marker, index) => {
+    const next = markers[index + 1];
+    const rawContent = section.slice(marker.contentStart, next?.start ?? section.length);
+    const content = rawContent
+      .replace(/---\s*PAGE\s+\d+\s*---/gi, " ")
+      .replace(/IELTS Fighter\s*[–-][\s\S]{0,500}?\bGroup:\s*\S+/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return content ? [{ questionNumber: marker.number, content }] : [];
   });
 }
 

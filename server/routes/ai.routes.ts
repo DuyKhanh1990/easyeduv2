@@ -19,7 +19,9 @@ import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-
 import {
   classifyIELTSReadingQuestionRanges,
   buildIELTSSharedBankDropdownQuestions,
+  buildIELTSSharedBankIndependentQuestions,
   extractIELTSReadingLetterBank,
+  extractIELTSReadingIndependentQuestionStems,
   extractIELTSReadingQuestionStem,
   type IELTSReadingQuestionClassification,
 } from "../lib/ielts-reading-question-classification";
@@ -619,6 +621,7 @@ function normalizeIELTSImport(
           rawQuestions,
           { start: answerSlotStart, end: answerSlotEnd },
           sourceText,
+          isClassifiedTextSummary,
         );
         if (repair.repaired) {
           rawQuestions = repair.questions;
@@ -657,6 +660,54 @@ function normalizeIELTSImport(
           return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
         })
         : [];
+      if (
+        sourceClassification?.family === "shared_bank_selection" &&
+        sourceClassification.layout === "independent_items" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        choiceBank.length > 0
+      ) {
+        const sourceStems = extractIELTSReadingIndependentQuestionStems(
+          sourceText,
+          answerSlotStart,
+          answerSlotEnd,
+        );
+        const normalizePrompt = (value: unknown) =>
+          String(value ?? "")
+            .replace(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, " ")
+            .replace(/^\s*(?:(?:question|q)\s*)?\d{1,3}[.)]?\s*/i, "")
+            .replace(/[^\p{L}\p{N}]+/gu, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .toLocaleLowerCase();
+        const expectedCount = answerSlotEnd - answerSlotStart + 1;
+        const alreadyMatchesSource = sourceStems.length === expectedCount &&
+          rawQuestions.length === expectedCount &&
+          rawQuestions.every((question: any, index: number) =>
+            question?.type === "single_choice" &&
+            normalizePrompt(question.content) === normalizePrompt(sourceStems[index].content),
+          );
+
+        if (!alreadyMatchesSource && sourceStems.length === expectedCount) {
+          rawQuestions = buildIELTSSharedBankIndependentQuestions(
+            rawQuestions[0] ?? {},
+            sourceStems,
+            choiceBank,
+          ).map((question) => ({
+            ...question,
+            reviewNotes: [
+              "Đã dựng từng câu từ số thứ tự và nội dung trong PDF; cần nhập đáp án đúng.",
+            ],
+          }));
+          warnings.push(
+            `Đã dựng lại từng ô Questions ${answerSlotStart}–${answerSlotEnd} từ danh sách trong PDF; hãy kiểm tra nội dung và nhập đáp án đúng.`,
+          );
+        } else if (!alreadyMatchesSource) {
+          const warning = `Không trích được đủ ${expectedCount} câu riêng trong Questions ${answerSlotStart}–${answerSlotEnd}; cần rà soát thủ công.`;
+          warnings.push(warning);
+          questionNumberingWarnings.push(warning);
+        }
+      }
       let choiceBankSummaryRepaired = false;
       if (
         isSharedBankDropdownSummary &&

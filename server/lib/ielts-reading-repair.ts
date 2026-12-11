@@ -161,13 +161,7 @@ export function repairReadingChoiceBankSummary(
   choiceBank: Array<{ id: string; text: string }>,
 ): ReadingChoiceBankSummaryRepair {
   const expectedCount = range.end - range.start + 1;
-  if (
-    !choiceBank.length ||
-    expectedCount < 2 ||
-    rawQuestions.some((question) =>
-      !["single_choice", "multiple_choice", "fill_blank", "dropdown"].includes(String(question?.type)),
-    )
-  ) {
+  if (!choiceBank.length || expectedCount < 2) {
     return { questions: rawQuestions, repaired: false };
   }
 
@@ -367,12 +361,13 @@ export function repairReadingFillBlankQuestions(
   rawQuestions: RawFillBlankQuestion[],
   range: QuestionRange,
   sourceText: string,
+  allowSourceReconstruction = false,
 ): ReadingFillBlankRepair {
   if (
-    !rawQuestions.length ||
-    rawQuestions.some((question) =>
+    (!rawQuestions.length && !allowSourceReconstruction) ||
+    (!allowSourceReconstruction && rawQuestions.some((question) =>
       !["fill_blank", "single_choice", "multiple_choice"].includes(String(question?.type)),
-    )
+    ))
   ) {
     return { questions: rawQuestions, repaired: false };
   }
@@ -386,18 +381,32 @@ export function repairReadingFillBlankQuestions(
     if (repairedQuestions) return { questions: repairedQuestions, repaired: true };
   }
 
-  if (rawQuestions.length === 1) {
+  if (rawQuestions.length <= 1 || allowSourceReconstruction) {
     const sourceContent = extractSourceFillBlankContent(sourceText, range);
     if (sourceContent) {
       const expectedIds = Array.from(
         { length: range.end - range.start + 1 },
         (_, index) => String(range.start + index),
       );
+      const template = rawQuestions[0] ?? {
+        type: "fill_blank",
+        title: null,
+        content: "",
+        options: [],
+        correctAnswer: null,
+        score: String(expectedIds.length),
+        difficulty: null,
+        explanation: null,
+        reviewNotes: [],
+      };
       return {
         questions: [{
-          ...rawQuestions[0],
+          ...template,
+          type: "fill_blank",
+          title: null,
           content: sourceContent,
-          options: expectedIds.flatMap((id) => normalizeQuestionOptions(rawQuestions[0].options, id)),
+          options: expectedIds.flatMap((id) => normalizeQuestionOptions(template.options, id)),
+          score: String(expectedIds.length),
         }],
         repaired: true,
       };

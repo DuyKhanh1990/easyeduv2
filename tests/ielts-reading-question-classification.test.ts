@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildIELTSSharedBankDropdownQuestions,
+  buildIELTSSharedBankIndependentQuestions,
   classifyIELTSReadingQuestionRanges,
+  extractIELTSReadingIndependentQuestionStems,
   extractIELTSReadingLetterBank,
   extractIELTSReadingQuestionStem,
 } from "../server/lib/ielts-reading-question-classification";
@@ -84,6 +86,38 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     );
   });
 
+  it("extracts source-numbered prompts separately from shared letter banks", () => {
+    const sourceText = [
+      "Questions 1-5 Read paragraphs A-F. Which paragraph contains the information? NB You may use any letter more than once.",
+      "1 Humans' imaginations can cause yawning.",
+      "2 Research shows that yawning is closely related to occupations.",
+      "3 An overview of the latest research in yawning.",
+      "4 Yawning is used to regulate brain temperature.",
+      "5 Scientists discovered evidence disproving the early understanding of yawning.",
+      "Questions 6-9 Match each research result with the university.",
+      "A. University of Albany B. University of Leeds C. University of London",
+      "6 There is no gender difference in the cause of yawning.",
+      "7 People with certain disorders are less likely to be affected by other people yawning.",
+      "8 Yawning is associated with the way people breathe.",
+      "9 People trained to feel empathy are more likely to yawn.",
+      "Questions 10-13 Complete the summary.",
+    ].join(" ");
+
+    expect(extractIELTSReadingIndependentQuestionStems(sourceText, 1, 5)).toEqual([
+      { questionNumber: 1, content: "Humans' imaginations can cause yawning." },
+      { questionNumber: 2, content: "Research shows that yawning is closely related to occupations." },
+      { questionNumber: 3, content: "An overview of the latest research in yawning." },
+      { questionNumber: 4, content: "Yawning is used to regulate brain temperature." },
+      { questionNumber: 5, content: "Scientists discovered evidence disproving the early understanding of yawning." },
+    ]);
+    expect(extractIELTSReadingIndependentQuestionStems(sourceText, 6, 9)).toEqual([
+      { questionNumber: 6, content: "There is no gender difference in the cause of yawning." },
+      { questionNumber: 7, content: "People with certain disorders are less likely to be affected by other people yawning." },
+      { questionNumber: 8, content: "Yawning is associated with the way people breathe." },
+      { questionNumber: 9, content: "People trained to feel empathy are more likely to yawn." },
+    ]);
+  });
+
   it("keeps a true multi-select as checkboxes when there is only one answer slot", () => {
     const result = classifyIELTSReadingQuestionRanges(
       "Questions 25-25. Choose two correct letters from A, B, C, D or E.",
@@ -162,5 +196,38 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       },
     ]);
     expect(questions.every((question) => question.displayMode === "dropdown")).toBe(true);
+  });
+
+  it("builds independent bank questions without linking choices as exclusive", () => {
+    const questions = buildIELTSSharedBankIndependentQuestions(
+      { reviewNotes: [] },
+      [
+        { questionNumber: 6, content: "First prompt." },
+        { questionNumber: 7, content: "Second prompt." },
+      ],
+      [{ id: "A", text: "University A" }, { id: "B", text: "University B" }],
+    );
+
+    expect(questions).toHaveLength(2);
+    expect(questions.map((question) => ({
+      type: question.type,
+      content: question.content,
+      questionNumbers: question.questionNumbers,
+      correctAnswer: question.correctAnswer,
+    }))).toEqual([
+      {
+        type: "single_choice",
+        content: "First prompt. [[select]]",
+        questionNumbers: [6],
+        correctAnswer: null,
+      },
+      {
+        type: "single_choice",
+        content: "Second prompt. [[select]]",
+        questionNumbers: [7],
+        correctAnswer: null,
+      },
+    ]);
+    expect(questions.every((question) => !("exclusiveChoiceSetId" in question))).toBe(true);
   });
 });
