@@ -115,6 +115,25 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     ]);
   });
 
+  it("stops the final letter-bank option before the numbered questions", () => {
+    const sourceText = [
+      "Questions 6-9 Match each of the following research results with the university which it comes from. NB You may use any letter more than once.",
+      "A. University of Albany",
+      "B. University of Leeds",
+      "C. University of London",
+      "6 There is no gender difference in the cause of yawning.",
+      "7 People with certain disorders are less likely to be affected by other people yawning.",
+      "8 Yawning is associated with the way people breathe.",
+      "9 People who are trained to feel empathy for others are more likely to yawn than those who are untrained.",
+    ].join(" ");
+
+    expect(extractIELTSReadingLetterBank(sourceText, 6, 9)).toEqual([
+      { id: "A", text: "University of Albany" },
+      { id: "B", text: "University of Leeds" },
+      { id: "C", text: "University of London" },
+    ]);
+  });
+
   it("creates one distinct dropdown question per printed answer slot", () => {
     const questions = buildIELTSSharedBankDropdownQuestions(
       { reviewNotes: [] },

@@ -72,6 +72,42 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
 
 const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})/gi;
 
+function findNumberedQuestionSeriesStart(
+  text: string,
+  start: number,
+  end: number,
+): number {
+  const findMarker = (questionNumber: number, fromIndex: number) => {
+    const marker = new RegExp(
+      `(?:^|\\s)${questionNumber}[.)]?\\s+(?=[A-Z])`,
+      "g",
+    );
+    marker.lastIndex = fromIndex;
+    return marker.exec(text);
+  };
+
+  for (let fromIndex = 0; fromIndex < text.length;) {
+    const first = findMarker(start, fromIndex);
+    if (!first) return -1;
+
+    let cursor = first.index + first[0].length;
+    let completeSeries = true;
+    for (let questionNumber = start + 1; questionNumber <= end; questionNumber++) {
+      const next = findMarker(questionNumber, cursor);
+      if (!next) {
+        completeSeries = false;
+        break;
+      }
+      cursor = next.index + next[0].length;
+    }
+
+    if (completeSeries) return first.index;
+    fromIndex = first.index + first[0].length;
+  }
+
+  return -1;
+}
+
 function classifyQuestionRange(
   start: number,
   end: number,
@@ -228,6 +264,10 @@ export function extractIELTSReadingLetterBank(
       const remainder = section.slice(startIndex);
       const passageBoundary = remainder.search(/\bREADING\s+PASSAGE\s+\d+\b|\bQuestions?\s+\d{1,3}\s*[-–—]\s*\d{1,3}\b|IELTS\s*Fighter\b/i);
       if (passageBoundary >= 0) endIndex = startIndex + passageBoundary;
+      const questionSeriesBoundary = findNumberedQuestionSeriesStart(remainder, start, end);
+      if (questionSeriesBoundary >= 0) {
+        endIndex = Math.min(endIndex, startIndex + questionSeriesBoundary);
+      }
     }
     const text = section.slice(startIndex, endIndex).replace(/\s+/g, " ").trim();
     return text ? [{ id, text: text.slice(0, 500) }] : [];
