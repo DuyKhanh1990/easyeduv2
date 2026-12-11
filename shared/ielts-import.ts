@@ -182,9 +182,9 @@ export function isIELTSAnswerFormatCompatible(
       format.choiceSource === "none" &&
       format.control === "text";
   }
-  if (format.responseType === "matching") {
-    return type === "matching" && format.control === "matching_pairs";
-  }
+  // Legacy matching-shaped metadata is not a new answer type. Normalize it
+  // through inferIELTSAnswerFormat instead of accepting it for fresh imports.
+  if (format.responseType === "matching") return false;
   return false;
 }
 

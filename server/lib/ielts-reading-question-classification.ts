@@ -125,13 +125,36 @@ type QuestionRangeHeading = RegExpMatchArray & { index: number };
 
 function getUniqueQuestionRangeHeadings(sourceText: string): QuestionRangeHeading[] {
   const seenRanges = new Set<string>();
-  return [...sourceText.matchAll(RANGE_PATTERN)].filter((match): match is QuestionRangeHeading => {
+  const unique = [...sourceText.matchAll(RANGE_PATTERN)].filter((match): match is QuestionRangeHeading => {
     const start = Number(match[1]);
     const end = Number(match[2]);
     const key = `${start}-${end}`;
     if (!start || end < start || seenRanges.has(key)) return false;
     seenRanges.add(key);
     return typeof match.index === "number";
+  });
+  return unique.filter((heading) => {
+    const start = Number(heading[1]);
+    const end = Number(heading[2]);
+    const prefix = sourceText.slice(Math.max(0, heading.index - 220), heading.index)
+      .replace(/\s+/g, " ");
+    if (/you should spend\b[\s\S]{0,140}\bon\s*$/i.test(prefix)) return false;
+
+    const containedRanges = unique
+      .filter((candidate) => candidate !== heading)
+      .map((candidate) => ({
+        start: Number(candidate[1]),
+        end: Number(candidate[2]),
+      }))
+      .filter((range) => range.start >= start && range.end <= end && (range.start > start || range.end < end))
+      .sort((a, b) => a.start - b.start || b.end - a.end);
+    if (containedRanges.length < 2) return true;
+    let nextUncovered = start;
+    for (const range of containedRanges) {
+      if (range.start > nextUncovered) break;
+      if (range.end >= nextUncovered) nextUncovered = range.end + 1;
+    }
+    return nextUncovered <= end;
   });
 }
 
@@ -148,7 +171,7 @@ function findNumberedQuestionSeries(
 ): NumberedQuestionMarker[] | null {
   const findMarker = (questionNumber: number, fromIndex: number) => {
     const marker = new RegExp(
-      `(?:^|\\s)(${questionNumber})[.)]?\\s+(?=[A-Z])`,
+      `(?:^|\\s)(${questionNumber})[.)]?\\s+(?=[A-Za-z])`,
       "g",
     );
     marker.lastIndex = fromIndex;
@@ -207,10 +230,10 @@ function classifyQuestionRange(
   const hasLetterBank = /\bA\s*[-–—]\s*[B-K]\b/i.test(text) ||
     /\b[A-K][.)]\s+\S+/i.test(text) ||
     /\b(?:following|from)\s+A\s*,\s*B\b/i.test(text) ||
-    /\bparagraphs?\s+A\s*[-–—]\s*[A-K]\b/i.test(text) ||
+    /\bparagraphs?\b[\s\S]{0,20}\b([A-K])\s*[-–—]\s*[A-K]\b/i.test(text) ||
     /any letter more than once/i.test(text);
   const hasRomanHeadingBank = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(text) &&
-    /\b(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)[.)]\s+\S+/i.test(text);
+    /(?:^|\s)(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)(?:[.)]\s*|\s+)(?=[A-Z])/.test(text);
   const hasSharedBank = hasLetterBank || hasRomanHeadingBank;
   const hasMatchInstruction =
     /\bmatch(?:ing)?\b/i.test(text) ||
@@ -220,8 +243,8 @@ function classifyQuestionRange(
     /\bcorrect\s+ending\b/i.test(text);
   const hasSingleSelectBankInstruction =
     hasMatchInstruction ||
-    /choose\s+(?:the\s+)?(?:correct\s+)?(?:letter|heading)\b[\s\S]{0,160}\b(?:from|list|below|A\s*[-–—]\s*[B-K])\b/i.test(text) ||
-    /complete\s+(?:the\s+)?(?:summary|sentences?)\b[\s\S]{0,220}\b(?:letter|ending|A\s*[-–—]\s*[B-K])\b/i.test(text);
+    /choose\s+(?:(?:the\s+)?(?:correct\s+)?(?:letter|heading)|(?:two|2)\s+(?:correct\s+)?letters?)\b[\s\S]{0,160}\b(?:from|list|below|A\s*[-–—]\s*[B-K])\b/i.test(text) ||
+    /complete\s+(?:(?:the\s+)?following\s+|the\s+)?(?:summary|sentences?)\b[\s\S]{0,300}\b(?:letter|ending|list|A\s*[-–—]\s*[B-K])\b/i.test(text);
   const isYesNoOrTrueFalseNotGiven =
     /do the following statements agree/i.test(text) &&
     /\b(?:true|yes)\b[\s\S]*?\b(?:false|no)\b[\s\S]*?\bnot given\b/i.test(text);
@@ -400,10 +423,11 @@ export function extractIELTSReadingLetterBank(
   const sectionStart = (heading.index ?? 0) + heading[0].length;
   const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
   const section = sourceText.slice(sectionStart, sectionEnd)
-    .replace(/---\s*PAGE\s+\d+\s*---/gi, " ");
-  const allLabels = [...section.matchAll(/(?:^|\s)([A-K])[.)]\s+/gi)];
+    .replace(/---\s*PAGE\s+\d+\s*---/gi, " ")
+    .replace(/IELTS\s*Fighter\s*[–-][\s\S]{0,500}?\bGroup:\s*\S+/gi, " ");
+  const allLabels = [...section.matchAll(/(?<!\S)([A-K])[.)]\s+/gi)];
   const declaredParagraphRange = section.match(
-    /\bparagraphs?\s+([A-K])\s*[-–—]\s*([A-K])\b/i,
+    /\bparagraphs?\b[\s\S]{0,20}\b([A-K])\s*[-–—]\s*([A-K])\b/i,
   );
   const paragraphBank = declaredParagraphRange
     ? (() => {
@@ -420,7 +444,7 @@ export function extractIELTSReadingLetterBank(
   const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-K])\b/i);
   const hasHeadingList = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(section);
   const romanLabels = hasHeadingList
-    ? [...section.matchAll(/(?:^|\s)(i|ii|iii|iv|v|vi|vii|viii|ix|x)[.)]\s+/gi)]
+    ? [...section.matchAll(/(?<!\S)(i|ii|iii|iv|v|vi|vii|viii|ix|x)(?:[.)]\s*|\s+)(?=[A-Z])/gi)]
     : [];
   const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
   const romanChain = romanLabels.flatMap((first, firstIndex) => {
@@ -457,7 +481,24 @@ export function extractIELTSReadingLetterBank(
       const id = String(match[1]).toLowerCase();
       const startIndex = (match.index ?? 0) + match[0].length;
       const next = romanChain[optionIndex + 1];
-      const endIndex = next?.index ?? section.length;
+      let endIndex = next?.index ?? section.length;
+      if (!next) {
+        const remainder = section.slice(startIndex);
+        const passageBoundary = remainder.search(/\bREADING\s+PASSAGE\s+\d+\b|\bquestions?\s+\d{1,3}\s*[-–—]\s*\d{1,3}\b|IELTS\s*Fighter\b/i);
+        if (passageBoundary >= 0) endIndex = startIndex + passageBoundary;
+        const nextLetterBankBoundary = remainder.search(/(?:^|\s)[A-K][.)]\s+/i);
+        if (nextLetterBankBoundary >= 0) {
+          endIndex = Math.min(endIndex, startIndex + nextLetterBankBoundary);
+        }
+        const titleBeforeParagraph = remainder.match(/\s+([A-Z][a-z]+(?:\s+[a-z]+){0,5})\s+A[.)]\s+/);
+        if (titleBeforeParagraph?.index !== undefined) {
+          endIndex = Math.min(endIndex, startIndex + titleBeforeParagraph.index);
+        }
+        const questionSeriesBoundary = findNumberedQuestionSeriesStart(remainder, start, end);
+        if (questionSeriesBoundary >= 0) {
+          endIndex = Math.min(endIndex, startIndex + questionSeriesBoundary);
+        }
+      }
       const text = section.slice(startIndex, endIndex).replace(/\s+/g, " ").trim();
       return text ? [{ id, text: text.slice(0, 500) }] : [];
     });
@@ -533,7 +574,7 @@ export function extractIELTSReadingQuestionStem(
   const instruction = section.slice(instructionEnd).match(/write (?:your answers|the appropriate letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i);
   if (!instruction) return "";
   const afterInstructions = section.slice(instructionEnd + instruction[0].length).trim();
-  const firstOption = afterInstructions.search(/(?:^|\s)[A-H][.)]\s+/i);
+  const firstOption = afterInstructions.search(/(?:^|\s)[A-K][.)]\s+/i);
   const stem = (firstOption >= 0 ? afterInstructions.slice(0, firstOption) : afterInstructions)
     .replace(/(?:^|\s)---\s*PAGE\s+\d+\s*---\s*$/gi, "")
     .trim();

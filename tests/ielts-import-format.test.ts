@@ -85,7 +85,7 @@ describe("IELTS canonical answer format", () => {
     })).toBe(2);
   });
 
-  it("distinguishes shared-bank matching from actual matching pairs", () => {
+  it("normalizes matching questions to the three answer semantics", () => {
     expect(inferIELTSAnswerFormat({
       type: "matching",
       content: "Select a university.",
@@ -100,8 +100,9 @@ describe("IELTS canonical answer format", () => {
       content: "Match the fixed pairs.",
       options: [],
     })).toMatchObject({
-      responseType: "matching",
-      control: "matching_pairs",
+      responseType: "single_select",
+      control: "dropdown",
+      choiceSource: "unknown",
     });
   });
 });

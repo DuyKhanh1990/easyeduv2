@@ -673,7 +673,7 @@ function normalizeIELTSImport(
             )?.options ?? sourceChoiceBank
           : sourceChoiceBank;
       const choiceBank = Array.isArray(rawChoiceBank)
-        ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
+        ? rawChoiceBank.slice(0, 11).flatMap((choice: any, index: number) => {
           const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
           if (!text) return [];
           const fallbackId = String.fromCharCode(65 + index);
@@ -800,11 +800,10 @@ function normalizeIELTSImport(
           };
         }
         if (normalizedQuestion.type !== "single_choice") return normalizedQuestion;
-        const shouldUseDropdown = choiceBank.length > 0 || normalizedQuestion.displayMode === "dropdown";
         return {
           ...normalizedQuestion,
           options: choiceBank.length > 0 ? choiceBank : normalizedQuestion.options,
-          displayMode: shouldUseDropdown ? "dropdown" as const : "radio" as const,
+          displayMode: "dropdown" as const,
           dropdownLabelMode: choiceBank.length > 0 ? "id" as const : normalizedQuestion.dropdownLabelMode,
           reviewNotes: choiceBank.length > 0
             ? normalizedQuestion.reviewNotes.filter((note) => note !== "Kiểm tra lại các phương án trả lời.")
@@ -844,18 +843,25 @@ function normalizeIELTSImport(
         answerSlotEnd !== null &&
         questions.length === answerSlotEnd - answerSlotStart + 1
       ) {
-        const statusOptions = [
-          { id: "TRUE", text: "TRUE" },
-          { id: "FALSE", text: "FALSE" },
-          { id: "NOT GIVEN", text: "NOT GIVEN" },
-        ];
+        const usesYesNo = /\bYES\b[\s\S]*?\bNO\b[\s\S]*?\bNOT GIVEN\b/i.test(normalizedInstructionsText);
+        const statusOptions = usesYesNo
+          ? [
+              { id: "YES", text: "YES" },
+              { id: "NO", text: "NO" },
+              { id: "NOT GIVEN", text: "NOT GIVEN" },
+            ]
+          : [
+              { id: "TRUE", text: "TRUE" },
+              { id: "FALSE", text: "FALSE" },
+              { id: "NOT GIVEN", text: "NOT GIVEN" },
+            ];
         questions = questions.map((question) => ({
           ...question,
           type: "single_choice",
           title: null,
           content: question.content.replace(/\{\d+\}/g, "").trim(),
           options: statusOptions,
-          displayMode: "radio",
+          displayMode: "dropdown",
           correctAnswer: question.type === "single_choice" ? question.correctAnswer : null,
         }));
       }
@@ -1219,16 +1225,18 @@ Người dùng đã chọn kỹ năng trong giao diện. Chỉ phân tích kỹ 
 - Writing: mỗi Task là một phần writing. Đề bài/yêu cầu trả lời là essay question; nếu có biểu đồ, bảng hoặc văn bản nguồn, chép phần tư liệu đọc được vào passageText để hiển thị ở panel trái. Không tạo đáp án đúng cho bài tự luận.
 - Speaking: giữ thứ tự Part 1, Part 2, Part 3; mỗi câu hỏi nói là essay prompt, chép cue card và các gạch đầu dòng nguyên văn vào hướng dẫn/đề bài, không tự tạo câu trả lời mẫu hoặc transcript.
 
-Chỉ dùng question types: single_choice, multiple_choice, fill_blank, essay, matching. Reading/Listening không dùng essay trừ khi đề thật sự yêu cầu câu trả lời viết tự do. Matching chỉ dùng cho quan hệ cặp một-một thực sự; dạng mỗi câu chọn một chữ từ danh sách chung phải dùng single_choice + dropdown.
-- TRUE/FALSE/NOT GIVEN và câu chọn một đáp án là single_choice; chọn nhiều đáp án là multiple_choice.
-- Dạng điền liên tục / summary / note completion: gộp cùng đoạn thành một fill_blank, giữ nội dung nguyên văn và placeholder theo số câu như {23}, {24}; options có một mục cho mỗi ô, id đúng số câu, score=1. Nếu câu là các phát biểu hoặc câu hỏi độc lập, tạo một câu riêng cho mỗi số.
-- Matching thông tin/người/đặc điểm bằng danh sách chung A–H: tạo single_choice cho từng số, dùng displayMode="dropdown", dropdownLabelMode="id" và choiceBank; không tạo matching một-một cho dạng này vì chữ cái có thể được dùng lại.
-- Dạng chọn hai đáp án có hai số/ô riêng: tạo đúng hai câu/ô riêng, giữ câu dẫn chung trong instructions và không lặp danh sách lựa chọn trong từng câu.
+Chỉ dùng question types: single_choice, multiple_choice, fill_blank, essay. Reading/Listening không dùng essay trừ khi đề thật sự yêu cầu câu trả lời viết tự do. Với mọi dạng Matching có một đáp án cho mỗi số, dùng single_choice; không dùng question type matching.
+- Mọi dạng trả lời quy về đúng ba kiểu: single_select, multi_select, text_entry. TRUE/FALSE/NOT GIVEN, YES/NO/NOT GIVEN, multiple choice một đáp án, matching headings/information/features/paragraphs đều là single_choice.
+- Nếu đề cho sẵn danh sách lựa chọn (A–D, A–K, chữ số La Mã i–x hoặc danh sách tên/nhãn), mỗi số câu chọn một mục bằng dropdown. Giữ nguyên choiceBank dùng chung nếu danh sách áp dụng cho cả nhóm.
+- Chỉ dùng multiple_choice/multi_select khi một số câu in trên đề yêu cầu chọn từ hai đáp án trở lên. Nếu dải câu có hai số/ô trả lời riêng, tạo đúng hai câu single_choice dropdown, mỗi ô nhận một đáp án.
+- Chỉ dùng fill_blank/text_entry khi đề không cho sẵn ngân hàng lựa chọn và người học phải tự nhập chữ hoặc số. Summary/notes/table có danh sách A–K vẫn là single_choice dropdown, không phải text entry.
+- Dạng summary/note/table có chỗ trống nằm trong đoạn liền mạch dùng layout=inline; câu hỏi đánh số tách riêng dùng layout=separate_items. Không suy ra inline chỉ từ câu “write your answers in boxes N–M”.
+- Dạng điền từ tự nhập: giữ nội dung nguyên văn và placeholder theo số câu như {23}, {24}; options có một mục cho mỗi ô, id đúng số câu, score=1.
 - Dropdown dùng marker chính xác [[select]] tại đúng vị trí; không viết [[select:22]]. Chỉ fill_blank dùng placeholder có số như {22}. Nếu không có marker, dropdown xuất hiện cuối câu.
-- Với nhóm Questions N–M, số answer slot phải đúng M−N+1. Mỗi fill_blank placeholder và mỗi cặp matching tính là một slot.
-- Mô tả answerFormat bằng năm thuộc tính độc lập: responseType (single_select, multi_select, text_entry, matching, unknown), choiceSource (per_question, shared_bank, none, unknown), control (radio, dropdown, checkboxes, text, matching_pairs, unknown), layout (inline, separate_items, diagram, unknown), reusePolicy (allow, unique, not_applicable, unknown).
-- Dropdown không phải responseType riêng: một câu chọn một đáp án từ ngân hàng chung luôn là single_select + shared_bank + dropdown; đoạn văn liền mạch dùng layout=inline, câu tách riêng dùng layout=separate_items. Hai cách trình bày phải giữ nguyên cùng loại trả lời.
-- Câu điền từ là text_entry + none + text; câu chọn nhiều trong một số câu là multi_select + checkboxes; nối cặp thật sự là matching. “May use any letter more than once” đặt reusePolicy=allow; chỉ đặt unique khi hướng dẫn yêu cầu rõ.
+- Với nhóm Questions N–M, số answer slot phải đúng M−N+1; mỗi số in trên đề tương ứng đúng một ô trả lời.
+- Mô tả answerFormat bằng năm thuộc tính độc lập: responseType (single_select, multi_select, text_entry, unknown), choiceSource (per_question, shared_bank, none, unknown), control (dropdown, checkboxes, text, unknown), layout (inline, separate_items, diagram, unknown), reusePolicy (allow, unique, not_applicable, unknown).
+- Dropdown không phải responseType riêng: mọi câu single_select có đáp án định sẵn dùng dropdown; nhóm dùng chung ngân hàng có choiceSource=shared_bank. Đoạn văn liền mạch dùng layout=inline, câu tách riêng dùng layout=separate_items.
+- Câu tự điền là text_entry + none + text; một số câu có nhiều đáp án là multi_select + checkboxes. “May use any letter more than once” đặt reusePolicy=allow; chỉ đặt unique khi hướng dẫn yêu cầu rõ.
 - Không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều câu.
 - Không tự tạo câu hỏi, không suy đoán đáp án. Chỉ điền correctAnswer/answers khi file ghi rõ (kể cả answer key); nếu không, để null/rỗng và ghi reviewNotes hoặc warnings.
 - Mỗi group có title ngắn, instructions nguyên văn, choiceBank nếu có danh sách dùng chung, sourcePage khi phụ thuộc hình, requiresVisualSupport=true khi cần hình/sơ đồ.
@@ -1247,27 +1255,27 @@ Trả về CHỈ JSON:
         "instructions": "hướng dẫn chung hoặc null",
         "choiceBank": [{"id":"A","text":"nội dung"}],
        "answerFormat": {
-         "responseType": "single_select | multi_select | text_entry | matching | unknown",
+          "responseType": "single_select | multi_select | text_entry | unknown",
          "choiceSource": "per_question | shared_bank | none | unknown",
-         "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+          "control": "dropdown | checkboxes | text | unknown",
          "layout": "inline | separate_items | diagram | unknown",
          "reusePolicy": "allow | unique | not_applicable | unknown"
        },
         "sourcePage": null,
         "requiresVisualSupport": false,
         "questions": [{
-          "type": "single_choice | multiple_choice | fill_blank | essay | matching",
+          "type": "single_choice | multiple_choice | fill_blank | essay",
           "title": null,
           "content": "nội dung câu hỏi/yêu cầu",
          "questionNumbers": [1],
          "answerFormat": {
-           "responseType": "single_select | multi_select | text_entry | matching | unknown",
+           "responseType": "single_select | multi_select | text_entry | unknown",
            "choiceSource": "per_question | shared_bank | none | unknown",
-           "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+           "control": "dropdown | checkboxes | text | unknown",
            "layout": "inline | separate_items | diagram | unknown",
            "reusePolicy": "allow | unique | not_applicable | unknown"
          },
-          "displayMode": "radio | dropdown",
+           "displayMode": "dropdown",
           "dropdownLabelMode": "full | id",
           "options": [],
           "correctAnswer": null,
@@ -1290,6 +1298,9 @@ Chia mỗi Reading Passage thành một part riêng, theo đúng thứ tự. Ch�
 Quy tắc nhận diện:
 - Dựa vào các tiêu đề "READING PASSAGE" và từng dải "Questions N–M" để xác định ranh giới nhóm. Mỗi số câu chỉ thuộc một nhóm.
 - Đếm answer slot theo dải câu in trong PDF: Questions N–M luôn có đúng M−N+1 slot. Không được tạo thêm slot, lặp số hoặc lấy số đo trong bài đọc làm số câu.
+- Chỉ dùng ba kiểu trả lời: single_select, multi_select, text_entry. Hễ có đáp án/lựa chọn định sẵn thì mỗi số câu dùng một dropdown; matching headings/information/features, T/F/NG và YES/NO/NG đều là single_select. Chỉ dùng multi_select nếu một số câu riêng lẻ yêu cầu chọn từ hai đáp án; không gộp hai số in riêng thành một ô nhiều lựa chọn.
+- Chỉ dùng text_entry khi không có ngân hàng lựa chọn và người học phải tự nhập. Summary có danh sách lựa chọn A–K hoặc i–x vẫn là single_select.
+- Chỉ đánh dấu inline khi chỗ trống/dropdown nằm trong cùng đoạn văn, bảng hoặc ghi chú; không dùng hướng dẫn “write answers in boxes N–M” làm bằng chứng inline.
 - Với sơ đồ, bảng và nhãn nằm trong ảnh, đọc số ở từng ô từ hình PDF. Chỉ tạo slot cho các số câu được in trong sơ đồ; giữ nguyên ID số câu trong cả placeholder {N} và options[].id. Nếu không đọc rõ nội dung nhãn, giữ đúng slot và ghi reviewNotes, không đoán thêm hoặc đổi số.
 - Với câu điền liên tục, gộp thành fill_blank và đặt placeholder có số câu thật, ví dụ {17}, {18}; options có đúng một phần tử cho mỗi số. Với câu độc lập, tạo một câu riêng cho mỗi số.
 - Với dạng chọn chữ từ answer bank chung, tạo một single_choice dropdown cho từng số, giữ choiceBank dùng chung. Với câu chọn hai chữ cái cho hai số, tạo đúng hai slot riêng.
@@ -1310,27 +1321,27 @@ Chỉ trả JSON object theo cấu trúc:
       "instructions": "hướng dẫn nguyên văn hoặc null",
       "choiceBank": [{"id":"A","text":"nội dung"}],
          "answerFormat": {
-           "responseType": "single_select | multi_select | text_entry | matching | unknown",
+         "responseType": "single_select | multi_select | text_entry | unknown",
            "choiceSource": "per_question | shared_bank | none | unknown",
-           "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+         "control": "dropdown | checkboxes | text | unknown",
            "layout": "inline | separate_items | diagram | unknown",
            "reusePolicy": "allow | unique | not_applicable | unknown"
          },
       "sourcePage": null,
       "requiresVisualSupport": false,
       "questions": [{
-        "type": "single_choice | multiple_choice | fill_blank | matching",
+        "type": "single_choice | multiple_choice | fill_blank",
         "title": null,
         "content": "nội dung nguyên văn",
         "questionNumbers": [1],
            "answerFormat": {
-             "responseType": "single_select | multi_select | text_entry | matching | unknown",
+            "responseType": "single_select | multi_select | text_entry | unknown",
              "choiceSource": "per_question | shared_bank | none | unknown",
-             "control": "radio | dropdown | checkboxes | text | matching_pairs | unknown",
+            "control": "dropdown | checkboxes | text | unknown",
              "layout": "inline | separate_items | diagram | unknown",
              "reusePolicy": "allow | unique | not_applicable | unknown"
            },
-        "displayMode": "radio | dropdown",
+         "displayMode": "dropdown",
         "dropdownLabelMode": "full | id",
         "options": [],
         "correctAnswer": null,

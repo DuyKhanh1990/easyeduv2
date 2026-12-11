@@ -13,7 +13,7 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     const sourceText = [
       "Questions 1 - 5 Read paragraphs A-F. Which paragraph contains the information? NB You may use any letter more than once.",
       "Questions 6 - 9 Match each result with the university. NB You may use any letter more than once. A. University One B. University Two",
-      "Questions 10 - 13 Complete the summary below. Choose ONE WORD from the passage for each answer. Write your answers in boxes 10-13 on your answer sheet.",
+      "Questions 10 - 13 Complete the summary below. Choose ONE WORD from the passage for each answer. Write your answers in boxes 10-13 on your answer sheet. The system 10........ in 11........, with 12........ and 13........",
       "Questions 14 - 16 Do the following statements agree with the information? TRUE if it agrees FALSE if it contradicts NOT GIVEN if there is no information.",
       "Questions 17 - 19 Complete the diagram below. Choose NO MORE THAN THREE WORDS from the passage for each answer.",
       "Questions 20 - 24 Use the information to match the advantages and disadvantages. Write the appropriate letters A-H in boxes 20-24 on your answer sheet. Text 20........ 21........ 22........ 23........ 24........ A. option one B. option two",
@@ -207,6 +207,100 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { id: "A", text: "University of Albany" },
       { id: "B", text: "University of Leeds" },
       { id: "C", text: "University of London" },
+    ]);
+  });
+
+  it("ignores repeated range mentions and keeps later question text out of the bank", () => {
+    const sourceText = [
+      "Questions 6-9 Match each result with the university which it comes from.",
+      "A. University of Albany",
+      "B. University of Leeds",
+      "C. University of London",
+      "Questions 6-9: use the university list above for each statement.",
+      "6 There is no gender difference in the cause of yawning.",
+      "7 People with certain disorders are less likely to be affected by other people yawning.",
+      "8 Yawning is associated with the way people breathe.",
+      "9 People trained to feel empathy are more likely to yawn.",
+      "Questions 10-12 Complete the notes.",
+    ].join(" ");
+
+    expect(classifyIELTSReadingQuestionRanges(sourceText)).toHaveLength(2);
+    expect(extractIELTSReadingLetterBank(sourceText, 6, 9)).toEqual([
+      { id: "A", text: "University of Albany" },
+      { id: "B", text: "University of Leeds" },
+      { id: "C", text: "University of London" },
+    ]);
+    expect(extractIELTSReadingIndependentQuestionStems(sourceText, 6, 9)).toHaveLength(4);
+  });
+
+  it("recognizes a Roman-numeral heading bank and an A–K summary bank", () => {
+    const romanSource = [
+      "You should spend 20 minutes on Questions 1-40.",
+      "Questions 14-18 Choose the correct heading for each paragraph from the list of headings below.",
+      "i A new beginning ii An unusual example iii A later development iv A risk to avoid",
+      "v A useful discovery vi The final stage vii A common belief viii A different view ix A new method",
+      "Questions 14-18: select one heading for each paragraph.",
+    ].join(" ");
+    const letterSource = [
+      "Questions 5-10 Complete the summary below. Choose the correct letter, A-K, for each answer.",
+      "The process 5........ begins with 6........ and then uses 7........, 8........, 9........ and 10.........",
+      "A. First B. Second C. Third D. Fourth E. Fifth F. Sixth G. Seventh H. Eighth I. Ninth J. Tenth K. Eleventh",
+      "Questions 11-13 Do the following statements agree? YES NO NOT GIVEN.",
+    ].join(" ");
+
+    const roman = classifyIELTSReadingQuestionRanges(romanSource)[0];
+    const summary = classifyIELTSReadingQuestionRanges(letterSource)[0];
+
+    expect(roman.answerFormat).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "shared_bank",
+      control: "dropdown",
+      layout: "separate_items",
+    });
+    expect(extractIELTSReadingLetterBank(romanSource, 14, 18)).toHaveLength(9);
+    expect(extractIELTSReadingLetterBank(romanSource, 14, 18).at(-1)?.text).toBe("A new method");
+    const romanWithFollowingPassage = `${romanSource} Follow your nose A. paragraph text follows.`;
+    expect(extractIELTSReadingLetterBank(romanWithFollowingPassage, 14, 18).at(-1)?.text).toBe("A new method");
+    expect(summary.answerFormat).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "shared_bank",
+      control: "dropdown",
+      layout: "inline",
+    });
+    expect(extractIELTSReadingLetterBank(letterSource, 5, 10)).toHaveLength(11);
+  });
+
+  it("keeps each printed answer slot single-select when two letters are requested", () => {
+    const sourceText = [
+      "Questions 25-26 Choose TWO letters, A-E, for the two answers.",
+      "What are the two advantages? Write your answers in boxes 25 and 26.",
+      "A. First B. Second C. Third D. Fourth E. Fifth",
+      "Questions 27-27 Choose TWO answers, A-E.",
+    ].join(" ");
+
+    expect(classifyIELTSReadingQuestionRanges(sourceText).map((item) => item.answerFormat.responseType))
+      .toEqual(["single_select", "multi_select"]);
+  });
+
+  it("removes overall passage ranges and keeps lowercase question stems out of the bank", () => {
+    const sourceText = [
+      "You should spend about 20 minutes on Questions 1-13, based on Reading Passage 1.",
+      "Questions 1-5 Do the following statements agree? TRUE FALSE NOT GIVEN.",
+      "Questions 6-9 Which of the following statements belongs to visitor categories in the box? Please choose A, B or C for each statement.",
+      "A. Festival visitors B. Picnic visitors C. Both groups",
+      "6 have a focused destination.",
+      "7 prepare well in advance.",
+      "8 visit local farms.",
+      "9 recommend activities.",
+      "Questions 10-13 Complete the summary.",
+    ].join(" ");
+
+    expect(classifyIELTSReadingQuestionRanges(sourceText).map(({ start, end }) => `${start}-${end}`))
+      .toEqual(["1-5", "6-9", "10-13"]);
+    expect(extractIELTSReadingLetterBank(sourceText, 6, 9)).toEqual([
+      { id: "A", text: "Festival visitors" },
+      { id: "B", text: "Picnic visitors" },
+      { id: "C", text: "Both groups" },
     ]);
   });
 
