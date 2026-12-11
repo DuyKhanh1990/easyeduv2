@@ -45,7 +45,7 @@ function classifyQuestionRange(
 
   if (/choose\s+(?:two|2)\s+(?:correct\s+)?letters?\b/i.test(text)) {
     return {
-      start, end, family: "multiple_selection", responseMode: "shared_bank_dropdown",
+      start, end, family: "multiple_selection", responseMode: "checkboxes",
       layout: "independent_items", confidence: "high", evidence: "đề yêu cầu chọn hai chữ cái",
     };
   }
@@ -132,15 +132,65 @@ export function extractIELTSReadingLetterBank(
   const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
   const section = sourceText.slice(sectionStart, sectionEnd)
     .replace(/---\s*PAGE\s+\d+\s*---/gi, " ");
-  const labels = [...section.matchAll(/(?:^|\s)([A-H])[.)]\s+/gi)];
+  const allLabels = [...section.matchAll(/(?:^|\s)([A-H])[.)]\s+/gi)];
+  const declaredLetterRange = section.match(/(?:listed|following|from)\s+(?:the\s+following\s+)?A\s*[-–—]\s*([B-H])\b/i);
+  const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-H])\b/i);
+  const declaredEnd = declaredLetterList?.[1]?.toUpperCase() ?? declaredLetterRange?.[1]?.toUpperCase();
+
+  const candidateChains = allLabels.flatMap((firstLabel, firstIndex) => {
+    if (String(firstLabel[1]).toUpperCase() !== "A") return [];
+    const chain = [firstLabel];
+    let expectedCode = "B".charCodeAt(0);
+    for (let labelIndex = firstIndex + 1; labelIndex < allLabels.length && chain.length < 8; labelIndex++) {
+      const nextLabel = allLabels[labelIndex];
+      const nextId = String(nextLabel[1]).toUpperCase();
+      if (nextId !== String.fromCharCode(expectedCode)) break;
+      chain.push(nextLabel);
+      expectedCode += 1;
+      if (declaredEnd && nextId === declaredEnd) break;
+    }
+    return chain.length >= 2 ? [chain] : [];
+  });
+  const labels = candidateChains.sort((a, b) => b.length - a.length)[0] ?? [];
   if (labels.length < 2) return [];
 
-  return labels.slice(0, 8).flatMap((match, optionIndex) => {
+  return labels.flatMap((match, optionIndex) => {
     const id = String(match[1]).toUpperCase();
     const startIndex = (match.index ?? 0) + match[0].length;
     const next = labels[optionIndex + 1];
-    const endIndex = next?.index ?? section.length;
+    let endIndex = next?.index ?? section.length;
+    if (!next) {
+      const remainder = section.slice(startIndex);
+      const passageBoundary = remainder.search(/\bREADING\s+PASSAGE\s+\d+\b|\bQuestions?\s+\d{1,3}\s*[-–—]\s*\d{1,3}\b|IELTS\s*Fighter\b/i);
+      if (passageBoundary >= 0) endIndex = startIndex + passageBoundary;
+    }
     const text = section.slice(startIndex, endIndex).replace(/\s+/g, " ").trim();
     return text ? [{ id, text: text.slice(0, 500) }] : [];
   });
+}
+
+export function extractIELTSReadingQuestionStem(
+  sourceText: string,
+  start: number,
+  end: number,
+): string {
+  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const index = headings.findIndex((heading) =>
+    Number(heading[1]) === start && Number(heading[2]) === end,
+  );
+  if (index < 0) return "";
+  const heading = headings[index];
+  const sectionStart = (heading.index ?? 0) + heading[0].length;
+  const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
+  const section = sourceText.slice(sectionStart, sectionEnd).replace(/\s+/g, " ").trim();
+  const instructionEnd = section.search(/write (?:your answers|the appropriate letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i);
+  if (instructionEnd < 0) return "";
+  const instruction = section.slice(instructionEnd).match(/write (?:your answers|the appropriate letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i);
+  if (!instruction) return "";
+  const afterInstructions = section.slice(instructionEnd + instruction[0].length).trim();
+  const firstOption = afterInstructions.search(/(?:^|\s)[A-H][.)]\s+/i);
+  const stem = (firstOption >= 0 ? afterInstructions.slice(0, firstOption) : afterInstructions)
+    .replace(/(?:^|\s)---\s*PAGE\s+\d+\s*---\s*$/gi, "")
+    .trim();
+  return stem.length >= 8 ? stem.slice(0, 4_000) : "";
 }

@@ -248,8 +248,8 @@ export function registerExamSectionQuestionRoutes(app: Express): void {
         questions: section.questions.map(sq => {
           const q = sq.question;
 
-          // ── fill_blank: add contentParts ──────────────────────────────────
-          if (q.type === "fill_blank" && q.content) {
+          // ── blank/dropdown content: add contentParts ─────────────────────
+          if ((q.type === "fill_blank" || q.type === "dropdown") && q.content) {
             const parts = q.content.split(/(\{\d+\})/g);
             const contentParts = parts.map(part => {
               const match = part.match(/^\{(\d+)\}$/);

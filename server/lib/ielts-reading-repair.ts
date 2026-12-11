@@ -201,7 +201,7 @@ export function repairReadingChoiceBankSummary(
       questionNumbers,
       options: questionNumbers.map((id) => ({ id: String(id), score: 1, answers: [] })),
       correctAnswer: null,
-      score: 1,
+      score: expectedCount,
       reviewNotes: [
         ...(Array.isArray(firstQuestion.reviewNotes)
           ? firstQuestion.reviewNotes.filter((note): note is string => typeof note === "string")

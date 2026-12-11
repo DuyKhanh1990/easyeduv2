@@ -33,6 +33,10 @@ type ExamWithUsers = Exam & { createdByName: string | null; updatedByName: strin
 
 type Answers = Record<string, string | string[] | Record<string, string>>;
 
+function isSlotFillType(type: string): boolean {
+  return type === "fill_blank" || type === "dropdown";
+}
+
 const SECTION_TYPE_META: Record<string, { label: string; icon: any; color: string }> = {
   listening: { label: "Nghe", icon: Headphones, color: "text-blue-600" },
   speaking:  { label: "Nói",  icon: Mic,         color: "text-green-600" },
@@ -57,6 +61,38 @@ function multipleChoiceIsCorrect(correctAnswer: string | null | undefined, given
   const givenNorm = given.map(s => String(s).trim().toUpperCase());
   if (correct.length === 0 || correct.length !== givenNorm.length) return false;
   return correct.every(c => givenNorm.includes(c));
+}
+
+function getMultipleChoiceAnswerSlotCount(question: Question): number {
+  if (!Array.isArray(question.options)) return 0;
+  const option = (question.options as any[]).find((item) =>
+    Number(item?.requiredSelectionCount) > 0 && Array.isArray(item?.answerSlotNumbers),
+  );
+  return Array.isArray(option?.answerSlotNumbers) ? option.answerSlotNumbers.length : 0;
+}
+
+function getMultipleChoiceCorrectSlotCount(
+  question: Question,
+  given: string[],
+): number {
+  const answerSlotCount = getMultipleChoiceAnswerSlotCount(question);
+  if (!answerSlotCount) {
+    return multipleChoiceIsCorrect(question.correctAnswer, given) ? 1 : 0;
+  }
+  const correct = parseMultipleChoiceAnswers(question.correctAnswer);
+  const selected = new Set(given.map((value) => value.trim().toUpperCase()));
+  return correct.filter((answer) => selected.has(answer)).length;
+}
+
+function calcMultipleChoiceEarned(question: Question, given: string[]): number {
+  const required = getMultipleChoiceAnswerSlotCount(question);
+  if (!required) {
+    return multipleChoiceIsCorrect(question.correctAnswer, given)
+      ? parseFloat(String(question.score)) || 0
+      : 0;
+  }
+  const score = parseFloat(String(question.score)) || 0;
+  return getMultipleChoiceCorrectSlotCount(question, given) * (score / required);
 }
 
 function getExclusiveChoiceSetId(question: Question): string | null {
@@ -127,7 +163,15 @@ function getQuestionNumberRange(
   siblings: SectionQuestionRow[] = [],
 ): { start: number; end: number } {
   const question = sq.question;
-  if (question.type === "fill_blank" && Array.isArray(question.options)) {
+  if (question.type === "multiple_choice" && Array.isArray(question.options)) {
+    const slotNumbers = (question.options as any[]).find((option) =>
+      Array.isArray(option?.answerSlotNumbers),
+    )?.answerSlotNumbers;
+    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) {
+      return { start: Math.min(...slotNumbers), end: Math.max(...slotNumbers) };
+    }
+  }
+  if (isSlotFillType(question.type) && Array.isArray(question.options)) {
     const blankNumbers = getFillBlankQuestionNumbers(sq, fallbackIndex);
     if (blankNumbers.length) {
       return { start: Math.min(...blankNumbers), end: Math.max(...blankNumbers) };
@@ -168,7 +212,13 @@ function getQuestionSlotNumbers(
   fallbackIndex: number,
   siblings: SectionQuestionRow[] = [],
 ): number[] {
-  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+  if (sq.question.type === "multiple_choice" && Array.isArray(sq.question.options)) {
+    const slotNumbers = (sq.question.options as any[]).find((option) =>
+      Array.isArray(option?.answerSlotNumbers),
+    )?.answerSlotNumbers;
+    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) return slotNumbers.map(Number);
+  }
+  if (isSlotFillType(sq.question.type) && Array.isArray(sq.question.options)) {
     const questionNumbers = getFillBlankQuestionNumbers(sq, fallbackIndex);
     if (questionNumbers.length) return questionNumbers;
   }
@@ -187,13 +237,19 @@ function getQuestionRowFallbackIndex(
 }
 
 function getAnsweredSlotCount(sq: SectionQuestionRow, answer: Answers[string]): number {
-  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+  if (isSlotFillType(sq.question.type) && Array.isArray(sq.question.options)) {
     const blankCount = sq.question.options.length;
     const values = String(answer ?? "").split("|||");
     return Array.from({ length: blankCount }, (_, index) => values[index]?.trim())
       .filter(Boolean).length;
   }
   if (!answer) return 0;
+  if (sq.question.type === "multiple_choice" && Array.isArray(sq.question.options)) {
+    const slots = (sq.question.options as any[]).find((option) =>
+      Array.isArray(option?.answerSlotNumbers),
+    )?.answerSlotNumbers;
+    if (Array.isArray(slots)) return Math.min(slots.length, Array.isArray(answer) ? answer.length : 0);
+  }
   if (Array.isArray(answer)) return answer.length > 0 ? 1 : 0;
   if (typeof answer === "object") return Object.keys(answer).length > 0 ? 1 : 0;
   return String(answer).trim() ? 1 : 0;
@@ -206,9 +262,18 @@ function isQuestionSlotAnswered(
   fallbackIndex: number,
   siblings: SectionQuestionRow[],
 ): boolean {
-  if (sq.question.type === "fill_blank" && Array.isArray(sq.question.options)) {
+  if (isSlotFillType(sq.question.type) && Array.isArray(sq.question.options)) {
     const blankIndex = getQuestionSlotNumbers(sq, fallbackIndex, siblings).indexOf(questionNumber);
     return blankIndex >= 0 && Boolean(String(answer ?? "").split("|||")[blankIndex]?.trim());
+  }
+  if (sq.question.type === "multiple_choice" && Array.isArray(sq.question.options)) {
+    const slots = (sq.question.options as any[]).find((option) =>
+      Array.isArray(option?.answerSlotNumbers),
+    )?.answerSlotNumbers;
+    if (Array.isArray(slots)) {
+      const slotIndex = slots.map(Number).indexOf(questionNumber);
+      return slotIndex >= 0 && Array.isArray(answer) && answer.length > slotIndex;
+    }
   }
   return getAnsweredSlotCount(sq, answer) > 0;
 }
@@ -739,6 +804,9 @@ function QuestionCard({
   const displayContent = getQuestionDisplayContent(sq, questionRange.start);
   const answer = answers[sq.id];
   const singleChoiceOptions = Array.isArray(q.options) ? q.options as any[] : [];
+  const requiredSelectionCount = q.type === "multiple_choice"
+    ? Number(singleChoiceOptions.find((option: any) => Number(option?.requiredSelectionCount) > 0)?.requiredSelectionCount ?? 0)
+    : 0;
   const isDropdownChoice = q.type === "single_choice" &&
     (
       /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(q.content) ||
@@ -762,6 +830,10 @@ function QuestionCard({
         return sel !== "" && sel === String(oi);
       });
     }
+    if (isSlotFillType(q.type)) {
+      const correctness = getFillBlankCorrectness(q, answer);
+      return correctness.length > 0 && correctness.every(Boolean);
+    }
     if (!q.correctAnswer) return false;
     if (q.type === "single_choice") {
       return isSingleChoiceAnswerCorrect(sq, siblingRows, answers);
@@ -769,17 +841,13 @@ function QuestionCard({
     if (q.type === "multiple_choice") {
       return multipleChoiceIsCorrect(q.correctAnswer, (answer as string[]) || []);
     }
-    if (q.type === "fill_blank") {
-      const correctness = getFillBlankCorrectness(q, answer);
-      return correctness.length > 0 && correctness.every(Boolean);
-    }
     return false;
   }
 
   const isEssay = q.type === "essay";
   const isPending = showResult && isEssay;
   const correct = showResult && !isEssay ? isCorrect() : null;
-  const fillBlankCorrectness = showResult && q.type === "fill_blank"
+  const fillBlankCorrectness = showResult && isSlotFillType(q.type)
     ? getFillBlankCorrectness(q, answer)
     : undefined;
 
@@ -827,7 +895,7 @@ function QuestionCard({
                     blockedOptionIds,
                     isCorrect(),
                   )
-                : q.type === "fill_blank"
+                : isSlotFillType(q.type)
                 ? renderFillBlankInteractive(
                     q.content,
                     (answer as string) || "",
@@ -905,7 +973,11 @@ function QuestionCard({
 
       {(q.type === "multiple_choice") && Array.isArray(q.options) && (
         <div className="space-y-2 pl-9">
-          <p className="text-xs text-muted-foreground mb-2">Chọn tất cả đáp án đúng</p>
+          <p className="text-xs text-muted-foreground mb-2">
+            {requiredSelectionCount > 0
+              ? `Chọn đúng ${requiredSelectionCount} đáp án`
+              : "Chọn tất cả đáp án đúng"}
+          </p>
           {(q.options as any[]).map((opt: any) => {
             const selected = ((answer as string[]) || []).includes(opt.id);
             const correctAnswers = parseMultipleChoiceAnswers(q.correctAnswer);
@@ -933,9 +1005,11 @@ function QuestionCard({
                     if (showResult) return;
                     const current = ((answer as string[]) || []);
                     if (selected) onAnswer(sq.id, current.filter(x => x !== opt.id));
-                    else onAnswer(sq.id, [...current, opt.id]);
+                    else if (!requiredSelectionCount || current.length < requiredSelectionCount) {
+                      onAnswer(sq.id, [...current, opt.id]);
+                    }
                   }}
-                  disabled={showResult}
+                  disabled={showResult || (!selected && requiredSelectionCount > 0 && ((answer as string[]) || []).length >= requiredSelectionCount)}
                   className="accent-primary"
                 />
                 {displayOption.label && (
@@ -1259,8 +1333,8 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
         if (!a) return;
         if (q.type === "single_choice" && isSingleChoiceAnswerCorrect(sq, allQs, currentAnswers)) totalEarned += scoreVal;
         else if (q.type === "multiple_choice") {
-          if (multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || [])) totalEarned += scoreVal;
-        } else if (q.type === "fill_blank") {
+          totalEarned += calcMultipleChoiceEarned(q, (a as string[]) || []);
+        } else if (isSlotFillType(q.type)) {
           totalEarned += calcFillBlankEarned(q, a);
         }
       });
@@ -1280,7 +1354,10 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
           if (q.type === "single_choice") correct = isSingleChoiceAnswerCorrect(sq, s.questions, currentAnswers);
           else if (q.type === "multiple_choice") {
             correct = multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || []);
-          } else if (q.type === "fill_blank") {
+            partEarned += calcMultipleChoiceEarned(q, (a as string[]) || []);
+            partCorrect += getMultipleChoiceCorrectSlotCount(q, (a as string[]) || []);
+            return;
+          } else if (isSlotFillType(q.type)) {
             const earned = calcFillBlankEarned(q, a);
             partEarned += earned;
             partCorrect += getFillBlankCorrectness(q, a).filter(Boolean).length;
@@ -1467,8 +1544,8 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
       if (q.type === "single_choice") {
         if (isSingleChoiceAnswerCorrect(sq, allQuestions, answers)) earned += scoreVal;
       } else if (q.type === "multiple_choice") {
-        if (multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || [])) earned += scoreVal;
-      } else if (q.type === "fill_blank") {
+        earned += calcMultipleChoiceEarned(q, (a as string[]) || []);
+      } else if (isSlotFillType(q.type)) {
         earned += calcFillBlankEarned(q, a);
       }
     });
@@ -1870,7 +1947,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                               setActivePartIdx(sIdx);
                               setTimeout(() => {
                                 scrollToQuestion(sq.id);
-                                if (sq.question.type === "fill_blank") {
+                                if (isSlotFillType(sq.question.type)) {
                                   const input = document.querySelector<HTMLInputElement>(
                                     `[data-question-number="${questionNumber}"]`,
                                   );
@@ -1933,7 +2010,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               const q = sq.question;
               const a = answers[sq.id];
               if (q.type === "essay") { essayCount++; return; }
-              if (q.type === "fill_blank") {
+              if (isSlotFillType(q.type)) {
                 const values = String(a ?? "").split("|||");
                 const correctness = getFillBlankCorrectness(q, a);
                 correctness.forEach((isBlankCorrect, index) => {
@@ -1943,12 +2020,17 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                 });
                 return;
               }
-              if (!a) return;
+              if (!a || (Array.isArray(a) && a.length === 0)) return;
               let isCorrect = false;
               if (q.type === "single_choice") {
                 isCorrect = isSingleChoiceAnswerCorrect(sq, allQuestions, answers);
               } else if (q.type === "multiple_choice") {
                 isCorrect = multipleChoiceIsCorrect(q.correctAnswer, (a as string[]) || []);
+                const correctSlots = getMultipleChoiceCorrectSlotCount(q, (a as string[]) || []);
+                const answerSlots = getMultipleChoiceAnswerSlotCount(q) || 1;
+                correctCount += correctSlots;
+                wrongCount += Math.max(0, answerSlots - correctSlots);
+                return;
               } else if (q.type === "matching" && Array.isArray(q.options)) {
                 const matchAnswers = (a as Record<string, string>) || {};
                 isCorrect = (q.options as any[]).every((pair: any, oi: number) => {
@@ -1974,7 +2056,7 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
               if (q.type === "multiple_choice") {
                 return parseMultipleChoiceAnswers(q.correctAnswer).join(", ") || "—";
               }
-              if (q.type === "fill_blank") {
+              if (isSlotFillType(q.type)) {
                 return parseFillBlankAnswers(q.correctAnswer, q.options).join(", ") || "—";
               }
               if (q.type === "essay") {

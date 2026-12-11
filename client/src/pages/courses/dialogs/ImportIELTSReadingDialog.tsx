@@ -80,14 +80,19 @@ function getQuestionTypeLabel(type: string) {
     single_choice: "Một đáp án",
     multiple_choice: "Nhiều đáp án",
     fill_blank: "Điền từ",
+    dropdown: "Dropdown chọn đáp án",
     essay: "Tự luận",
     matching: "Nối",
   } as Record<string, string>)[type] ?? type;
 }
 
 function getIELTSQuestionSlotCount(question: IELTSQuestion): number {
-  if (question.type === "fill_blank" || question.type === "matching") {
+  if (question.type === "fill_blank" || question.type === "dropdown" || question.type === "matching") {
     return Array.isArray(question.options) ? question.options.length : 0;
+  }
+  if (question.type === "multiple_choice" && Array.isArray(question.options)) {
+    const slotNumbers = question.options.find((option: any) => Array.isArray(option?.answerSlotNumbers))?.answerSlotNumbers;
+    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) return slotNumbers.length;
   }
   return 1;
 }
@@ -250,7 +255,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       const countWarning = actual === expected
         ? []
         : [`Nhóm ${group.title} ở Part ${part.partNumber} có ${actual} ô trả lời, nhưng phạm vi yêu cầu ${expected}; cần kiểm tra trước khi lưu.`];
-      const fillBlankQuestions = group.questions.filter((question) => question.type === "fill_blank");
+      const fillBlankQuestions = group.questions.filter((question) =>
+        question.type === "fill_blank" || question.type === "dropdown",
+      );
       const allQuestionsAreFillBlank = fillBlankQuestions.length > 0 &&
         fillBlankQuestions.length === group.questions.length;
       const numericSlotIds = allQuestionsAreFillBlank
@@ -758,12 +765,17 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           : part.passageText,
         groups: part.groups.map((group, groupIndex) => {
           const sourceMode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
+          const optionsAreStoredOnMultipleChoice = group.questions.some((question) =>
+            question.type === "multiple_choice" &&
+            Array.isArray(question.options) &&
+            question.options.some((option: any) => Number(option?.requiredSelectionCount) > 1),
+          );
           return {
           ...group,
           sourcePage: sourceMode === "pdf_page" ? group.sourcePage : null,
           instructions: [
             group.instructions?.trim(),
-            group.choiceBank?.length
+            group.choiceBank?.length && !optionsAreStoredOnMultipleChoice
               ? group.choiceBank.map((choice) => `${choice.id}. ${choice.text}`).join("\n")
               : "",
           ].filter(Boolean).join("\n\n") || null,
@@ -773,19 +785,22 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               ? normalizeDropdownMarkerContent(question.content)
               : question.content,
             options: Array.isArray(question.options)
-              ? question.options.map((option: any) => ({
-                  ...option,
-                  ...(question.type === "fill_blank" && group.choiceBank?.length
-                    ? { answerMode: "shared_bank_dropdown", choices: group.choiceBank }
-                    : {}),
-                  ...(question.type === "single_choice" ? {
-                    displayMode: question.displayMode ?? "radio",
-                    dropdownLabelMode: question.dropdownLabelMode ?? "full",
-                    ...(question.exclusiveChoiceSetId
-                      ? { exclusiveChoiceSetId: question.exclusiveChoiceSetId }
+              ? question.options.map((rawOption: any) => {
+                  const { answerKeySelected: _answerKeySelected, ...option } = rawOption;
+                  return {
+                    ...option,
+                    ...((question.type === "fill_blank" || question.type === "dropdown") && group.choiceBank?.length
+                      ? { answerMode: "shared_bank_dropdown", choices: group.choiceBank }
                       : {}),
-                  } : {}),
-                }))
+                    ...(question.type === "single_choice" ? {
+                      displayMode: question.displayMode ?? "radio",
+                      dropdownLabelMode: question.dropdownLabelMode ?? "full",
+                      ...(question.exclusiveChoiceSetId
+                        ? { exclusiveChoiceSetId: question.exclusiveChoiceSetId }
+                        : {}),
+                    } : {}),
+                  };
+                })
               : question.options,
           })),
           };
@@ -1412,12 +1427,24 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               const questionNumberLabel = questionSlotCount > 1
                                 ? `${questionStartNumber}–${questionStartNumber + questionSlotCount - 1}`
                                 : String(questionStartNumber);
-                              const hasSharedBankBlanks = question.type === "fill_blank" &&
+                              const hasSharedBankBlanks = question.type === "dropdown" &&
                                 Array.isArray(question.options) &&
                                 question.options.some((blank: any) =>
                                   blank?.answerMode === "shared_bank_dropdown" ||
                                   (Array.isArray(blank?.choices) && blank.choices.length > 0),
                                 );
+                              const requiredSelectionCount = question.type === "multiple_choice" &&
+                                Array.isArray(question.options)
+                                ? Number(question.options.find((option: any) => Number(option?.requiredSelectionCount) > 0)?.requiredSelectionCount ?? 0)
+                                : 0;
+                              const savedCorrectAnswers = (question.correctAnswer ?? "")
+                                .split(",").map((answer) => answer.trim()).filter(Boolean);
+                              const draftCorrectAnswers = Array.isArray(question.options)
+                                ? question.options.filter((option: any) => option?.answerKeySelected).map((option: any) => String(option.id))
+                                : [];
+                              const selectedCorrectAnswers = savedCorrectAnswers.length >= requiredSelectionCount && requiredSelectionCount > 0
+                                ? savedCorrectAnswers
+                                : draftCorrectAnswers;
                               return (
                               <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/30 p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1426,7 +1453,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       {questionNumberLabel}
                                     </Badge>
                                     <Badge variant="outline">
-                                      {hasSharedBankBlanks ? "Dropdown dùng chung" : getQuestionTypeLabel(question.type)}
+                                      {hasSharedBankBlanks
+                                        ? "Dropdown chọn đáp án"
+                                        : requiredSelectionCount > 1
+                                          ? `Nhiều lựa chọn · ${requiredSelectionCount}`
+                                          : getQuestionTypeLabel(question.type)}
                                     </Badge>
                                   </div>
                                   <div className="flex items-center gap-2">
@@ -1501,7 +1532,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 )}
 
                                 {(question.type === "single_choice" || question.type === "multiple_choice") &&
-                                  !question.exclusiveChoiceSetId && Array.isArray(question.options) && (
+                                  !question.exclusiveChoiceSetId &&
+                                  !(requiredSelectionCount > 1 && group.choiceBank?.length) &&
+                                  Array.isArray(question.options) && (
                                   <div className="grid gap-2 sm:grid-cols-2">
                                     {question.options.map((option: any, optionIndex: number) => (
                                       <div key={optionIndex} className="flex items-center gap-2">
@@ -1521,7 +1554,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 )}
 
-                                {question.type === "fill_blank" && Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
+                                {(question.type === "fill_blank" || question.type === "dropdown") && Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
                                   <div key={blankIndex} className="flex items-center gap-2">
                                     <Badge variant="secondary" className="w-8 justify-center">{blank.id}</Badge>
                                     {hasSharedBankBlanks ? (
@@ -1585,7 +1618,37 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   </div>
                                 ))}
 
-                                {question.type !== "essay" && question.type !== "fill_blank" && (
+                                {requiredSelectionCount > 1 ? (
+                                  <div className="space-y-2">
+                                    <Label className="text-xs">Đáp án đúng — chọn đúng {requiredSelectionCount} lựa chọn</Label>
+                                    {(question.options ?? []).map((option: any) => {
+                                      const selected = selectedCorrectAnswers.includes(String(option.id));
+                                      return (
+                                        <label key={option.id} className="flex items-center gap-2 rounded border px-2 py-1.5 text-sm">
+                                          <input
+                                            type="checkbox"
+                                            checked={selected}
+                                            disabled={!selected && selectedCorrectAnswers.length >= requiredSelectionCount}
+                                            onChange={() => {
+                                              const next = selected
+                                                ? selectedCorrectAnswers.filter((answer) => answer !== String(option.id))
+                                                : [...selectedCorrectAnswers, String(option.id)];
+                                              updateQuestion(currentPart.partNumber, groupIndex, questionIndex, {
+                                                correctAnswer: next.length === requiredSelectionCount ? next.join(",") : null,
+                                                options: question.options.map((currentOption: any) => ({
+                                                  ...currentOption,
+                                                  answerKeySelected: next.includes(String(currentOption.id)),
+                                                })),
+                                              });
+                                            }}
+                                          />
+                                          <span className="font-medium">{option.id}.</span>
+                                          <span>{option.text}</span>
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                ) : question.type !== "essay" && question.type !== "fill_blank" && question.type !== "dropdown" && (
                                   <div className="space-y-1">
                                     <Label className="text-xs">Đáp án đúng (để trống nếu tài liệu không có)</Label>
                                     <Input
@@ -1605,6 +1668,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       Array.isArray(question.options) &&
                                       question.options.every((blank: any) => Array.isArray(blank.answers) && blank.answers.length > 0) &&
                                       note === "Kiểm tra vị trí chỗ trống và các đáp án được chấp nhận."
+                                    ) && !(
+                                      requiredSelectionCount > 1 &&
+                                      selectedCorrectAnswers.length === requiredSelectionCount &&
+                                      note === "PDF không có đáp án chính thức; nhập đáp án đúng trước khi công bố."
                                     )).map((note, noteIndex) => (
                                       <p key={noteIndex} className="flex gap-1.5">
                                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{note}

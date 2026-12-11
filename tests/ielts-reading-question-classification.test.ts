@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyIELTSReadingQuestionRanges,
   extractIELTSReadingLetterBank,
+  extractIELTSReadingQuestionStem,
 } from "../server/lib/ielts-reading-question-classification";
 
 describe("classifyIELTSReadingQuestionRanges", () => {
@@ -29,7 +30,7 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { range: "14-16", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
       { range: "17-19", family: "text_completion", responseMode: "text_entry", layout: "diagram" },
       { range: "20-24", family: "shared_bank_selection", responseMode: "shared_bank_dropdown", layout: "continuous_text" },
-      { range: "25-26", family: "multiple_selection", responseMode: "shared_bank_dropdown", layout: "independent_items" },
+      { range: "25-26", family: "multiple_selection", responseMode: "checkboxes", layout: "independent_items" },
       { range: "27-32", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
       { range: "33-40", family: "text_completion", responseMode: "text_entry", layout: "independent_items" },
     ]);
@@ -37,6 +38,11 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { id: "A", text: "option one" },
       { id: "B", text: "option two" },
     ]);
+    expect(extractIELTSReadingQuestionStem(
+      "Questions 25-26 Choose two correct letters from A-E. Write your answers in boxes 25-26 on your answer sheet. What are the TWO advantages of the natural water system? A. first option B. second option",
+      25,
+      26,
+    )).toBe("What are the TWO advantages of the natural water system?");
   });
 
   it("does not guess the type when the printed instructions are unclear", () => {
@@ -48,5 +54,24 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       layout: "unknown",
       confidence: "low",
     });
+  });
+
+  it("extracts the A–E bank without treating the instruction's E as an option", () => {
+    const sourceText = [
+      "Questions 25-26 Choose two correct letters, from the following A, B, C, D or E.",
+      "Write your answers in boxes 25-26 on your answer sheet.",
+      "What are the TWO advantages of the natural water purification system mentioned in the passage:",
+      "A. It uses micro-organisms B. It involves a low operating cost C. It prevents flooding.",
+      "D. It is visually good-looking E. It can function in all climates",
+      "READING PASSAGE 3 History of telegraph. B. Morse completed a working version.",
+    ].join(" ");
+
+    expect(extractIELTSReadingLetterBank(sourceText, 25, 26)).toEqual([
+      { id: "A", text: "It uses micro-organisms" },
+      { id: "B", text: "It involves a low operating cost" },
+      { id: "C", text: "It prevents flooding." },
+      { id: "D", text: "It is visually good-looking" },
+      { id: "E", text: "It can function in all climates" },
+    ]);
   });
 });

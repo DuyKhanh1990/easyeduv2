@@ -2272,7 +2272,7 @@ export const teacherBookingClassSeries = pgTable("teacher_booking_class_series",
 // ==========================================
 export const questions = pgTable("questions", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  type: varchar("type", { length: 50 }).notNull(), // single_choice, multiple_choice, fill_blank, essay, matching
+  type: varchar("type", { length: 50 }).notNull(), // single_choice, multiple_choice, fill_blank, dropdown, essay, matching
   title: text("title"),
   content: text("content").notNull(),
   mediaImageUrl: text("media_image_url"),

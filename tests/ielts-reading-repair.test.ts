@@ -169,6 +169,7 @@ describe("repairReadingChoiceBankSummary", () => {
       { id: "23", score: 1, answers: [] },
       { id: "24", score: 1, answers: [] },
     ]);
+    expect(result.questions[0].score).toBe(5);
   });
 
   it("does not merge independent choices without a complete numbered summary in the PDF", () => {

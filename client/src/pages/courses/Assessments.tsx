@@ -138,6 +138,7 @@ const TYPE_LABEL_MAP: Record<string, string> = {
   single_choice: "Trắc nghiệm",
   multiple_choice: "Nhiều lựa chọn",
   fill_blank: "Điền chỗ trống",
+  dropdown: "Dropdown chọn đáp án",
   essay: "Tự luận",
   matching: "Câu hỏi nối",
 };
@@ -146,6 +147,7 @@ const TYPE_COLOR_MAP: Record<string, string> = {
   single_choice: "#3b82f6",
   multiple_choice: "#8b5cf6",
   fill_blank: "#f97316",
+  dropdown: "#06b6d4",
   essay: "#22c55e",
   matching: "#ec4899",
 };
@@ -578,7 +580,7 @@ export default function Assessments() {
     setEditingQuestion(q);
     if (q.type === "single_choice") setOpenDialog("single-choice");
     else if (q.type === "multiple_choice") setOpenDialog("multiple-choice");
-    else if (q.type === "fill_blank") setOpenDialog("fill-blank");
+    else if (q.type === "fill_blank" || q.type === "dropdown") setOpenDialog("fill-blank");
     else if (q.type === "matching") setOpenDialog("matching");
     else if (q.type === "essay") setOpenDialog("essay");
     else setOpenDialog(q.type);
@@ -611,13 +613,21 @@ export default function Assessments() {
   }
 
   function handleSaveFillBlank(data: FillBlankData) {
+    const existingDropdownOptions = editingQuestion?.type === "dropdown" && Array.isArray(editingQuestion.options)
+      ? editingQuestion.options as any[]
+      : [];
     const payload = {
-      type: data.type,
+      type: editingQuestion?.type === "dropdown" ? "dropdown" : data.type,
       title: data.title || null,
       content: data.content,
       mediaImageUrl: null,
       mediaAudioUrl: null,
-      options: data.options,
+      options: data.options.map((option: any) => {
+        const existing = existingDropdownOptions.find((item) => String(item.id) === String(option.id));
+        return existing
+          ? { ...option, answerMode: existing.answerMode, choices: existing.choices }
+          : option;
+      }),
       correctAnswer: data.correct_answer,
       score: String(data.score),
       difficulty: data.difficulty || null,
@@ -1024,6 +1034,7 @@ export default function Assessments() {
                                 const label = type === "single_choice" ? "TN"
                                   : type === "multiple_choice" ? "Nhiều lựa chọn"
                                   : type === "fill_blank" ? "Điền chỗ trống"
+                                  : type === "dropdown" ? "Dropdown"
                                   : type === "essay" ? "TL"
                                   : type === "matching" ? "Nối" : type;
                                 return `${cnt} ${label}`;
@@ -1667,7 +1678,7 @@ export default function Assessments() {
         open={openDialog === "fill-blank"}
         onClose={handleDialogClose}
         onSave={handleSaveFillBlank}
-        initialData={editingQuestion && editingQuestion.type === "fill_blank" ? {
+        initialData={editingQuestion && (editingQuestion.type === "fill_blank" || editingQuestion.type === "dropdown") ? {
           id: editingQuestion.id,
           type: "fill_blank",
           title: editingQuestion.title ?? "",

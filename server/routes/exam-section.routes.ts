@@ -14,7 +14,7 @@ import { insertExamSectionSchema } from "@shared/schema";
 import { examPreviewCache } from "../cache/exam-preview.cache";
 
 const ieltsImportedQuestionSchema = z.object({
-  type: z.enum(["single_choice", "multiple_choice", "fill_blank", "essay", "matching"]),
+  type: z.enum(["single_choice", "multiple_choice", "fill_blank", "dropdown", "essay", "matching"]),
   title: z.string().max(500).nullable().optional(),
   content: z.string().trim().min(1).max(30_000),
   mediaImageUrl: z.string().max(5_000).nullable().optional(),
@@ -66,8 +66,14 @@ const ieltsImportSchema = z.object({
         if (expectedCount < 1) return;
 
         const actualCount = group.questions.reduce((total, question) => {
-          if (question.type === "fill_blank" || question.type === "matching") {
+          if (question.type === "fill_blank" || question.type === "dropdown" || question.type === "matching") {
             return total + (Array.isArray(question.options) ? question.options.length : 0);
+          }
+          if (question.type === "multiple_choice" && Array.isArray(question.options)) {
+            const slots = question.options.find((option: any) =>
+              Array.isArray(option?.answerSlotNumbers),
+            )?.answerSlotNumbers;
+            if (Array.isArray(slots) && slots.length > 0) return total + slots.length;
           }
           return total + 1;
         }, 0);
@@ -79,26 +85,44 @@ const ieltsImportSchema = z.object({
           });
         }
 
-        if (!group.questions.every((question) => question.type === "fill_blank")) return;
-        const slotIds = group.questions.flatMap((question) =>
-          Array.isArray(question.options)
-            ? question.options.map((option: any) => String(option?.id ?? "").trim())
-            : [],
-        );
-        const contentIds = group.questions.flatMap((question) =>
-          [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1]),
-        );
         const expectedIds = Array.from({ length: expectedCount }, (_, offset) => String(start + offset));
         const idsMatch = (ids: string[]) =>
           ids.length === expectedIds.length &&
           new Set(ids).size === expectedIds.length &&
           expectedIds.every((id) => ids.includes(id));
-        if ((slotIds.every((id) => /^\d+$/.test(id)) && !idsMatch(slotIds)) ||
-          (contentIds.length > 0 && !idsMatch(contentIds))) {
+        if (group.questions.every((question) =>
+          question.type === "fill_blank" || question.type === "dropdown",
+        )) {
+          const slotIds = group.questions.flatMap((question) =>
+            Array.isArray(question.options)
+              ? question.options.map((option: any) => String(option?.id ?? "").trim())
+              : [],
+          );
+          const contentIds = group.questions.flatMap((question) =>
+            [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1]),
+          );
+          if ((slotIds.every((id) => /^\d+$/.test(id)) && !idsMatch(slotIds)) ||
+            (contentIds.length > 0 && !idsMatch(contentIds))) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, "groups", groupIndex, "questions"],
+              message: `${group.title} có số ô không khớp phạm vi câu hỏi.`,
+            });
+          }
+        }
+        const multipleChoiceSlotNumbers = group.questions.flatMap((question) =>
+          question.type === "multiple_choice" && Array.isArray(question.options)
+            ? question.options.find((option: any) => Array.isArray(option?.answerSlotNumbers))?.answerSlotNumbers ?? []
+            : [],
+        ).map(Number);
+        if (
+          multipleChoiceSlotNumbers.length > 0 &&
+          !idsMatch(multipleChoiceSlotNumbers.map(String))
+        ) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: [index, "groups", groupIndex, "questions"],
-            message: `${group.title} có số ô không khớp phạm vi câu hỏi.`,
+            message: `${group.title} có số ô trả lời nhiều lựa chọn không khớp phạm vi câu hỏi.`,
           });
         }
       });

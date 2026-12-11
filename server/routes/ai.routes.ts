@@ -18,6 +18,7 @@ import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-
 import {
   classifyIELTSReadingQuestionRanges,
   extractIELTSReadingLetterBank,
+  extractIELTSReadingQuestionStem,
   type IELTSReadingQuestionClassification,
 } from "../lib/ielts-reading-question-classification";
 
@@ -440,19 +441,6 @@ function normalizeAIImportedQuestions(
   }).slice(0, 100);
 }
 
-function parseAIChoiceAnswerIds(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  const trimmed = raw.trim();
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (Array.isArray(parsed)) return parsed.map((value) => String(value).trim().toUpperCase()).filter(Boolean);
-  } catch {}
-  return trimmed
-    .split(/[,;，、\s]+/)
-    .map((value) => value.replace(/[^a-z0-9_-]/gi, "").trim().toUpperCase())
-    .filter(Boolean);
-}
-
 type NormalizedIELTSPart = {
   partNumber: number;
   sectionType: IELTSImportSkill;
@@ -469,8 +457,18 @@ type NormalizedIELTSPart = {
 };
 
 function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
-  if (question.type === "fill_blank" || question.type === "matching") {
+  if (
+    question.type === "fill_blank" ||
+    question.type === "dropdown" ||
+    question.type === "matching"
+  ) {
     return Array.isArray(question.options) ? question.options.length : 0;
+  }
+  if (question.type === "multiple_choice" && Array.isArray(question.options)) {
+    const slotNumbers = (question.options as any[]).find((option) =>
+      Array.isArray(option?.answerSlotNumbers),
+    )?.answerSlotNumbers;
+    if (Array.isArray(slotNumbers) && slotNumbers.length > 0) return slotNumbers.length;
   }
   return 1;
 }
@@ -547,14 +545,10 @@ function normalizeIELTSImport(
         sourceClassification.responseMode === "shared_bank_dropdown" &&
         sourceClassification.layout === "continuous_text";
       const instructionsText = typeof rawGroup?.instructions === "string" ? rawGroup.instructions : "";
+      let normalizedInstructionsText = instructionsText;
       const isClassifiedTextSummary = sourceClassification?.family === "text_completion" &&
         sourceClassification.layout === "continuous_text";
-      const isTwoAnswerSlotGroup = answerSlotStart !== null &&
-        answerSlotEnd === answerSlotStart + 1 &&
-        (
-          sourceClassification?.family === "multiple_selection" ||
-          /\b(?:choose|select)\s+(?:two|2)\b/i.test(instructionsText)
-        );
+      const isClassifiedMultipleSelection = sourceClassification?.family === "multiple_selection";
       if (
         sectionType === "reading" &&
         answerSlotStart !== null &&
@@ -579,7 +573,10 @@ function normalizeIELTSImport(
       const hasChoiceQuestions = rawQuestions.some((question: any) =>
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
-      const sourceChoiceBank = sourceClassification?.responseMode === "shared_bank_dropdown" &&
+      const sourceChoiceBank = (
+        sourceClassification?.responseMode === "shared_bank_dropdown" ||
+        isClassifiedMultipleSelection
+      ) &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
         ? extractIELTSReadingLetterBank(sourceText, answerSlotStart, answerSlotEnd)
@@ -589,7 +586,7 @@ function normalizeIELTSImport(
         : hasChoiceQuestions
           ? rawQuestions.find((question: any) =>
               (question?.displayMode === "dropdown" ||
-                (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
+                (isClassifiedMultipleSelection && question?.type === "multiple_choice")) &&
               Array.isArray(question?.options),
             )?.options ?? sourceChoiceBank
           : sourceChoiceBank;
@@ -660,6 +657,7 @@ function normalizeIELTSImport(
         ) {
           return {
             ...normalizedQuestion,
+            type: "dropdown",
             options: Array.isArray(normalizedQuestion.options)
               ? normalizedQuestion.options.map((blank: any) => ({
                   ...blank,
@@ -730,46 +728,54 @@ function normalizeIELTSImport(
         }));
       }
 
-      let pairedPrompt: string | null = null;
-      if (isTwoAnswerSlotGroup) {
+      if (
+        isClassifiedMultipleSelection &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
         const template = questions.find((question) =>
           question.type === "multiple_choice" || question.type === "single_choice",
+        ) ?? questions[0];
+        const sourceStem = extractIELTSReadingQuestionStem(sourceText, answerSlotStart, answerSlotEnd);
+        const questionStem = sourceStem || template?.content.trim() || "";
+        if (sourceStem) {
+          const stemWords = sourceStem.match(/[\p{L}\p{N}]+/gu) ?? [];
+          if (stemWords.length > 0) {
+            const escapedWords = stemWords.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+            const sourceStemPattern = new RegExp(escapedWords.join("[\\s\\p{P}]+"), "iu");
+            normalizedInstructionsText = normalizedInstructionsText.replace(sourceStemPattern, "").trim();
+          }
+        }
+        const answerSlotNumbers = Array.from(
+          { length: answerSlotEnd - answerSlotStart + 1 },
+          (_, offset) => answerSlotStart + offset,
         );
-        const options = choiceBank.length > 0
-          ? choiceBank
-          : Array.isArray(template?.options) ? template.options : [];
-        if (template && options.length >= 2) {
-          pairedPrompt = template.content.trim();
-          const optionIds = new Set(options.map((option: any) => String(option.id).trim().toUpperCase()));
-          const correctLetters = [...new Set(questions.flatMap((question) =>
-            parseAIChoiceAnswerIds(question.correctAnswer).filter((answer) => optionIds.has(answer)),
-          ))];
-          const acceptedAnswers = correctLetters.length === 2 ? correctLetters.join(",") : null;
-          const exclusiveChoiceSetId = `ielts-p${partNumber}-g${groupIndex}-answers-${answerSlotStart}-${answerSlotEnd}`;
-          questions = [0, 1].map(() => ({
+        if (template && questionStem && choiceBank.length >= 2) {
+          questions = [{
             ...template,
-            type: "single_choice",
+            type: "multiple_choice",
             title: null,
-            options,
-            displayMode: "dropdown",
-            dropdownLabelMode: "id",
-            exclusiveChoiceSetId,
-            correctAnswer: acceptedAnswers,
-            score: "1",
-            content: "[[select]]",
+            content: questionStem,
+            options: choiceBank.map((choice) => ({
+              ...choice,
+              answerSlotNumbers,
+              requiredSelectionCount: answerSlotNumbers.length,
+            })),
+            correctAnswer: null,
+            score: String(answerSlotNumbers.length),
             reviewNotes: [
               ...template.reviewNotes.filter((note) =>
                 note !== "Kiểm tra lại các phương án trả lời." &&
                 note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
               ),
-              ...(acceptedAnswers ? [] : ["Tài liệu không có cặp đáp án chính thức; cần kiểm tra hai chữ cái đúng."]),
+              "PDF không có đáp án chính thức; nhập đáp án đúng trước khi công bố.",
             ],
-          }));
+          }];
         } else {
-          warnings.push(`Không thể tách hai ô trả lời của ${rangeTitle}; hãy kiểm tra lại nhóm ở Part ${partNumber}.`);
+          warnings.push(`Không thể khôi phục Questions ${answerSlotStart}–${answerSlotEnd} thành câu nhiều lựa chọn; cần rà soát thủ công.`);
         }
       }
-      if (questions.length < rawQuestions.length) {
+      if (questions.length < rawQuestions.length && !isClassifiedMultipleSelection) {
         warnings.push(`Một số câu trong phần ${partNumber} cần nhập lại vì AI chưa nhận ra đúng cấu trúc.`);
       }
       if (!questions.length) return [];
@@ -818,7 +824,9 @@ function normalizeIELTSImport(
             questionNumberingWarnings.push(warning);
           }
         }
-        if (questions.length > 0 && questions.every((question) => question.type === "fill_blank")) {
+        if (questions.length > 0 && questions.every((question) =>
+          question.type === "fill_blank" || question.type === "dropdown",
+        )) {
           const actualIds = questions.flatMap((question) =>
             Array.isArray(question.options)
               ? question.options.map((blank: any) => String(blank.id ?? "").trim())
@@ -864,10 +872,15 @@ function normalizeIELTSImport(
           (question.type === "single_choice" || question.type === "multiple_choice") &&
           !question.correctAnswer
         ) {
-          unansweredCount += 1;
+          const answerSlotNumbers = Array.isArray(question.options)
+            ? (question.options as any[]).find((option) => Array.isArray(option?.answerSlotNumbers))?.answerSlotNumbers
+            : null;
+          unansweredCount += Array.isArray(answerSlotNumbers) && answerSlotNumbers.length > 0
+            ? answerSlotNumbers.length
+            : 1;
         }
         if (
-          question.type === "fill_blank" &&
+          (question.type === "fill_blank" || question.type === "dropdown") &&
           Array.isArray(question.options) &&
           question.options.some((blank: any) => !blank.answers?.length)
         ) {
@@ -883,12 +896,8 @@ function normalizeIELTSImport(
             ? questionRangeTitle.slice(0, 255)
           : "Câu hỏi",
         instructions: (() => {
-          const sourceInstructions = typeof rawGroup.instructions === "string" ? rawGroup.instructions.trim() : "";
-          const combinedInstructions = pairedPrompt &&
-            !sourceInstructions.toLowerCase().includes(pairedPrompt.toLowerCase())
-            ? [sourceInstructions, pairedPrompt].filter(Boolean).join("\n\n")
-            : sourceInstructions;
-          return combinedInstructions ? combinedInstructions.slice(0, 5_000) : null;
+          const sourceInstructions = normalizedInstructionsText.trim();
+          return sourceInstructions ? sourceInstructions.slice(0, 5_000) : null;
         })(),
         choiceBank,
         sourcePage,

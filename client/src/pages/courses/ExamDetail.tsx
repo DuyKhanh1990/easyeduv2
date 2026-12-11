@@ -104,6 +104,7 @@ const TYPE_LABEL_MAP: Record<string, string> = {
   single_choice:   "Trắc nghiệm",
   multiple_choice: "Nhiều lựa chọn",
   fill_blank:      "Điền chỗ trống",
+  dropdown:        "Dropdown chọn đáp án",
   essay:           "Tự luận",
   matching:        "Câu hỏi nối",
 };
@@ -112,6 +113,7 @@ const TYPE_BADGE_COLOR: Record<string, string> = {
   single_choice:   "bg-blue-50 text-blue-700 border-blue-200",
   multiple_choice: "bg-purple-50 text-purple-700 border-purple-200",
   fill_blank:      "bg-orange-50 text-orange-700 border-orange-200",
+  dropdown:        "bg-cyan-50 text-cyan-700 border-cyan-200",
   essay:           "bg-green-50 text-green-700 border-green-200",
   matching:        "bg-pink-50 text-pink-700 border-pink-200",
 };
@@ -187,12 +189,12 @@ function ExamQuestionCard({
   const options = Array.isArray(question.options) ? (question.options as any[]) : [];
   const isDropdownChoice = question.type === "single_choice" &&
     options.some((option: any) => option?.displayMode === "dropdown");
-  const isSharedBankBlank = question.type === "fill_blank" &&
+  const isSharedBankBlank = question.type === "dropdown" &&
     options.some((option: any) => option?.answerMode === "shared_bank_dropdown");
   const typeLabel = isDropdownChoice
     ? "Trắc nghiệm · Dropdown"
     : isSharedBankBlank
-      ? "Dropdown dùng chung"
+      ? "Dropdown chọn đáp án"
     : TYPE_LABEL_MAP[question.type] ?? question.type;
   const typeBadge = TYPE_BADGE_COLOR[question.type] ?? "bg-gray-50 text-gray-600 border-gray-200";
 
@@ -286,7 +288,7 @@ function ExamQuestionCard({
 
         {/* Question content */}
         <div className="text-sm text-foreground leading-relaxed">
-          {question.type === "fill_blank"
+          {question.type === "fill_blank" || question.type === "dropdown"
             ? renderFillBlankContent(question.content)
             : isDropdownChoice
               ? renderDropdownChoicePreview(question.content, options, question.correctAnswer)
@@ -333,7 +335,7 @@ function ExamQuestionCard({
         )}
 
         {/* Fill blank: show blank slots */}
-        {question.type === "fill_blank" && options.length > 0 && (
+        {(question.type === "fill_blank" || question.type === "dropdown") && options.length > 0 && (
           <div className="space-y-1.5 pt-1">
             {options.map((blank: { id: string; answers: string[]; score: number }, i: number) => (
               <div key={blank.id ?? i} className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -1038,6 +1040,19 @@ export function ExamDetail() {
 
   async function handleSaveDirectQuestion(data: SingleChoiceData) {
     if (editingQuestion) {
+      const payload = mapDialogDataToApi(data);
+      const slotMetadata = editingQuestion.type === "multiple_choice" && Array.isArray(editingQuestion.options)
+        ? (editingQuestion.options as any[]).find((option) =>
+            Array.isArray(option?.answerSlotNumbers) && Number(option?.requiredSelectionCount) > 0,
+          )
+        : null;
+      if (slotMetadata && Array.isArray(payload.options)) {
+        payload.options = payload.options.map((option: any) => ({
+          ...option,
+          answerSlotNumbers: slotMetadata.answerSlotNumbers,
+          requiredSelectionCount: slotMetadata.requiredSelectionCount,
+        }));
+      }
       const exclusiveChoiceSetId = data.options.find((option) => option.exclusiveChoiceSetId)?.exclusiveChoiceSetId;
       if (exclusiveChoiceSetId) {
         const pairRows = sectionQuestions.filter((row) =>
@@ -1046,7 +1061,7 @@ export function ExamDetail() {
         );
         try {
           await Promise.all(pairRows.map((row) =>
-            apiRequest("PUT", `/api/questions/${row.question.id}`, mapDialogDataToApi(data)),
+            apiRequest("PUT", `/api/questions/${row.question.id}`, payload),
           ));
           queryClient.invalidateQueries({ queryKey: ["/api/questions"] });
           queryClient.invalidateQueries({ queryKey: ["/api/exam-sections", activeSection, "questions"] });
@@ -1058,17 +1073,27 @@ export function ExamDetail() {
         }
         return;
       }
-      updateQuestionMutation.mutate({ id: editingQuestion.id, payload: mapDialogDataToApi(data) });
+      updateQuestionMutation.mutate({ id: editingQuestion.id, payload });
     } else {
       createQuestionAndAddMutation.mutate(mapDialogDataToApi(data));
     }
   }
 
   function handleSaveFillBlank(data: FillBlankData) {
+    const existingDropdownOptions = editingQuestion?.type === "dropdown" && Array.isArray(editingQuestion.options)
+      ? editingQuestion.options as any[]
+      : [];
     const payload = {
-      type: data.type, title: data.title || null, content: data.content,
+      type: editingQuestion?.type === "dropdown" ? "dropdown" : data.type,
+      title: data.title || null, content: data.content,
       mediaImageUrl: null, mediaAudioUrl: null,
-      options: data.options, correctAnswer: data.correct_answer,
+      options: data.options.map((option: any) => {
+        const existing = existingDropdownOptions.find((item) => String(item.id) === String(option.id));
+        return existing
+          ? { ...option, answerMode: existing.answerMode, choices: existing.choices }
+          : option;
+      }),
+      correctAnswer: data.correct_answer,
       score: String(data.score), difficulty: data.difficulty || null,
       explanation: data.explanation || null,
     };
@@ -1144,7 +1169,7 @@ export function ExamDetail() {
 
   // Determine which dialog's initialData to pass
   const editingType = editingQuestion ? (() => {
-    const m: Record<string, string> = { single_choice: "single-choice", multiple_choice: "multiple-choice", fill_blank: "fill-blank", essay: "essay", matching: "matching" };
+    const m: Record<string, string> = { single_choice: "single-choice", multiple_choice: "multiple-choice", fill_blank: "fill-blank", dropdown: "fill-blank", essay: "essay", matching: "matching" };
     return m[editingQuestion.type] ?? null;
   })() : null;
 

@@ -19,6 +19,7 @@ const TYPE_INFO: Record<string, { label: string; color: string }> = {
   single_choice:   { label: "Trắc nghiệm",     color: "bg-blue-100 text-blue-700" },
   multiple_choice: { label: "Nhiều lựa chọn",  color: "bg-purple-100 text-purple-700" },
   fill_blank:      { label: "Điền chỗ trống",  color: "bg-orange-100 text-orange-700" },
+  dropdown:        { label: "Dropdown chọn đáp án", color: "bg-cyan-100 text-cyan-700" },
   essay:           { label: "Tự luận",          color: "bg-green-100 text-green-700" },
   matching:        { label: "Câu hỏi nối",      color: "bg-pink-100 text-pink-700" },
 };
@@ -117,7 +118,7 @@ export function PickFromBankDialog({
             />
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {["all", "single_choice", "multiple_choice", "fill_blank", "essay", "matching"].map(t => (
+            {["all", "single_choice", "multiple_choice", "fill_blank", "dropdown", "essay", "matching"].map(t => (
               <button
                 key={t}
                 onClick={() => setTypeFilter(t)}
