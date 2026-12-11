@@ -1775,7 +1775,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   />
                                 ) : question.type !== "essay" && question.type !== "fill_blank" && question.type !== "dropdown" && (
                                   <div className="space-y-1">
-                                    {answerChoices.length > 0 ? (
+                                    {question.type === "single_choice" && answerChoices.length > 0 ? (
                                       <AnswerKeySelect
                                         label={`Đáp án đúng câu ${questionNumberLabel}`}
                                         value={question.correctAnswer ?? ""}

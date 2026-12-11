@@ -2052,11 +2052,18 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
 
             function getAnswerKeyLabel(sq: SectionQuestionRow): string {
               const q = sq.question;
+              const exclusiveChoiceSetId = q.type === "single_choice"
+                ? getExclusiveChoiceSetId(q)
+                : null;
+              if (exclusiveChoiceSetId) {
+                const answersForSet = [...new Set(activeResultSection.questions
+                  .filter((row) => getExclusiveChoiceSetId(row.question) === exclusiveChoiceSetId)
+                  .flatMap((row) => parseMultipleChoiceAnswers(row.question.correctAnswer)))];
+                return answersForSet.length ? `${answersForSet.join(" / ")} (cặp)` : "—";
+              }
               if (!q.correctAnswer && q.type !== "essay" && q.type !== "matching") return "—";
               if (q.type === "single_choice") {
-                return getExclusiveChoiceSetId(q)
-                  ? `${parseMultipleChoiceAnswers(q.correctAnswer).join(" / ")} (cặp)`
-                  : q.correctAnswer || "—";
+                return q.correctAnswer || "—";
               }
               if (q.type === "multiple_choice") {
                 return parseMultipleChoiceAnswers(q.correctAnswer).join(", ") || "—";

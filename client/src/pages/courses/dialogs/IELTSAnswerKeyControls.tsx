@@ -39,15 +39,19 @@ export function AnswerKeySelect({
           : "h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"}
       >
         <option value="">{placeholder}</option>
-        {choices.map((choice) => (
+        {choices.map((choice) => {
+          const id = String(choice.id ?? "");
+          const text = String(choice.text ?? id);
+          return (
           <option
-            key={choice.id}
-            value={choice.id}
-            disabled={disabledChoiceIds.includes(choice.id.toUpperCase())}
+            key={id}
+            value={id}
+            disabled={disabledChoiceIds.includes(id.toUpperCase())}
           >
-            {choice.id} — {choice.text}
+            {text === id ? text : `${id} — ${text}`}
           </option>
-        ))}
+          );
+        })}
       </select>
     </>
   );
