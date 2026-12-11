@@ -187,8 +187,12 @@ function ExamQuestionCard({
   const options = Array.isArray(question.options) ? (question.options as any[]) : [];
   const isDropdownChoice = question.type === "single_choice" &&
     options.some((option: any) => option?.displayMode === "dropdown");
+  const isSharedBankBlank = question.type === "fill_blank" &&
+    options.some((option: any) => option?.answerMode === "shared_bank_dropdown");
   const typeLabel = isDropdownChoice
     ? "Trắc nghiệm · Dropdown"
+    : isSharedBankBlank
+      ? "Dropdown dùng chung"
     : TYPE_LABEL_MAP[question.type] ?? question.type;
   const typeBadge = TYPE_BADGE_COLOR[question.type] ?? "bg-gray-50 text-gray-600 border-gray-200";
 

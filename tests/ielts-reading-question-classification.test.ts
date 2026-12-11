@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import {
+  classifyIELTSReadingQuestionRanges,
+  extractIELTSReadingLetterBank,
+} from "../server/lib/ielts-reading-question-classification";
+
+describe("classifyIELTSReadingQuestionRanges", () => {
+  it("classifies common IELTS Reading answer modes from printed instructions", () => {
+    const sourceText = [
+      "Questions 1 - 5 Read paragraphs A-F. Which paragraph contains the information? NB You may use any letter more than once.",
+      "Questions 6 - 9 Match each result with the university. NB You may use any letter more than once. A. University One B. University Two",
+      "Questions 10 - 13 Complete the summary below. Choose ONE WORD from the passage for each answer. Write your answers in boxes 10-13 on your answer sheet.",
+      "Questions 14 - 16 Do the following statements agree with the information? TRUE if it agrees FALSE if it contradicts NOT GIVEN if there is no information.",
+      "Questions 17 - 19 Complete the diagram below. Choose NO MORE THAN THREE WORDS from the passage for each answer.",
+      "Questions 20 - 24 Use the information to match the advantages and disadvantages. Write the appropriate letters A-H in boxes 20-24 on your answer sheet. Text 20........ 21........ 22........ 23........ 24........ A. option one B. option two",
+      "Questions 25 - 26 Choose two correct letters from A, B, C, D or E. Write your answers in boxes 25-26.",
+      "Questions 27 - 32 Do the following statements agree? TRUE FALSE NOT GIVEN.",
+      "Questions 33 - 40 Answer the questions below. Choose NO MORE THAN TWO WORDS from the passage.",
+    ].join("\n");
+
+    const result = classifyIELTSReadingQuestionRanges(sourceText);
+
+    expect(result.map(({ start, end, family, responseMode, layout }) => ({
+      range: `${start}-${end}`, family, responseMode, layout,
+    }))).toEqual([
+      { range: "1-5", family: "shared_bank_selection", responseMode: "shared_bank_dropdown", layout: "independent_items" },
+      { range: "6-9", family: "shared_bank_selection", responseMode: "shared_bank_dropdown", layout: "independent_items" },
+      { range: "10-13", family: "text_completion", responseMode: "text_entry", layout: "continuous_text" },
+      { range: "14-16", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
+      { range: "17-19", family: "text_completion", responseMode: "text_entry", layout: "diagram" },
+      { range: "20-24", family: "shared_bank_selection", responseMode: "shared_bank_dropdown", layout: "continuous_text" },
+      { range: "25-26", family: "multiple_selection", responseMode: "shared_bank_dropdown", layout: "independent_items" },
+      { range: "27-32", family: "true_false_not_given", responseMode: "radio", layout: "independent_items" },
+      { range: "33-40", family: "text_completion", responseMode: "text_entry", layout: "independent_items" },
+    ]);
+    expect(extractIELTSReadingLetterBank(sourceText, 20, 24)).toEqual([
+      { id: "A", text: "option one" },
+      { id: "B", text: "option two" },
+    ]);
+  });
+
+  it("does not guess the type when the printed instructions are unclear", () => {
+    const result = classifyIELTSReadingQuestionRanges("Questions 1-3 Please answer below.");
+
+    expect(result[0]).toMatchObject({
+      family: "unknown",
+      responseMode: "unknown",
+      layout: "unknown",
+      confidence: "low",
+    });
+  });
+});

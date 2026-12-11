@@ -15,6 +15,11 @@ import {
   repairReadingFillBlankQuestions,
 } from "../lib/ielts-reading-repair";
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
+import {
+  classifyIELTSReadingQuestionRanges,
+  extractIELTSReadingLetterBank,
+  type IELTSReadingQuestionClassification,
+} from "../lib/ielts-reading-question-classification";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -470,7 +475,12 @@ function getIELTSAnswerSlotCount(question: AIImportedQuestion): number {
   return 1;
 }
 
-function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceText: string): {
+function normalizeIELTSImport(
+  raw: any,
+  selectedSkill: IELTSImportSkill,
+  sourceText: string,
+  sourceClassifications: IELTSReadingQuestionClassification[] = [],
+): {
   parts: NormalizedIELTSPart[];
   warnings: string[];
   questionCount: number;
@@ -526,15 +536,33 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
       const rangeTitle = rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const answerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
       const answerSlotEnd = rangeMatch ? Number(rangeMatch[2]) : null;
+      const sourceClassification = sectionType === "reading" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+        ? sourceClassifications.find((item) =>
+            item.start === answerSlotStart && item.end === answerSlotEnd,
+          ) ?? null
+        : null;
+      const isSharedBankDropdownSummary = sourceClassification?.family === "shared_bank_selection" &&
+        sourceClassification.responseMode === "shared_bank_dropdown" &&
+        sourceClassification.layout === "continuous_text";
       const instructionsText = typeof rawGroup?.instructions === "string" ? rawGroup.instructions : "";
+      const isClassifiedTextSummary = sourceClassification?.family === "text_completion" &&
+        sourceClassification.layout === "continuous_text";
       const isTwoAnswerSlotGroup = answerSlotStart !== null &&
         answerSlotEnd === answerSlotStart + 1 &&
-        /\b(?:choose|select)\s+(?:two|2)\b/i.test(instructionsText);
+        (
+          sourceClassification?.family === "multiple_selection" ||
+          /\b(?:choose|select)\s+(?:two|2)\b/i.test(instructionsText)
+        );
       if (
         sectionType === "reading" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null &&
-        rawQuestions.every((question: any) => question?.type === "fill_blank")
+        (
+          rawQuestions.every((question: any) => question?.type === "fill_blank") ||
+          isClassifiedTextSummary
+        )
       ) {
         const repair = repairReadingFillBlankQuestions(
           rawQuestions,
@@ -544,13 +572,18 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
         if (repair.repaired) {
           rawQuestions = repair.questions;
           warnings.push(
-            `Đã chuẩn hóa ô điền từ Questions ${answerSlotStart}–${answerSlotEnd} theo số câu trong PDF; hãy kiểm tra lại nội dung.`,
+            `Đã đối chiếu Questions ${answerSlotStart}–${answerSlotEnd} với nội dung và số ô trong PDF; hãy kiểm tra lại.`,
           );
         }
       }
       const hasChoiceQuestions = rawQuestions.some((question: any) =>
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
+      const sourceChoiceBank = sourceClassification?.responseMode === "shared_bank_dropdown" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+        ? extractIELTSReadingLetterBank(sourceText, answerSlotStart, answerSlotEnd)
+        : [];
       const rawChoiceBank = Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
         ? rawGroup.choiceBank
         : hasChoiceQuestions
@@ -558,8 +591,8 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
               (question?.displayMode === "dropdown" ||
                 (isTwoAnswerSlotGroup && question?.type === "multiple_choice")) &&
               Array.isArray(question?.options),
-            )?.options
-          : [];
+            )?.options ?? sourceChoiceBank
+          : sourceChoiceBank;
       const choiceBank = Array.isArray(rawChoiceBank)
         ? rawChoiceBank.slice(0, 8).flatMap((choice: any, index: number) => {
           const text = typeof choice?.text === "string" ? choice.text.trim().slice(0, 500) : "";
@@ -570,7 +603,7 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
         : [];
       let choiceBankSummaryRepaired = false;
       if (
-        sectionType === "reading" &&
+        isSharedBankDropdownSummary &&
         answerSlotStart !== null &&
         answerSlotEnd !== null &&
         choiceBank.length > 0
@@ -622,6 +655,7 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
         if (
           normalizedQuestion.type === "fill_blank" &&
           choiceBank.length > 0 &&
+          isSharedBankDropdownSummary &&
           (choiceBankSummaryRepaired || rawQuestions.every((rawQuestion: any) => rawQuestion?.type === "fill_blank"))
         ) {
           return {
@@ -629,6 +663,7 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
             options: Array.isArray(normalizedQuestion.options)
               ? normalizedQuestion.options.map((blank: any) => ({
                   ...blank,
+                  answerMode: "shared_bank_dropdown",
                   choices: choiceBank,
                 }))
               : normalizedQuestion.options,
@@ -646,6 +681,54 @@ function normalizeIELTSImport(raw: any, selectedSkill: IELTSImportSkill, sourceT
             : normalizedQuestion.reviewNotes,
         };
       });
+
+      if (
+        sourceClassification?.family === "shared_bank_selection" &&
+        sourceClassification.layout === "independent_items" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        choiceBank.length > 0 &&
+        questions.length === answerSlotEnd - answerSlotStart + 1
+      ) {
+        questions = questions.map((question) => {
+          const contentWithoutLeadingNumber = question.content.replace(/^\s*\d{1,3}[.)]?\s*/, "").trim();
+          const contentWithSelect = /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(contentWithoutLeadingNumber)
+            ? contentWithoutLeadingNumber
+            : `${contentWithoutLeadingNumber.replace(/\{\d+\}/g, "").trim()} [[select]]`.trim();
+          return {
+            ...question,
+            type: "single_choice",
+            title: null,
+            content: contentWithSelect,
+            options: choiceBank,
+            displayMode: "dropdown",
+            dropdownLabelMode: "id",
+            correctAnswer: question.type === "single_choice" ? question.correctAnswer : null,
+          };
+        });
+      }
+
+      if (
+        sourceClassification?.family === "true_false_not_given" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        questions.length === answerSlotEnd - answerSlotStart + 1
+      ) {
+        const statusOptions = [
+          { id: "TRUE", text: "TRUE" },
+          { id: "FALSE", text: "FALSE" },
+          { id: "NOT GIVEN", text: "NOT GIVEN" },
+        ];
+        questions = questions.map((question) => ({
+          ...question,
+          type: "single_choice",
+          title: null,
+          content: question.content.replace(/\{\d+\}/g, "").trim(),
+          options: statusOptions,
+          displayMode: "radio",
+          correctAnswer: question.type === "single_choice" ? question.correctAnswer : null,
+        }));
+      }
 
       let pairedPrompt: string | null = null;
       if (isTwoAnswerSlotGroup) {
@@ -1765,11 +1848,21 @@ export function registerAIRoutes(app: Express) {
         const sourceQuestionNumbers = selectedSkill === "reading"
           ? getIELTSReadingQuestionInventory(extractedText)
           : null;
+        const sourceQuestionClassifications = selectedSkill === "reading"
+          ? classifyIELTSReadingQuestionRanges(extractedText)
+          : [];
         const systemPrompt = buildIELTSImportSystemPrompt(selectedSkill, sourceQuestionNumbers);
         console.info("[IELTS Import] Document routing:", {
           selectedSkill,
           pageCount,
           extractedTextLength: extractedText.length,
+          sourceQuestionClassifications: sourceQuestionClassifications.map((classification) => ({
+            range: `${classification.start}-${classification.end}`,
+            family: classification.family,
+            responseMode: classification.responseMode,
+            layout: classification.layout,
+            confidence: classification.confidence,
+          })),
         });
         const userMessage = `Người dùng đã chọn kỹ năng IELTS: ${selectedSkill}. Chỉ xử lý kỹ năng này; mọi part phải có sectionType "${selectedSkill}". Không tự nhận diện hoặc đổi sang kỹ năng khác. File "${file.originalname}". ${
           extractedText
@@ -1850,7 +1943,12 @@ export function registerAIRoutes(app: Express) {
         failureStage = "parse_ai_response";
         const parsed = parseAIObject(rawOutput);
         failureStage = "validate_ai_structure";
-        const normalized = normalizeIELTSImport(parsed, selectedSkill, extractedText);
+        const normalized = normalizeIELTSImport(
+          parsed,
+          selectedSkill,
+          extractedText,
+          sourceQuestionClassifications,
+        );
         const pageWarnings = normalized.parts.flatMap((part) =>
           part.groups
             .filter((group) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)

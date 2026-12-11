@@ -776,7 +776,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               ? question.options.map((option: any) => ({
                   ...option,
                   ...(question.type === "fill_blank" && group.choiceBank?.length
-                    ? { choices: group.choiceBank }
+                    ? { answerMode: "shared_bank_dropdown", choices: group.choiceBank }
                     : {}),
                   ...(question.type === "single_choice" ? {
                     displayMode: question.displayMode ?? "radio",
@@ -1415,7 +1415,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               const hasSharedBankBlanks = question.type === "fill_blank" &&
                                 Array.isArray(question.options) &&
                                 question.options.some((blank: any) =>
-                                  Array.isArray(blank?.choices) && blank.choices.length > 0,
+                                  blank?.answerMode === "shared_bank_dropdown" ||
+                                  (Array.isArray(blank?.choices) && blank.choices.length > 0),
                                 );
                               return (
                               <div key={questionIndex} className="space-y-2 rounded-md border bg-muted/30 p-3">
@@ -1425,7 +1426,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       {questionNumberLabel}
                                     </Badge>
                                     <Badge variant="outline">
-                                      {hasSharedBankBlanks ? "Chọn đáp án" : getQuestionTypeLabel(question.type)}
+                                      {hasSharedBankBlanks ? "Dropdown dùng chung" : getQuestionTypeLabel(question.type)}
                                     </Badge>
                                   </div>
                                   <div className="flex items-center gap-2">
@@ -1495,7 +1496,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 )}
                                 {hasSharedBankBlanks && (
                                   <p className="text-xs text-muted-foreground">
-                                    Mỗi ô chọn một mã trong danh sách đáp án dùng chung ở trên.
+                                    Mỗi ô dùng một dropdown lấy từ danh sách đáp án dùng chung ở trên.
                                   </p>
                                 )}
 
@@ -1523,20 +1524,41 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 {question.type === "fill_blank" && Array.isArray(question.options) && question.options.map((blank: any, blankIndex: number) => (
                                   <div key={blankIndex} className="flex items-center gap-2">
                                     <Badge variant="secondary" className="w-8 justify-center">{blank.id}</Badge>
-                                    <Input
-                                      value={(blank.answers ?? []).join(" | ")}
-                                      onChange={(event) => {
-                                        const options = [...question.options];
-                                        options[blankIndex] = {
-                                          ...blank,
-                                          answers: event.target.value.split("|").map((answer: string) => answer.trim()).filter(Boolean),
-                                        };
-                                        updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
-                                      }}
-                                      placeholder={hasSharedBankBlanks
-                                        ? "Mã đáp án đúng, ví dụ A"
-                                        : "Đáp án được chấp nhận, dùng | để phân cách"}
-                                    />
+                                    {hasSharedBankBlanks ? (
+                                      <select
+                                        value={(blank.answers ?? [])[0] ?? ""}
+                                        onChange={(event) => {
+                                          const options = [...question.options];
+                                          options[blankIndex] = {
+                                            ...blank,
+                                            answers: event.target.value ? [event.target.value] : [],
+                                          };
+                                          updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                        }}
+                                        className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                                        aria-label={`Đáp án đúng câu ${blank.id}`}
+                                      >
+                                        <option value="">Chọn mã đáp án đúng</option>
+                                        {(group.choiceBank ?? []).map((choice) => (
+                                          <option key={choice.id} value={choice.id}>
+                                            {choice.id} — {choice.text}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <Input
+                                        value={(blank.answers ?? []).join(" | ")}
+                                        onChange={(event) => {
+                                          const options = [...question.options];
+                                          options[blankIndex] = {
+                                            ...blank,
+                                            answers: event.target.value.split("|").map((answer: string) => answer.trim()).filter(Boolean),
+                                          };
+                                          updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { options });
+                                        }}
+                                        placeholder="Đáp án được chấp nhận, dùng | để phân cách"
+                                      />
+                                    )}
                                   </div>
                                 ))}
 
@@ -1578,7 +1600,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
                                 {question.reviewNotes?.length > 0 && (
                                   <div className="space-y-1 text-xs text-amber-800">
-                                    {question.reviewNotes.map((note, noteIndex) => (
+                                    {question.reviewNotes.filter((note) => !(
+                                      hasSharedBankBlanks &&
+                                      Array.isArray(question.options) &&
+                                      question.options.every((blank: any) => Array.isArray(blank.answers) && blank.answers.length > 0) &&
+                                      note === "Kiểm tra vị trí chỗ trống và các đáp án được chấp nhận."
+                                    )).map((note, noteIndex) => (
                                       <p key={noteIndex} className="flex gap-1.5">
                                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{note}
                                       </p>

@@ -162,7 +162,6 @@ export function repairReadingChoiceBankSummary(
     !choiceBank.length ||
     expectedCount < 2 ||
     !rawQuestions.length ||
-    rawQuestions.every((question) => question?.type === "fill_blank") ||
     rawQuestions.some((question) =>
       !["single_choice", "multiple_choice", "fill_blank"].includes(String(question?.type)),
     )
@@ -281,7 +280,12 @@ export function repairReadingFillBlankQuestions(
   range: QuestionRange,
   sourceText: string,
 ): ReadingFillBlankRepair {
-  if (!rawQuestions.length || rawQuestions.some((question) => question?.type !== "fill_blank")) {
+  if (
+    !rawQuestions.length ||
+    rawQuestions.some((question) =>
+      !["fill_blank", "single_choice", "multiple_choice"].includes(String(question?.type)),
+    )
+  ) {
     return { questions: rawQuestions, repaired: false };
   }
 

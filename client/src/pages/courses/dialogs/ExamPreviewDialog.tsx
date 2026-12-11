@@ -228,7 +228,11 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="text-xs font-semibold">{sq.question.score}đ</span>
                   <span className="text-[11px] px-2 py-0.5 rounded border bg-muted text-muted-foreground">
-                    {TYPE_LABEL_MAP[sq.question.type] ?? sq.question.type}
+                    {sq.question.type === "fill_blank" &&
+                    Array.isArray(sq.question.options) &&
+                    (sq.question.options as any[]).some((option) => option?.answerMode === "shared_bank_dropdown")
+                      ? "Dropdown dùng chung"
+                      : TYPE_LABEL_MAP[sq.question.type] ?? sq.question.type}
                   </span>
                 </div>
               </div>
