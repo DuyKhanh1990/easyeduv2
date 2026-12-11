@@ -26,6 +26,7 @@ import {
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
 import {
   classifyIELTSReadingQuestionRanges,
+  buildIELTSMultiSelectQuestion,
   buildIELTSSharedBankDropdownQuestions,
   buildIELTSSharedBankIndependentQuestions,
   extractIELTSReadingLetterBank,
@@ -620,6 +621,17 @@ function normalizeIELTSImport(
             item.start === answerSlotStart && item.end === answerSlotEnd,
           ) ?? null
         : null;
+      if (
+        sourceClassification?.answerBoxRange &&
+        (sourceClassification.answerBoxRange.start !== answerSlotStart ||
+          sourceClassification.answerBoxRange.end !== answerSlotEnd)
+      ) {
+        const range = sourceClassification.answerBoxRange;
+        const warning =
+          `Questions ${answerSlotStart}–${answerSlotEnd} nhưng PDF ghi ô trả lời ${range.start}–${range.end}; cần đối chiếu trước khi lưu.`;
+        warnings.push(warning);
+        questionNumberingWarnings.push(warning);
+      }
       const isSharedBankDropdownSummary = sourceClassification?.family === "shared_bank_selection" &&
         sourceClassification.responseMode === "shared_bank_dropdown" &&
         sourceClassification.layout === "continuous_text";
@@ -653,14 +665,19 @@ function normalizeIELTSImport(
       const hasChoiceQuestions = rawQuestions.some((question: any) =>
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
+      const isClassifiedCheckboxMultiSelect = sourceClassification?.family === "multiple_selection" &&
+        sourceClassification.responseMode === "checkboxes";
       const sourceChoiceBank = (
-        sourceClassification?.answerFormat.choiceSource === "shared_bank"
+        sourceClassification?.answerFormat.choiceSource === "shared_bank" ||
+        isClassifiedCheckboxMultiSelect
       ) &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
         ? extractIELTSReadingLetterBank(sourceText, answerSlotStart, answerSlotEnd)
         : [];
-      const isAuthoritativePerQuestionChoice = sourceClassification?.answerFormat.choiceSource === "per_question";
+      const isAuthoritativePerQuestionChoice =
+        sourceClassification?.answerFormat.choiceSource === "per_question" &&
+        !isClassifiedCheckboxMultiSelect;
       const rawChoiceBank = isAuthoritativePerQuestionChoice
         ? []
         : sourceChoiceBank.length > 0
@@ -682,6 +699,17 @@ function normalizeIELTSImport(
           return [{ id: String(choice.id || fallbackId).slice(0, 20), text }];
         })
         : [];
+      if (
+        sourceClassification?.expectedChoiceCount !== undefined &&
+        (sourceClassification.answerFormat.choiceSource === "shared_bank" || isClassifiedCheckboxMultiSelect) &&
+        choiceBank.length !== sourceClassification.expectedChoiceCount
+      ) {
+        const warning =
+          `Ngân hàng đáp án Questions ${answerSlotStart}–${answerSlotEnd} có ${choiceBank.length} lựa chọn, ` +
+          `nhưng hướng dẫn PDF yêu cầu ${sourceClassification.expectedChoiceCount}; cần kiểm tra nguồn trước khi lưu.`;
+        warnings.push(warning);
+        questionNumberingWarnings.push(warning);
+      }
       if (
         sourceClassification?.family === "shared_bank_selection" &&
         sourceClassification.layout === "independent_items" &&
@@ -910,7 +938,28 @@ function normalizeIELTSImport(
           (_, offset) => answerSlotStart + offset,
         );
         if (template && questionStem && choiceBank.length >= 2) {
-          if (answerSlotNumbers.length > 1) {
+          if (
+            sourceClassification?.responseMode === "checkboxes" &&
+            sourceClassification.selectionCount === answerSlotNumbers.length
+          ) {
+            const multipleChoiceQuestion = buildIELTSMultiSelectQuestion(
+              { ...template, content: questionStem },
+              answerSlotStart,
+              answerSlotEnd,
+              choiceBank,
+              sourceClassification.selectionCount,
+            );
+            questions = [{
+              ...multipleChoiceQuestion,
+              reviewNotes: [
+                ...template.reviewNotes.filter((note) =>
+                  note !== "Kiểm tra lại các phương án trả lời." &&
+                  note !== "Tài liệu không có đáp án đúng rõ ràng; cần kiểm tra.",
+                ),
+                "PDF không có đáp án chính thức; nhập các đáp án đúng trước khi công bố.",
+              ],
+            }];
+          } else if (answerSlotNumbers.length > 1) {
             questions = buildIELTSSharedBankDropdownQuestions(
               template,
               answerSlotStart,

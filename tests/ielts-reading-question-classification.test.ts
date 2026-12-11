@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildIELTSMultiSelectQuestion,
   buildIELTSSharedBankDropdownQuestions,
   buildIELTSSharedBankIndependentQuestions,
   classifyIELTSReadingQuestionRanges,
@@ -7,6 +8,7 @@ import {
   extractIELTSReadingLetterBank,
   extractIELTSReadingQuestionStem,
 } from "../server/lib/ielts-reading-question-classification";
+import { getIELTSQuestionAnswerSlotCount } from "../shared/ielts-import";
 
 describe("classifyIELTSReadingQuestionRanges", () => {
   it("classifies common IELTS Reading answer modes from printed instructions", () => {
@@ -193,6 +195,108 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     });
   });
 
+  it("adds multi-select recognition for one prompt with a numbered set of answer slots", () => {
+    const cases = [
+      {
+        sourceText: [
+          "Questions 23-24",
+          "Choose the TWO correct letter following.",
+          "Write your answers in boxes 23-24 on your answer sheet.",
+          "Please choose TWO CORRECT descriptions about the database:",
+          "A. First description B. Second description C. Third description D. Fourth description E. Fifth description",
+        ].join("\n"),
+        start: 23,
+        end: 24,
+        selectionCount: 2,
+      },
+      {
+        sourceText: [
+          "Questions 12-13",
+          "Choose TWO correct letter, write your answers in boxes 12-13 on your answer sheet.",
+          "What TWO benefits will the new approach bring?",
+          "A. First benefit B. Second benefit C. Third benefit D. Fourth benefit E. Fifth benefit",
+        ].join("\n"),
+        start: 12,
+        end: 13,
+        selectionCount: 2,
+      },
+      {
+        sourceText: [
+          "Questions 14-17",
+          "Choose FOUR letters, A-H.",
+          "Write the correct letters in boxes 14-17 on your answer sheet.",
+          "Which FOUR of the following situations were witnessed?",
+          "A    First situation",
+          "B    Second situation",
+          "C    Third situation",
+          "D    Fourth situation",
+          "E    Fifth situation",
+          "F    Sixth situation",
+          "G    Seventh situation",
+          "H    Eighth situation",
+        ].join("\n"),
+        start: 14,
+        end: 17,
+        selectionCount: 4,
+        expectedStem: "Which FOUR of the following situations were witnessed?",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const classification = classifyIELTSReadingQuestionRanges(testCase.sourceText)[0];
+      expect(classification).toMatchObject({
+        start: testCase.start,
+        end: testCase.end,
+        family: "multiple_selection",
+        responseMode: "checkboxes",
+        selectionCount: testCase.selectionCount,
+        answerFormat: {
+          responseType: "multi_select",
+          choiceSource: "per_question",
+          control: "checkboxes",
+        },
+      });
+
+      const options = extractIELTSReadingLetterBank(
+        testCase.sourceText,
+        testCase.start,
+        testCase.end,
+      );
+      expect(options).toHaveLength(testCase.start === 14 ? 8 : 5);
+      const question = buildIELTSMultiSelectQuestion(
+        { content: "Choose several options" },
+        testCase.start,
+        testCase.end,
+        options,
+        testCase.selectionCount,
+      );
+      expect(question.type).toBe("multiple_choice");
+      expect(question.questionNumbers).toEqual(
+        Array.from(
+          { length: testCase.end - testCase.start + 1 },
+          (_, index) => testCase.start + index,
+        ),
+      );
+      expect(question.options[0]).toMatchObject({
+        requiredSelectionCount: testCase.selectionCount,
+        answerSlotNumbers: question.questionNumbers,
+      });
+      if ("expectedStem" in testCase) {
+        expect(
+          extractIELTSReadingQuestionStem(
+            testCase.sourceText,
+            testCase.start,
+            testCase.end,
+          ).replace(/\s+/g, " ").trim(),
+        ).toBe(testCase.expectedStem);
+      }
+      expect(getIELTSQuestionAnswerSlotCount({
+        ...question,
+        answerFormat: classification.answerFormat,
+      })).toBe(testCase.end - testCase.start + 1);
+    }
+  });
+
   it("classifies inline and separate shared-bank layouts without changing response type", () => {
     const result = classifyIELTSReadingQuestionRanges([
       "Questions 1-2 Match each result with a university. You may use any letter more than once. A. University A B. University B",
@@ -234,6 +338,41 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       { id: "D", text: "It is visually good-looking" },
       { id: "E", text: "It can function in all climates" },
     ]);
+  });
+
+  it("honors a declared A-C bank and keeps the following D label out of choice C", () => {
+    const sourceText = [
+      "Questions 20-22 Use the information to match people (listed A-C) with opinions.",
+      "A. Jonathan Adrain",
+      "B. John Alroy",
+      "C. David Jablonsky",
+      "D. Edward O. Wilson",
+      "20 Creating the database would help identify connections.",
+      "21 Detailed statistics should cover known species.",
+      "22 Reached a contradictory finding.",
+    ].join("\n");
+
+    expect(extractIELTSReadingLetterBank(sourceText, 20, 22)).toEqual([
+      { id: "A", text: "Jonathan Adrain" },
+      { id: "B", text: "John Alroy" },
+      { id: "C", text: "David Jablonsky" },
+    ]);
+  });
+
+  it("records when a declared answer bank is incomplete instead of guessing missing choices", () => {
+    const sourceText = [
+      "Questions 36-40 Use the information to match each category (listed A-E) with the correct description.",
+      "Write the appropriate letters A-E in boxes 32-37 on the answer sheet.",
+      "A. Reciprocity of scarcity",
+      "B. Authority",
+      "C. Previous comment",
+      "D. Liking",
+      "36 Some expert may reveal qualification in front of clients.",
+    ].join("\n");
+    const classification = classifyIELTSReadingQuestionRanges(sourceText)[0];
+
+    expect(classification.expectedChoiceCount).toBe(5);
+    expect(extractIELTSReadingLetterBank(sourceText, 36, 40)).toHaveLength(4);
   });
 
   it("stops the final letter-bank option before the numbered questions", () => {
@@ -313,6 +452,19 @@ describe("classifyIELTSReadingQuestionRanges", () => {
       layout: "inline",
     });
     expect(extractIELTSReadingLetterBank(letterSource, 5, 10)).toHaveLength(11);
+
+    const romanXiSource = [
+      "Questions 27-30 Choose the correct heading for each paragraph from the list of headings below. Write the correct number, i-xi, in boxes 27-31.",
+      "i First heading ii Second heading iii Third heading iv Fourth heading v Fifth heading",
+      "vi Sixth heading vii Seventh heading viii Eighth heading ix Ninth heading x Tenth heading xi Eleventh heading",
+      "27 Paragraph B 28 Paragraph C 29 Paragraph D 30 Paragraph E",
+    ].join("\n");
+    expect(classifyIELTSReadingQuestionRanges(romanXiSource)[0].expectedChoiceCount).toBe(11);
+    expect(extractIELTSReadingLetterBank(romanXiSource, 27, 30)).toHaveLength(11);
+    expect(extractIELTSReadingLetterBank(romanXiSource, 27, 30).at(-1)).toEqual({
+      id: "xi",
+      text: "Eleventh heading",
+    });
   });
 
   it("keeps each printed answer slot single-select when two letters are requested", () => {

@@ -30,6 +30,8 @@ export type IELTSReadingQuestionClassification = {
   responseMode: IELTSReadingResponseMode;
   layout: IELTSReadingLayout;
   selectionCount?: number;
+  expectedChoiceCount?: number;
+  answerBoxRange?: { start: number; end: number };
   confidence: "high" | "low";
   evidence: string;
   answerFormat: IELTSAnswerFormat;
@@ -60,7 +62,31 @@ function getExplicitSelectionCount(text: string): number | null {
 }
 
 function countPrintedLetterOptions(text: string): number {
-  return [...text.matchAll(/(?:^|\s)([A-H])[.)]\s+\S+/g)].length;
+  return [...text.matchAll(/(?<!\S)([A-H])(?:[.)]\s+|\s{2,})(?=\S)/g)].length;
+}
+
+function getDeclaredChoiceCount(text: string): number | null {
+  const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
+  const romanRange = text.match(
+    /\b(xii|xi|viii|vii|vi|iv|iii|ii|ix|x|v|i)\s*[-–—]\s*(xii|xi|viii|vii|vi|iv|iii|ii|ix|x|v|i)\b/i,
+  );
+  if (romanRange && /list of headings|choose the correct heading|headings? for paragraphs?/i.test(text)) {
+    const start = romanValues.indexOf(romanRange[1].toLowerCase());
+    const end = romanValues.indexOf(romanRange[2].toLowerCase());
+    if (start >= 0 && end >= start) return end - start + 1;
+  }
+
+  const letterRange = text.match(/\bA\s*[-–—]\s*([B-K])\b/i);
+  if (letterRange) return letterRange[1].toUpperCase().charCodeAt(0) - "A".charCodeAt(0) + 1;
+  return null;
+}
+
+function getPrintedAnswerBoxRange(text: string): { start: number; end: number } | null {
+  const match = text.match(/\bboxes?\s+(\d{1,3})\s*[-–—]\s*(\d{1,3})\b/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  return start > 0 && end >= start ? { start, end } : null;
 }
 
 export function buildIELTSSharedBankDropdownQuestions<T extends object>(
@@ -386,7 +412,7 @@ function classifyQuestionRange(
     explicitSelectionCount > 1 &&
     explicitSelectionCount === expectedAnswerSlotCount &&
     !hasPerQuestionChoiceSets &&
-    countPrintedLetterOptions(text) >= explicitSelectionCount;
+    countPrintedLetterOptions(sectionText) >= explicitSelectionCount;
   if (hasOneMultiSelectPrompt) {
     return {
       start,
@@ -515,8 +541,12 @@ export function classifyIELTSReadingQuestionRanges(
     const sectionEnd = nextHeading?.index ?? sourceText.length;
     const sectionText = sourceText.slice(rangeEnd, sectionEnd);
     const classification = classifyQuestionRange(start, end, sectionText);
+    const expectedChoiceCount = getDeclaredChoiceCount(sectionText);
+    const answerBoxRange = getPrintedAnswerBoxRange(sectionText);
     return {
       ...classification,
+      ...(expectedChoiceCount !== null ? { expectedChoiceCount } : {}),
+      ...(answerBoxRange ? { answerBoxRange } : {}),
       answerFormat: getCanonicalAnswerFormat(classification, sectionText),
     };
   });
@@ -538,7 +568,7 @@ export function extractIELTSReadingLetterBank(
   const section = sourceText.slice(sectionStart, sectionEnd)
     .replace(/---\s*PAGE\s+\d+\s*---/gi, " ")
     .replace(/IELTS\s*Fighter\s*[–-][\s\S]{0,500}?\bGroup:\s*\S+/gi, " ");
-  const allLabels = [...section.matchAll(/(?<!\S)([A-K])[.)]\s+/gi)];
+  const allLabels = [...section.matchAll(/(?<!\S)([A-K])(?:[.)]\s+|\s{2,})/gi)];
   const declaredParagraphRange = section.match(
     /\bparagraphs?\b[\s\S]{0,20}\b([A-K])\s*[-–—]\s*([A-K])\b/i,
   );
@@ -557,7 +587,7 @@ export function extractIELTSReadingLetterBank(
   const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-K])\b/i);
   const hasHeadingList = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(section);
   const romanLabels = hasHeadingList
-    ? [...section.matchAll(/(?<!\S)(xii|xi|viii|iii|ii|ix|vi|iv|vii|iv|v|x|i)(?:[.)]\s*|\s+)(?=[A-Z])/gi)]
+    ? [...section.matchAll(/(?<!\S)(xii|xi|viii|vii|vi|iv|iii|ii|ix|x|v|i)(?:[.)]\s*|\s+)(?=[A-Z])/gi)]
     : [];
   const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
   const romanChain = romanLabels.flatMap((first, firstIndex) => {
@@ -584,7 +614,16 @@ export function extractIELTSReadingLetterBank(
       if (nextId !== String.fromCharCode(expectedCode)) break;
       chain.push(nextLabel);
       expectedCode += 1;
-      if (declaredEnd && nextId === declaredEnd) break;
+      if (declaredEnd && nextId === declaredEnd) {
+        const followingLabel = allLabels[labelIndex + 1];
+        if (
+          followingLabel &&
+          String(followingLabel[1]).toUpperCase() === String.fromCharCode(expectedCode)
+        ) {
+          chain.push(followingLabel);
+        }
+        break;
+      }
     }
     return chain.length >= 2 ? [chain] : [];
   });
@@ -693,14 +732,19 @@ export function extractIELTSReadingQuestionStem(
   const heading = headings[index];
   const sectionStart = (heading.index ?? 0) + heading[0].length;
   const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
-  const section = sourceText.slice(sectionStart, sectionEnd).replace(/\s+/g, " ").trim();
+  const section = sourceText.slice(sectionStart, sectionEnd)
+    .replace(/---\s*PAGE\s+\d+\s*---/gi, " ")
+    .trim();
   const answerSheetInstruction = /write (?:your answers|(?:the|your) (?:appropriate|correct) letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i;
   const instructionEnd = section.search(answerSheetInstruction);
   if (instructionEnd < 0) return "";
   const instruction = section.slice(instructionEnd).match(answerSheetInstruction);
   if (!instruction) return "";
   const afterInstructions = section.slice(instructionEnd + instruction[0].length).trim();
-  const firstOption = afterInstructions.search(/(?:^|\s)[A-K][.)]\s+/i);
+  const punctuatedOption = afterInstructions.search(/(?:^|\s)[A-K][.)]\s+/i);
+  const bareOption = afterInstructions.search(/(?:^|\n)[ \t]*[A-K][ \t]{2,}\S/im);
+  const optionStarts = [punctuatedOption, bareOption].filter((index) => index >= 0);
+  const firstOption = optionStarts.length ? Math.min(...optionStarts) : -1;
   const stem = (firstOption >= 0 ? afterInstructions.slice(0, firstOption) : afterInstructions)
     .replace(/(?:^|\s)---\s*PAGE\s+\d+\s*---\s*$/gi, "")
     .trim();
