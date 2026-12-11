@@ -29,10 +29,39 @@ export type IELTSReadingQuestionClassification = {
   family: IELTSReadingQuestionFamily;
   responseMode: IELTSReadingResponseMode;
   layout: IELTSReadingLayout;
+  selectionCount?: number;
   confidence: "high" | "low";
   evidence: string;
   answerFormat: IELTSAnswerFormat;
 };
+
+const SELECTION_COUNT_WORDS: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  "2": 2,
+  "3": 3,
+  "4": 4,
+  "5": 5,
+  "6": 6,
+  "7": 7,
+  "8": 8,
+};
+
+function getExplicitSelectionCount(text: string): number | null {
+  const match = text.match(
+    /\bchoose\s+(?:(?:the|correct)\s+)*(two|three|four|five|six|seven|eight|2|3|4|5|6|7|8)\s+(?:correct\s+)?(?:letters?|answers?)\b/i,
+  );
+  return match ? SELECTION_COUNT_WORDS[match[1].toLowerCase()] ?? null : null;
+}
+
+function countPrintedLetterOptions(text: string): number {
+  return [...text.matchAll(/(?:^|\s)([A-H])[.)]\s+\S+/g)].length;
+}
 
 export function buildIELTSSharedBankDropdownQuestions<T extends object>(
   template: T,
@@ -74,6 +103,46 @@ export function buildIELTSSharedBankDropdownQuestions<T extends object>(
     correctAnswer: null;
     score: string;
   }>;
+}
+
+export function buildIELTSMultiSelectQuestion<T extends object>(
+  template: T,
+  start: number,
+  end: number,
+  choices: Array<{ id: string; text: string }>,
+  selectionCount: number,
+): T & {
+  type: "multiple_choice";
+  title: null;
+  questionNumbers: number[];
+  options: Array<{ id: string; text: string; requiredSelectionCount: number; answerSlotNumbers: number[] }>;
+  correctAnswer: null;
+  score: string;
+} {
+  const answerSlotNumbers = Array.from(
+    { length: end - start + 1 },
+    (_, offset) => start + offset,
+  );
+  return {
+    ...template,
+    type: "multiple_choice",
+    title: null,
+    questionNumbers: answerSlotNumbers,
+    options: choices.map((choice) => ({
+      ...choice,
+      requiredSelectionCount: selectionCount,
+      answerSlotNumbers,
+    })),
+    correctAnswer: null,
+    score: String(selectionCount),
+  } as T & {
+    type: "multiple_choice";
+    title: null;
+    questionNumbers: number[];
+    options: Array<{ id: string; text: string; requiredSelectionCount: number; answerSlotNumbers: number[] }>;
+    correctAnswer: null;
+    score: string;
+  };
 }
 
 export function buildIELTSSharedBankIndependentQuestions<T extends object>(
@@ -252,7 +321,7 @@ function classifyQuestionRange(
     /\bparagraphs?\b[\s\S]{0,20}\b([A-K])\s*[-–—]\s*[A-K]\b/i.test(text) ||
     /any letter more than once/i.test(text);
   const hasRomanHeadingBank = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(text) &&
-    /(?:^|\s)(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)(?:[.)]\s*|\s+)(?=[A-Z])/.test(text);
+    /(?:^|\s)(?:xii|xi|viii|iii|ii|ix|vi|iv|vii|v|x|i)(?:[.)]\s*|\s+)(?=[A-Z])/.test(text);
   const hasPerQuestionChoiceSets = hasRepeatedPerQuestionChoiceSets(text, start, end);
   const hasSharedBank = (hasLetterBank || hasRomanHeadingBank) && !hasPerQuestionChoiceSets;
   const hasMatchInstruction = !hasPerQuestionChoiceSets && (
@@ -277,12 +346,13 @@ function classifyQuestionRange(
     };
   }
 
-  const isExplicitMultiSelect =
-    /choose\s+(?:two|2|three|3)\s+(?:correct\s+)?(?:letters?|answers?)\b/i.test(text);
+  const explicitSelectionCount = getExplicitSelectionCount(text);
+  const isExplicitMultiSelect = explicitSelectionCount !== null;
   if (isExplicitMultiSelect && end === start) {
     return {
       start, end, family: "multiple_selection", responseMode: "checkboxes",
-      layout: "independent_items", confidence: "high", evidence: "một ô câu hỏi yêu cầu chọn nhiều đáp án",
+      layout: "independent_items", selectionCount: explicitSelectionCount!,
+      confidence: "high", evidence: "một ô câu hỏi yêu cầu chọn nhiều đáp án",
     };
   }
 
@@ -303,8 +373,30 @@ function classifyQuestionRange(
       family: isChooseTwoAcrossMultipleSlots ? "multiple_selection" : "shared_bank_selection",
       responseMode: "shared_bank_dropdown",
       layout,
+      ...(isChooseTwoAcrossMultipleSlots && explicitSelectionCount
+        ? { selectionCount: explicitSelectionCount }
+        : {}),
       confidence: "high",
       evidence: "mỗi số câu chọn một đáp án từ ngân hàng lựa chọn dùng chung",
+    };
+  }
+
+  const expectedAnswerSlotCount = end - start + 1;
+  const hasOneMultiSelectPrompt = explicitSelectionCount !== null &&
+    explicitSelectionCount > 1 &&
+    explicitSelectionCount === expectedAnswerSlotCount &&
+    !hasPerQuestionChoiceSets &&
+    countPrintedLetterOptions(text) >= explicitSelectionCount;
+  if (hasOneMultiSelectPrompt) {
+    return {
+      start,
+      end,
+      family: "multiple_selection",
+      responseMode: "checkboxes",
+      layout: "independent_items",
+      selectionCount: explicitSelectionCount!,
+      confidence: "high",
+      evidence: `một câu dẫn yêu cầu chọn ${explicitSelectionCount} đáp án trong ${expectedAnswerSlotCount} ô`,
     };
   }
 
@@ -465,9 +557,9 @@ export function extractIELTSReadingLetterBank(
   const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-K])\b/i);
   const hasHeadingList = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(section);
   const romanLabels = hasHeadingList
-    ? [...section.matchAll(/(?<!\S)(i|ii|iii|iv|v|vi|vii|viii|ix|x)(?:[.)]\s*|\s+)(?=[A-Z])/gi)]
+    ? [...section.matchAll(/(?<!\S)(xii|xi|viii|iii|ii|ix|vi|iv|vii|iv|v|x|i)(?:[.)]\s*|\s+)(?=[A-Z])/gi)]
     : [];
-  const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
+  const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
   const romanChain = romanLabels.flatMap((first, firstIndex) => {
     const chain = [first];
     const firstValue = String(first[1]).toLowerCase();
@@ -496,7 +588,13 @@ export function extractIELTSReadingLetterBank(
     }
     return chain.length >= 2 ? [chain] : [];
   });
-  const labels = candidateChains.sort((a, b) => b.length - a.length)[0] ?? [];
+  const completeLabels = candidateChains.sort((a, b) => b.length - a.length)[0] ?? [];
+  const declaredEndIndex = declaredEnd
+    ? completeLabels.findIndex((label) => String(label[1]).toUpperCase() === declaredEnd)
+    : -1;
+  const labels = declaredEndIndex >= 0
+    ? completeLabels.slice(0, declaredEndIndex + 1)
+    : completeLabels;
   if (romanChain.length > labels.length) {
     return romanChain.flatMap((match, optionIndex) => {
       const id = String(match[1]).toLowerCase();
@@ -532,6 +630,12 @@ export function extractIELTSReadingLetterBank(
     const startIndex = (match.index ?? 0) + match[0].length;
     const next = labels[optionIndex + 1];
     let endIndex = next?.index ?? section.length;
+    if (!next) {
+      const boundaryLabel = completeLabels.find((candidate) =>
+        (candidate.index ?? -1) > (match.index ?? -1),
+      );
+      if (boundaryLabel) endIndex = boundaryLabel.index ?? endIndex;
+    }
     if (!next) {
       const remainder = section.slice(startIndex);
       const passageBoundary = remainder.search(/\bREADING\s+PASSAGE\s+\d+\b|\bQuestions?\s+\d{1,3}\s*[-–—]\s*\d{1,3}\b|IELTS\s*Fighter\b/i);
@@ -590,9 +694,10 @@ export function extractIELTSReadingQuestionStem(
   const sectionStart = (heading.index ?? 0) + heading[0].length;
   const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
   const section = sourceText.slice(sectionStart, sectionEnd).replace(/\s+/g, " ").trim();
-  const instructionEnd = section.search(/write (?:your answers|the appropriate letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i);
+  const answerSheetInstruction = /write (?:your answers|(?:the|your) (?:appropriate|correct) letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i;
+  const instructionEnd = section.search(answerSheetInstruction);
   if (instructionEnd < 0) return "";
-  const instruction = section.slice(instructionEnd).match(/write (?:your answers|the appropriate letters?)[\s\S]{0,180}?answer sheet[.!?]?\s*/i);
+  const instruction = section.slice(instructionEnd).match(answerSheetInstruction);
   if (!instruction) return "";
   const afterInstructions = section.slice(instructionEnd + instruction[0].length).trim();
   const firstOption = afterInstructions.search(/(?:^|\s)[A-K][.)]\s+/i);
