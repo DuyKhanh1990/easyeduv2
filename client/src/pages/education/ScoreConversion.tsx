@@ -26,6 +26,7 @@ import {
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -421,6 +422,11 @@ export default function ScoreConversion() {
   const [examDateTo, setExamDateTo] = useState("");
   const [deadlineDateFrom, setDeadlineDateFrom] = useState("");
   const [deadlineDateTo, setDeadlineDateTo] = useState("");
+  const [conversionKeyword, setConversionKeyword] = useState("");
+  const [conversionPartFilters, setConversionPartFilters] = useState<string[]>([]);
+  const [conversionMethodFilters, setConversionMethodFilters] = useState<string[]>([]);
+  const [scoreSheetKeyword, setScoreSheetKeyword] = useState("");
+  const [scoreSheetConversionFilters, setScoreSheetConversionFilters] = useState<string[]>([]);
   const [activeConfigTab, setActiveConfigTab] = useState("international");
   const currentAssessmentPermissions =
     myPermissions?.permissions[SCORE_CONVERSION_ASSESSMENTS_PERMISSION];
@@ -741,6 +747,63 @@ export default function ScoreConversion() {
     setDeadlineDateTo("");
   };
   const savedTemplates = templatesQuery.data ?? [];
+  const scoreSheetTemplates = scoreSheetTemplatesQuery.data ?? [];
+  const conversionPartOptions = useMemo(
+    () => [...new Set(savedTemplates.flatMap((template) =>
+      template.sections.map((section) => section.name.trim()).filter(Boolean),
+    ))]
+      .sort((a, b) => a.localeCompare(b, "vi"))
+      .map((name) => ({ value: name, label: name })),
+    [savedTemplates],
+  );
+  const conversionMethodOptions = [
+    { value: "average", label: "Trung bình các phần thi" },
+    { value: "sum", label: "Cộng điểm các phần thi" },
+    { value: "custom", label: "Tùy chỉnh công thức" },
+  ];
+  const scoreSheetConversionOptions = useMemo(
+    () => [
+      ...(scoreSheetTemplates.some((template) => !template.scoreConversionTemplateId)
+        ? [{ value: "__none__", label: "Không áp dụng" }]
+        : []),
+      ...savedTemplates.map((template) => ({ value: template.id, label: template.typeName })),
+    ].sort((a, b) => a.label.localeCompare(b.label, "vi")),
+    [savedTemplates, scoreSheetTemplates],
+  );
+  const normalizeFilterText = (value: string) => value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLocaleLowerCase("vi")
+    .trim();
+  const normalizedConversionKeyword = normalizeFilterText(conversionKeyword);
+  const filteredConversionTemplates = savedTemplates.filter((template) => {
+    const searchableText = normalizeFilterText([
+      template.typeName,
+      template.typeKey,
+      ...template.sections.map((section) => section.name),
+    ].join(" "));
+    const matchesKeyword = !normalizedConversionKeyword || searchableText.includes(normalizedConversionKeyword);
+    const matchesParts = conversionPartFilters.length === 0
+      || template.sections.some((section) => conversionPartFilters.includes(section.name.trim()));
+    const matchesMethod = conversionMethodFilters.length === 0
+      || conversionMethodFilters.includes(template.overallRule.method);
+    return matchesKeyword && matchesParts && matchesMethod;
+  });
+  const normalizedScoreSheetKeyword = normalizeFilterText(scoreSheetKeyword);
+  const filteredScoreSheetTemplates = scoreSheetTemplates.filter((template) => {
+    const conversion = savedTemplates.find((item) => item.id === template.scoreConversionTemplateId);
+    const searchableText = normalizeFilterText([
+      template.code,
+      template.name,
+      conversion?.typeName ?? (template.scoreConversionTemplateId ? "Không tìm thấy bảng quy đổi" : "Không áp dụng"),
+    ].join(" "));
+    const matchesKeyword = !normalizedScoreSheetKeyword || searchableText.includes(normalizedScoreSheetKeyword);
+    const matchesConversion = scoreSheetConversionFilters.length === 0
+      || scoreSheetConversionFilters.includes(template.scoreConversionTemplateId ?? "__none__");
+    return matchesKeyword && matchesConversion;
+  });
   const initialTypeKey: ScoreConversionTypeKey =
     SCORE_CONVERSION_TYPES.find((type) =>
       type.value !== "custom" && !savedTemplates.some((template) => template.typeKey === type.value),
@@ -1041,6 +1104,48 @@ export default function ScoreConversion() {
             )}
             <Card>
               <CardContent className="p-0">
+                <div className="grid gap-3 border-b bg-background p-3 md:grid-cols-3">
+                  <div className="space-y-1">
+                    <label htmlFor="filter-conversion-keyword" className="text-xs font-medium text-muted-foreground">
+                      Tìm kiếm từ khóa
+                    </label>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        id="filter-conversion-keyword"
+                        value={conversionKeyword}
+                        onChange={(event) => setConversionKeyword(event.target.value)}
+                        placeholder="Tên loại bài kiểm tra, phần thi..."
+                        className="h-9 pl-9"
+                        data-testid="input-filter-conversion-keyword"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground">Phần thi</label>
+                    <SearchableMultiSelect
+                      options={conversionPartOptions}
+                      value={conversionPartFilters}
+                      onChange={setConversionPartFilters}
+                      placeholder="Tất cả phần thi"
+                      searchPlaceholder="Tìm phần thi..."
+                      compactSelectionLabel="phần thi"
+                      data-testid="filter-conversion-parts"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground">Cách tính điểm tổng</label>
+                    <SearchableMultiSelect
+                      options={conversionMethodOptions}
+                      value={conversionMethodFilters}
+                      onChange={setConversionMethodFilters}
+                      placeholder="Tất cả cách tính"
+                      searchPlaceholder="Tìm cách tính..."
+                      compactSelectionLabel="cách tính"
+                      data-testid="filter-conversion-methods"
+                    />
+                  </div>
+                </div>
                 {templatesQuery.isLoading ? (
                   <div className="flex min-h-48 items-center justify-center text-sm text-muted-foreground">
                     Đang tải cấu hình...
@@ -1056,7 +1161,8 @@ export default function ScoreConversion() {
                       Thử lại
                     </Button>
                   </div>
-                ) : templatesQuery.data?.length ? (
+                ) : savedTemplates.length ? (
+                  filteredConversionTemplates.length ? (
                   <div className="max-h-[min(70vh,680px)] overflow-auto">
                     <table className="w-full min-w-[760px] text-left text-sm">
                       <thead className="sticky top-0 z-10 border-b bg-muted/95 text-muted-foreground">
@@ -1069,7 +1175,7 @@ export default function ScoreConversion() {
                         </tr>
                       </thead>
                       <tbody>
-                        {templatesQuery.data.map((template) => {
+                        {filteredConversionTemplates.map((template) => {
                           const viewOnly = !canEditConversionConfig
                             || !canDeleteConversionConfig
                             || templateUsageUnavailable
@@ -1189,6 +1295,11 @@ export default function ScoreConversion() {
                       </tbody>
                     </table>
                   </div>
+                  ) : (
+                    <div className="flex min-h-40 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                      Không tìm thấy cấu hình điểm quy đổi phù hợp.
+                    </div>
+                  )
                 ) : (
                   <div className="flex min-h-52 flex-col items-center justify-center gap-3 p-6 text-center">
                     <div className="rounded-full bg-muted p-3">
@@ -1216,6 +1327,36 @@ export default function ScoreConversion() {
             )}
             <Card>
               <CardContent className="p-0">
+                <div className="grid gap-3 border-b bg-background p-3 md:grid-cols-2">
+                  <div className="space-y-1">
+                    <label htmlFor="filter-score-sheet-keyword" className="text-xs font-medium text-muted-foreground">
+                      Tìm kiếm từ khóa
+                    </label>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        id="filter-score-sheet-keyword"
+                        value={scoreSheetKeyword}
+                        onChange={(event) => setScoreSheetKeyword(event.target.value)}
+                        placeholder="Mã hoặc tên bảng điểm..."
+                        className="h-9 pl-9"
+                        data-testid="input-filter-score-sheet-keyword"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground">Bảng quy đổi</label>
+                    <SearchableMultiSelect
+                      options={scoreSheetConversionOptions}
+                      value={scoreSheetConversionFilters}
+                      onChange={setScoreSheetConversionFilters}
+                      placeholder="Tất cả bảng quy đổi"
+                      searchPlaceholder="Tìm bảng quy đổi..."
+                      compactSelectionLabel="bảng quy đổi"
+                      data-testid="filter-score-sheet-conversions"
+                    />
+                  </div>
+                </div>
                 {scoreSheetTemplatesQuery.isLoading ? (
                   <div className="flex min-h-48 items-center justify-center text-sm text-muted-foreground">
                     Đang tải bảng điểm mẫu...
@@ -1231,7 +1372,8 @@ export default function ScoreConversion() {
                       Thử lại
                     </Button>
                   </div>
-                ) : scoreSheetTemplatesQuery.data?.length ? (
+                ) : scoreSheetTemplates.length ? (
+                  filteredScoreSheetTemplates.length ? (
                   <div className="max-h-[min(70vh,680px)] overflow-auto">
                     <table className="w-full min-w-[680px] text-left text-sm">
                       <thead className="sticky top-0 z-10 border-b bg-muted/95 text-muted-foreground">
@@ -1244,7 +1386,7 @@ export default function ScoreConversion() {
                         </tr>
                       </thead>
                       <tbody>
-                        {scoreSheetTemplatesQuery.data.map((template) => {
+                        {filteredScoreSheetTemplates.map((template) => {
                           const conversion = savedTemplates.find(
                             (item) => item.id === template.scoreConversionTemplateId,
                           );
@@ -1351,6 +1493,11 @@ export default function ScoreConversion() {
                       </tbody>
                     </table>
                   </div>
+                  ) : (
+                    <div className="flex min-h-40 items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                      Không tìm thấy bảng điểm mẫu phù hợp.
+                    </div>
+                  )
                 ) : (
                   <div className="flex min-h-52 flex-col items-center justify-center gap-3 p-6 text-center">
                     <div className="rounded-full bg-muted p-3">
