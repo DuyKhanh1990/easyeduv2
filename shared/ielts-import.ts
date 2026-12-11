@@ -5,6 +5,7 @@ export const IELTS_IMPORT_SKILLS = ["reading", "listening", "writing", "speaking
 export type IELTSImportSkill = typeof IELTS_IMPORT_SKILLS[number];
 
 export const IELTS_ANSWER_FORMAT_VALUES = {
+  // New IELTS imports use three answer types; "matching" remains for legacy records.
   responseType: ["single_select", "multi_select", "text_entry", "matching", "unknown"],
   choiceSource: ["per_question", "shared_bank", "none", "unknown"],
   control: ["radio", "dropdown", "checkboxes", "text", "matching_pairs", "unknown"],
@@ -126,18 +127,9 @@ export function inferIELTSAnswerFormat(
     };
   }
   if (type === "matching") {
-    if (!hasSharedBank) {
-      return {
-        responseType: "matching",
-        choiceSource: "per_question",
-        control: "matching_pairs",
-        layout: "separate_items",
-        reusePolicy: "not_applicable",
-      };
-    }
     return {
       responseType: "single_select",
-      choiceSource: "shared_bank",
+      choiceSource: hasSharedBank ? "shared_bank" : "unknown",
       control: "dropdown",
       layout: "separate_items",
       reusePolicy: "unknown",

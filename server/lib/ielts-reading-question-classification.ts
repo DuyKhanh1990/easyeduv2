@@ -121,6 +121,20 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
 
 const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})/gi;
 
+type QuestionRangeHeading = RegExpMatchArray & { index: number };
+
+function getUniqueQuestionRangeHeadings(sourceText: string): QuestionRangeHeading[] {
+  const seenRanges = new Set<string>();
+  return [...sourceText.matchAll(RANGE_PATTERN)].filter((match): match is QuestionRangeHeading => {
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    const key = `${start}-${end}`;
+    if (!start || end < start || seenRanges.has(key)) return false;
+    seenRanges.add(key);
+    return typeof match.index === "number";
+  });
+}
+
 type NumberedQuestionMarker = {
   number: number;
   start: number;
@@ -190,53 +204,71 @@ function classifyQuestionRange(
   sectionText: string,
 ): IELTSReadingQuestionClassificationBase {
   const text = sectionText.replace(/\s+/g, " ").trim().slice(0, 2_000);
-  const hasLetterBank = /\b[A-H]\s*[-–—]\s*[A-H]\b/i.test(text) ||
-    /\b[A-H][.)]\s+\S+/i.test(text) ||
+  const hasLetterBank = /\bA\s*[-–—]\s*[B-K]\b/i.test(text) ||
+    /\b[A-K][.)]\s+\S+/i.test(text) ||
     /\b(?:following|from)\s+A\s*,\s*B\b/i.test(text) ||
+    /\bparagraphs?\s+A\s*[-–—]\s*[A-K]\b/i.test(text) ||
     /any letter more than once/i.test(text);
-  const hasMatchInstruction = /\bmatch(?:ing)?\b/i.test(text) ||
-    /\bwhich\s+(?:paragraph|university|person|research result|statement)\b/i.test(text);
-
-  if (/choose\s+(?:two|2)\s+(?:correct\s+)?letters?\b/i.test(text)) {
-    const hasMultiplePrintedAnswerSlots = end - start + 1 > 1;
-    if (hasLetterBank && hasMultiplePrintedAnswerSlots) {
-      return {
-        start, end, family: "multiple_selection", responseMode: "shared_bank_dropdown",
-        layout: "independent_items", confidence: "high",
-        evidence: "yêu cầu chọn nhiều chữ cái nhưng có một ô riêng cho từng số câu",
-      };
-    }
-    return {
-      start, end, family: "multiple_selection", responseMode: "checkboxes",
-      layout: "independent_items", confidence: "high", evidence: "đề yêu cầu chọn hai chữ cái",
-    };
-  }
-
-  if (
+  const hasRomanHeadingBank = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(text) &&
+    /\b(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)[.)]\s+\S+/i.test(text);
+  const hasSharedBank = hasLetterBank || hasRomanHeadingBank;
+  const hasMatchInstruction =
+    /\bmatch(?:ing)?\b/i.test(text) ||
+    /\bwhich\s+(?:paragraph|university|person|researcher|research result|statement)\b/i.test(text) ||
+    /\bchoose\s+the\s+correct\s+heading\b/i.test(text) ||
+    /\bbelongs?\s+to\s+(?:the\s+)?(?:visitor\s+)?categor(?:y|ies)\b/i.test(text) ||
+    /\bcorrect\s+ending\b/i.test(text);
+  const hasSingleSelectBankInstruction =
+    hasMatchInstruction ||
+    /choose\s+(?:the\s+)?(?:correct\s+)?(?:letter|heading)\b[\s\S]{0,160}\b(?:from|list|below|A\s*[-–—]\s*[B-K])\b/i.test(text) ||
+    /complete\s+(?:the\s+)?(?:summary|sentences?)\b[\s\S]{0,220}\b(?:letter|ending|A\s*[-–—]\s*[B-K])\b/i.test(text);
+  const isYesNoOrTrueFalseNotGiven =
     /do the following statements agree/i.test(text) &&
-    /\btrue\b[\s\S]*?\bfalse\b[\s\S]*?\bnot given\b/i.test(text)
-  ) {
+    /\b(?:true|yes)\b[\s\S]*?\b(?:false|no)\b[\s\S]*?\bnot given\b/i.test(text);
+
+  if (isYesNoOrTrueFalseNotGiven) {
     return {
       start, end, family: "true_false_not_given", responseMode: "radio",
-      layout: "independent_items", confidence: "high", evidence: "hướng dẫn TRUE/FALSE/NOT GIVEN",
+      layout: "independent_items", confidence: "high", evidence: "hướng dẫn TRUE/FALSE/NOT GIVEN hoặc YES/NO/NOT GIVEN",
     };
   }
 
-  if (hasMatchInstruction && hasLetterBank) {
-    const layout: IELTSReadingLayout = /\b\d{1,3}\s*\.{3,}|\bboxes\s+\d+\s*[-–—]\s*\d+/i.test(text)
-      ? "continuous_text"
-      : "independent_items";
+  const isExplicitMultiSelect =
+    /choose\s+(?:two|2|three|3)\s+(?:correct\s+)?(?:letters?|answers?)\b/i.test(text);
+  if (isExplicitMultiSelect && end === start) {
     return {
-      start, end, family: "shared_bank_selection", responseMode: "shared_bank_dropdown",
-      layout, confidence: "high", evidence: "hướng dẫn matching kèm danh sách chữ cái dùng chung",
+      start, end, family: "multiple_selection", responseMode: "checkboxes",
+      layout: "independent_items", confidence: "high", evidence: "một ô câu hỏi yêu cầu chọn nhiều đáp án",
     };
   }
 
-  if (hasMatchInstruction && !hasLetterBank) {
+  if (hasSingleSelectBankInstruction && hasSharedBank) {
+    const isDiagram = /\bdiagram\b/i.test(text);
+    const hasInlineBlanks = /(?:\.{3,}|_{3,}|…{2,}|\{\d+\})/.test(text);
+    const hasNumberedSeparateItems = findNumberedQuestionSeries(text, start, end) !== null;
+    const isInlineSummary = hasInlineBlanks && !hasNumberedSeparateItems;
+    const layout: IELTSReadingLayout = isDiagram
+      ? "diagram"
+      : isInlineSummary
+        ? "continuous_text"
+        : "independent_items";
+    const isChooseTwoAcrossMultipleSlots = isExplicitMultiSelect && end > start;
     return {
-      start, end, family: "pair_matching", responseMode: "matching_pairs",
-      layout: "independent_items", confidence: "high",
-      evidence: "hướng dẫn nối hai cột, không có ngân hàng lựa chọn dạng chữ cái",
+      start,
+      end,
+      family: isChooseTwoAcrossMultipleSlots ? "multiple_selection" : "shared_bank_selection",
+      responseMode: "shared_bank_dropdown",
+      layout,
+      confidence: "high",
+      evidence: "mỗi số câu chọn một đáp án từ ngân hàng lựa chọn dùng chung",
+    };
+  }
+
+  if (hasSingleSelectBankInstruction && !hasSharedBank) {
+    return {
+      start, end, family: "unknown", responseMode: "unknown",
+      layout: "unknown", confidence: "low",
+      evidence: "có dạng ghép/chọn nhưng chưa trích được ngân hàng lựa chọn",
     };
   }
 
@@ -245,9 +277,11 @@ function classifyQuestionRange(
     /\bchoose\s+(?:one\s+word|no more than|up to)\b[\s\S]*?\bwords?\b/i.test(text) ||
     /\bno more than\s+\d+\s+words?\b/i.test(text)
   ) {
+    const hasInlineBlanks = /(?:\.{3,}|_{3,}|…{2,}|\{\d+\})/.test(text);
+    const hasNumberedSeparateItems = findNumberedQuestionSeries(text, start, end) !== null;
     const layout: IELTSReadingLayout = /\bdiagram\b/i.test(text)
       ? "diagram"
-      : /summary|notes?|table|flow[\s-]?chart/i.test(text)
+      : hasInlineBlanks && !hasNumberedSeparateItems
         ? "continuous_text"
         : "independent_items";
     return {
@@ -274,15 +308,13 @@ function getCanonicalAnswerFormat(
   sectionText: string,
 ): IELTSAnswerFormat {
   const { family, responseMode, layout, start, end } = classification;
-  const hasLetterBank = /\b[A-H]\s*[-–—]\s*[A-H]\b/i.test(sectionText) ||
-    /\b[A-H][.)]\s+\S+/i.test(sectionText) ||
+  const hasLetterBank = /\bA\s*[-–—]\s*[B-K]\b/i.test(sectionText) ||
+    /\b[A-K][.)]\s+\S+/i.test(sectionText) ||
     /\b(?:following|from)\s+A\s*,\s*B\b/i.test(sectionText) ||
-    /(?:choose|select)\s+(?:two|2)[\s\S]{0,80}\b[A-H]\b/i.test(sectionText);
+    /(?:choose|select)\s+(?:two|2)[\s\S]{0,80}\b[A-K]\b/i.test(sectionText);
   const responseType: IELTSAnswerFormat["responseType"] =
     family === "text_completion"
       ? "text_entry"
-      : family === "pair_matching"
-        ? "matching"
       : family === "multiple_selection" && responseMode === "checkboxes"
         ? "multi_select"
         : family === "unknown"
@@ -291,11 +323,10 @@ function getCanonicalAnswerFormat(
   const choiceSource: IELTSAnswerFormat["choiceSource"] =
     responseType === "text_entry"
       ? "none"
-      : responseType === "matching"
-        ? "per_question"
       : family === "unknown"
         ? "unknown"
         : family === "shared_bank_selection" ||
+            family === "pair_matching" ||
             (family === "multiple_selection" && hasLetterBank)
           ? "shared_bank"
           : responseType === "single_select" || responseType === "multi_select"
@@ -304,15 +335,11 @@ function getCanonicalAnswerFormat(
   const control: IELTSAnswerFormat["control"] =
     responseType === "text_entry"
       ? "text"
-      : responseType === "matching"
-        ? "matching_pairs"
       : responseType === "multi_select"
         ? "checkboxes"
-        : responseMode === "shared_bank_dropdown"
+        : responseType === "single_select"
           ? "dropdown"
-          : responseMode === "radio"
-            ? "radio"
-            : "unknown";
+          : "unknown";
   const normalizedLayout: IELTSAnswerFormat["layout"] =
     layout === "continuous_text"
       ? "inline"
@@ -322,9 +349,6 @@ function getCanonicalAnswerFormat(
           ? "diagram"
           : "unknown";
   const reusePolicy: IELTSAnswerFormat["reusePolicy"] =
-    responseType === "matching"
-      ? "not_applicable"
-      :
     /(?:may|can)\s+use\s+(?:any\s+)?(?:letter|answer|option)[\s\S]{0,60}\bmore than once\b|(?:letter|answer|option)s?\s+(?:may|can)\s+be used more than once/i.test(sectionText)
       ? "allow"
       : /(?:do not|don't|cannot|can't|must not)\s+use[\s\S]{0,40}\bmore than once\b|(?:each|every)\s+(?:letter|answer|option)[\s\S]{0,40}\bonly once\b|use each [A-H](?:\s*[-–—]\s*[A-H])? once/i.test(sectionText) ||
@@ -346,7 +370,7 @@ function getCanonicalAnswerFormat(
 export function classifyIELTSReadingQuestionRanges(
   sourceText: string,
 ): IELTSReadingQuestionClassification[] {
-  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const headings = getUniqueQuestionRangeHeadings(sourceText);
   return headings.map((heading, index) => {
     const start = Number(heading[1]);
     const end = Number(heading[2]);
@@ -367,7 +391,7 @@ export function extractIELTSReadingLetterBank(
   start: number,
   end: number,
 ): Array<{ id: string; text: string }> {
-  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const headings = getUniqueQuestionRangeHeadings(sourceText);
   const index = headings.findIndex((heading) =>
     Number(heading[1]) === start && Number(heading[2]) === end,
   );
@@ -377,30 +401,47 @@ export function extractIELTSReadingLetterBank(
   const sectionEnd = headings[index + 1]?.index ?? sourceText.length;
   const section = sourceText.slice(sectionStart, sectionEnd)
     .replace(/---\s*PAGE\s+\d+\s*---/gi, " ");
-  const allLabels = [...section.matchAll(/(?:^|\s)([A-H])[.)]\s+/gi)];
+  const allLabels = [...section.matchAll(/(?:^|\s)([A-K])[.)]\s+/gi)];
   const declaredParagraphRange = section.match(
-    /\bparagraphs?\s+([A-H])\s*[-–—]\s*([A-H])\b/i,
+    /\bparagraphs?\s+([A-K])\s*[-–—]\s*([A-K])\b/i,
   );
   const paragraphBank = declaredParagraphRange
     ? (() => {
         const first = declaredParagraphRange[1].toUpperCase().charCodeAt(0);
         const last = declaredParagraphRange[2].toUpperCase().charCodeAt(0);
-        if (last < first || last - first > 7) return [];
+        if (last < first || last - first > 10) return [];
         return Array.from({ length: last - first + 1 }, (_, offset) => {
           const id = String.fromCharCode(first + offset);
           return { id, text: `Paragraph ${id}` };
         });
       })()
     : [];
-  const declaredLetterRange = section.match(/(?:listed|following|from)\s+(?:the\s+following\s+)?A\s*[-–—]\s*([B-H])\b/i);
-  const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-H])\b/i);
+  const declaredLetterRange = section.match(/(?:listed|following|from)\s+(?:the\s+following\s+)?A\s*[-–—]\s*([B-K])\b/i);
+  const declaredLetterList = section.match(/\bfollowing\s+A\s*,\s*B\s*,\s*C\s*,\s*D\s+or\s+([E-K])\b/i);
+  const hasHeadingList = /(?:list of headings|choose the correct heading|headings? for paragraphs?)/i.test(section);
+  const romanLabels = hasHeadingList
+    ? [...section.matchAll(/(?:^|\s)(i|ii|iii|iv|v|vi|vii|viii|ix|x)[.)]\s+/gi)]
+    : [];
+  const romanValues = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
+  const romanChain = romanLabels.flatMap((first, firstIndex) => {
+    const chain = [first];
+    const firstValue = String(first[1]).toLowerCase();
+    let expected = romanValues.indexOf(firstValue) + 1;
+    if (expected < 1) return [];
+    for (let i = firstIndex + 1; i < romanLabels.length && chain.length < romanValues.length; i++) {
+      if (String(romanLabels[i][1]).toLowerCase() !== romanValues[expected]) break;
+      chain.push(romanLabels[i]);
+      expected++;
+    }
+    return chain.length >= 3 ? [chain] : [];
+  }).sort((a, b) => b.length - a.length)[0] ?? [];
   const declaredEnd = declaredLetterList?.[1]?.toUpperCase() ?? declaredLetterRange?.[1]?.toUpperCase();
 
   const candidateChains = allLabels.flatMap((firstLabel, firstIndex) => {
     if (String(firstLabel[1]).toUpperCase() !== "A") return [];
     const chain = [firstLabel];
     let expectedCode = "B".charCodeAt(0);
-    for (let labelIndex = firstIndex + 1; labelIndex < allLabels.length && chain.length < 8; labelIndex++) {
+    for (let labelIndex = firstIndex + 1; labelIndex < allLabels.length && chain.length < 11; labelIndex++) {
       const nextLabel = allLabels[labelIndex];
       const nextId = String(nextLabel[1]).toUpperCase();
       if (nextId !== String.fromCharCode(expectedCode)) break;
@@ -411,6 +452,16 @@ export function extractIELTSReadingLetterBank(
     return chain.length >= 2 ? [chain] : [];
   });
   const labels = candidateChains.sort((a, b) => b.length - a.length)[0] ?? [];
+  if (romanChain.length > labels.length) {
+    return romanChain.flatMap((match, optionIndex) => {
+      const id = String(match[1]).toLowerCase();
+      const startIndex = (match.index ?? 0) + match[0].length;
+      const next = romanChain[optionIndex + 1];
+      const endIndex = next?.index ?? section.length;
+      const text = section.slice(startIndex, endIndex).replace(/\s+/g, " ").trim();
+      return text ? [{ id, text: text.slice(0, 500) }] : [];
+    });
+  }
   if (paragraphBank.length > labels.length) return paragraphBank;
   if (labels.length < 2) return [];
 
@@ -438,7 +489,7 @@ export function extractIELTSReadingIndependentQuestionStems(
   start: number,
   end: number,
 ): Array<{ questionNumber: number; content: string }> {
-  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const headings = getUniqueQuestionRangeHeadings(sourceText);
   const headingIndex = headings.findIndex((heading) =>
     Number(heading[1]) === start && Number(heading[2]) === end,
   );
@@ -468,7 +519,7 @@ export function extractIELTSReadingQuestionStem(
   start: number,
   end: number,
 ): string {
-  const headings = [...sourceText.matchAll(RANGE_PATTERN)];
+  const headings = getUniqueQuestionRangeHeadings(sourceText);
   const index = headings.findIndex((heading) =>
     Number(heading[1]) === start && Number(heading[2]) === end,
   );
