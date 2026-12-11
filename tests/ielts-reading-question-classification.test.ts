@@ -71,6 +71,30 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     });
   });
 
+  it("keeps a single printed question as its own range", () => {
+    const result = classifyIELTSReadingQuestionRanges([
+      "Reading Passage 2 is based on Questions 20-26.",
+      "Questions 20-22 Choose the correct letter A-D.",
+      "20 Which option? A. First B. Second C. Third D. Fourth",
+      "Questions 23-25 Do the following statements agree? TRUE FALSE NOT GIVEN.",
+      "Question 26 What is the writer's purpose? Choose the correct letter A-D.",
+      "A. Explain the topic B. Compare ideas C. Give an example D. Summarize results",
+      "Questions 27-32 Do the following statements agree? YES NO NOT GIVEN.",
+    ].join("\n"));
+
+    expect(result.map(({ start, end }) => `${start}-${end}`)).toEqual([
+      "20-22",
+      "23-25",
+      "26-26",
+      "27-32",
+    ]);
+    expect(result[2].answerFormat).toMatchObject({
+      responseType: "single_select",
+      choiceSource: "per_question",
+      control: "radio",
+    });
+  });
+
   it("uses paragraph labels A-F as the shared dropdown bank", () => {
     const sourceText = [
       "Reading Passage: the passage has paragraphs A-F.",

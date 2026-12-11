@@ -654,14 +654,16 @@ function normalizeIELTSImport(
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
       const sourceChoiceBank = (
-        sourceClassification?.responseMode === "shared_bank_dropdown" ||
-        isClassifiedMultipleSelection
+        sourceClassification?.answerFormat.choiceSource === "shared_bank"
       ) &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
         ? extractIELTSReadingLetterBank(sourceText, answerSlotStart, answerSlotEnd)
         : [];
-      const rawChoiceBank = sourceChoiceBank.length > 0
+      const isAuthoritativePerQuestionChoice = sourceClassification?.answerFormat.choiceSource === "per_question";
+      const rawChoiceBank = isAuthoritativePerQuestionChoice
+        ? []
+        : sourceChoiceBank.length > 0
         ? sourceChoiceBank
         : Array.isArray(rawGroup?.choiceBank) && rawGroup.choiceBank.length > 0
         ? rawGroup.choiceBank

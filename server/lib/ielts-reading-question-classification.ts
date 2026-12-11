@@ -119,23 +119,28 @@ export function buildIELTSSharedBankIndependentQuestions<T extends object>(
   }>;
 }
 
-const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})\s*[-–—]\s*(\d{1,3})/gi;
+const RANGE_PATTERN = /\bquestions?\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?/gi;
 
 type QuestionRangeHeading = RegExpMatchArray & { index: number };
 
+function getQuestionRangeEnd(heading: QuestionRangeHeading): number {
+  return Number(heading[2] || heading[1]);
+}
+
 function getUniqueQuestionRangeHeadings(sourceText: string): QuestionRangeHeading[] {
   const seenRanges = new Set<string>();
-  const unique = [...sourceText.matchAll(RANGE_PATTERN)].filter((match): match is QuestionRangeHeading => {
+  const unique: QuestionRangeHeading[] = [];
+  for (const match of sourceText.matchAll(RANGE_PATTERN)) {
     const start = Number(match[1]);
-    const end = Number(match[2]);
+    const end = Number(match[2] || match[1]);
     const key = `${start}-${end}`;
-    if (!start || end < start || seenRanges.has(key)) return false;
+    if (!start || end < start || seenRanges.has(key) || typeof match.index !== "number") continue;
     seenRanges.add(key);
-    return typeof match.index === "number";
-  });
+    unique.push(match as QuestionRangeHeading);
+  }
   return unique.filter((heading) => {
     const start = Number(heading[1]);
-    const end = Number(heading[2]);
+    const end = getQuestionRangeEnd(heading);
     const prefix = sourceText.slice(Math.max(0, heading.index - 220), heading.index)
       .replace(/\s+/g, " ");
     if (/you should spend\b[\s\S]{0,140}\bon\s*$/i.test(prefix)) return false;
@@ -144,7 +149,7 @@ function getUniqueQuestionRangeHeadings(sourceText: string): QuestionRangeHeadin
       .filter((candidate) => candidate !== heading)
       .map((candidate) => ({
         start: Number(candidate[1]),
-        end: Number(candidate[2]),
+        end: getQuestionRangeEnd(candidate),
       }))
       .filter((range) => range.start >= start && range.end <= end && (range.start > start || range.end < end))
       .sort((a, b) => a.start - b.start || b.end - a.end);
@@ -218,14 +223,16 @@ function findNumberedQuestionSeriesStart(
 
 function hasRepeatedPerQuestionChoiceSets(text: string, start: number, end: number): boolean {
   const markers = findNumberedQuestionSeries(text, start, end);
-  if (!markers || markers.length < 2) return false;
-
-  return markers.every((marker, index) => {
-    const nextStart = markers[index + 1]?.start ?? text.length;
-    const questionBlock = text.slice(marker.contentStart, nextStart);
-    const optionLabels = [...questionBlock.matchAll(/(?:^|\s)[A-K][.)]\s+\S+/g)];
-    return optionLabels.length >= 2;
-  });
+  const hasLocalOptions = (questionBlock: string) =>
+    [...questionBlock.matchAll(/(?:^|\s)[A-K][.)]\s+\S+/g)].length >= 2;
+  if (markers && markers.length > 1) {
+    return markers.every((marker, index) => {
+      const nextStart = markers[index + 1]?.start ?? text.length;
+      return hasLocalOptions(text.slice(marker.contentStart, nextStart));
+    });
+  }
+  if (start !== end || /\bmatch(?:ing)?\b|\bheadings?\b|\bparagraphs?\b/i.test(text)) return false;
+  return hasLocalOptions(text);
 }
 
 type IELTSReadingQuestionClassificationBase = Omit<
@@ -301,7 +308,7 @@ function classifyQuestionRange(
     };
   }
 
-  if (hasSingleSelectBankInstruction && !hasSharedBank) {
+  if (hasSingleSelectBankInstruction && !hasSharedBank && !hasPerQuestionChoiceSets) {
     return {
       start, end, family: "unknown", responseMode: "unknown",
       layout: "unknown", confidence: "low",
@@ -345,10 +352,6 @@ function getCanonicalAnswerFormat(
   sectionText: string,
 ): IELTSAnswerFormat {
   const { family, responseMode, layout, start, end } = classification;
-  const hasLetterBank = /\bA\s*[-–—]\s*[B-K]\b/i.test(sectionText) ||
-    /\b[A-K][.)]\s+\S+/i.test(sectionText) ||
-    /\b(?:following|from)\s+A\s*,\s*B\b/i.test(sectionText) ||
-    /(?:choose|select)\s+(?:two|2)[\s\S]{0,80}\b[A-K]\b/i.test(sectionText);
   const responseType: IELTSAnswerFormat["responseType"] =
     family === "text_completion"
       ? "text_entry"
@@ -364,7 +367,7 @@ function getCanonicalAnswerFormat(
         ? "unknown"
         : family === "shared_bank_selection" ||
             family === "pair_matching" ||
-            (family === "multiple_selection" && hasLetterBank)
+            (family === "multiple_selection" && responseMode === "shared_bank_dropdown")
           ? "shared_bank"
           : responseType === "single_select" || responseType === "multi_select"
             ? "per_question"
@@ -414,7 +417,7 @@ export function classifyIELTSReadingQuestionRanges(
   const headings = getUniqueQuestionRangeHeadings(sourceText);
   return headings.map((heading, index) => {
     const start = Number(heading[1]);
-    const end = Number(heading[2]);
+    const end = getQuestionRangeEnd(heading);
     const rangeEnd = (heading.index ?? 0) + heading[0].length;
     const nextHeading = headings[index + 1];
     const sectionEnd = nextHeading?.index ?? sourceText.length;
@@ -434,7 +437,7 @@ export function extractIELTSReadingLetterBank(
 ): Array<{ id: string; text: string }> {
   const headings = getUniqueQuestionRangeHeadings(sourceText);
   const index = headings.findIndex((heading) =>
-    Number(heading[1]) === start && Number(heading[2]) === end,
+    Number(heading[1]) === start && getQuestionRangeEnd(heading) === end,
   );
   if (index < 0) return [];
   const heading = headings[index];
@@ -550,7 +553,7 @@ export function extractIELTSReadingIndependentQuestionStems(
 ): Array<{ questionNumber: number; content: string }> {
   const headings = getUniqueQuestionRangeHeadings(sourceText);
   const headingIndex = headings.findIndex((heading) =>
-    Number(heading[1]) === start && Number(heading[2]) === end,
+    Number(heading[1]) === start && getQuestionRangeEnd(heading) === end,
   );
   if (headingIndex < 0) return [];
 
@@ -580,7 +583,7 @@ export function extractIELTSReadingQuestionStem(
 ): string {
   const headings = getUniqueQuestionRangeHeadings(sourceText);
   const index = headings.findIndex((heading) =>
-    Number(heading[1]) === start && Number(heading[2]) === end,
+    Number(heading[1]) === start && getQuestionRangeEnd(heading) === end,
   );
   if (index < 0) return "";
   const heading = headings[index];
