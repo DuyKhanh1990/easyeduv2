@@ -164,11 +164,49 @@ export function repairReadingChoiceBankSummary(
   if (
     !choiceBank.length ||
     expectedCount < 2 ||
-    !rawQuestions.length ||
     rawQuestions.some((question) =>
       !["single_choice", "multiple_choice", "fill_blank", "dropdown"].includes(String(question?.type)),
     )
   ) {
+    return { questions: rawQuestions, repaired: false };
+  }
+
+  const questionNumbers = Array.from(
+    { length: expectedCount },
+    (_, index) => range.start + index,
+  );
+  const expectedIds = questionNumbers.map(String);
+  const existingSummary = rawQuestions.length === 1 ? rawQuestions[0] : null;
+  const existingOptions = Array.isArray(existingSummary?.options)
+    ? existingSummary.options as any[]
+    : [];
+  const existingMarkers = typeof existingSummary?.content === "string"
+    ? [...existingSummary.content.matchAll(/\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi)]
+    : [];
+  const markersHaveExpectedNumbers = existingMarkers.every((marker, index) =>
+    !marker[1] || marker[1] === expectedIds[index],
+  );
+  const existingNumbers = Array.isArray(existingSummary?.questionNumbers)
+    ? existingSummary.questionNumbers.map(Number)
+    : [];
+  const isAlreadyValid = existingSummary?.type === "dropdown" &&
+    typeof existingSummary.content === "string" &&
+    !/\{\d+\}/.test(existingSummary.content) &&
+    existingMarkers.length === expectedCount &&
+    markersHaveExpectedNumbers &&
+    existingNumbers.join(",") === questionNumbers.join(",") &&
+    existingOptions.length === expectedCount &&
+    existingOptions.every((option, index) =>
+      String(option?.id ?? "") === expectedIds[index] &&
+      option?.answerMode === "shared_bank_dropdown" &&
+      Array.isArray(option?.choices) &&
+      option.choices.length === choiceBank.length &&
+      option.choices.every((choice: any, choiceIndex: number) =>
+        String(choice?.id ?? "") === choiceBank[choiceIndex].id &&
+        String(choice?.text ?? "").trim() === choiceBank[choiceIndex].text.trim(),
+      ),
+    );
+  if (isAlreadyValid) {
     return { questions: rawQuestions, repaired: false };
   }
 
@@ -190,11 +228,17 @@ export function repairReadingChoiceBankSummary(
     ? extractedContent.slice(0, optionBankStart)
     : extractedContent).trim();
 
-  const questionNumbers = Array.from(
-    { length: expectedCount },
-    (_, index) => range.start + index,
-  );
-  const firstQuestion = rawQuestions[0];
+  const firstQuestion = rawQuestions[0] ?? {
+    type: "dropdown",
+    title: null,
+    content: "",
+    options: [],
+    correctAnswer: null,
+    score: String(expectedCount),
+    difficulty: null,
+    explanation: null,
+    reviewNotes: [],
+  };
   return {
     questions: [{
       ...firstQuestion,
@@ -236,6 +280,41 @@ function normalizeQuestionOptions(
     score: Number(matchingOption?.score) > 0 ? Number(matchingOption.score) : 1,
     answers,
   }];
+}
+
+function hasExactNumberedFillBlankMapping(
+  questions: RawFillBlankQuestion[],
+  range: QuestionRange,
+): boolean {
+  const expectedIds = Array.from(
+    { length: range.end - range.start + 1 },
+    (_, index) => String(range.start + index),
+  );
+  if (
+    !questions.length ||
+    questions.some((question) => question.type !== "fill_blank")
+  ) {
+    return false;
+  }
+
+  const getMarkerIds = (question: RawFillBlankQuestion) =>
+    typeof question.content === "string"
+      ? [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => match[1])
+      : [];
+  const getOptionIds = (question: RawFillBlankQuestion) =>
+    Array.isArray(question.options)
+      ? question.options.map((option: any) => String(option?.id ?? ""))
+      : [];
+
+  if (questions.length === 1) {
+    return getMarkerIds(questions[0]).join(",") === expectedIds.join(",") &&
+      getOptionIds(questions[0]).join(",") === expectedIds.join(",");
+  }
+  if (questions.length !== expectedIds.length) return false;
+  return questions.every((question, index) =>
+    getMarkerIds(question).join(",") === expectedIds[index] &&
+    getOptionIds(question).join(",") === expectedIds[index],
+  );
 }
 
 function repairIndividuallyNumberedQuestions(
@@ -295,6 +374,10 @@ export function repairReadingFillBlankQuestions(
       !["fill_blank", "single_choice", "multiple_choice"].includes(String(question?.type)),
     )
   ) {
+    return { questions: rawQuestions, repaired: false };
+  }
+
+  if (hasExactNumberedFillBlankMapping(rawQuestions, range)) {
     return { questions: rawQuestions, repaired: false };
   }
 

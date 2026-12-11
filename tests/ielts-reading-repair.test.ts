@@ -60,6 +60,26 @@ describe("repairReadingFillBlankQuestions", () => {
     expect(result.repaired).toBe(false);
     expect(result.questions).toBe(questions);
   });
+
+  it("preserves a correctly mapped fill-in group without rewriting it", () => {
+    const questions = [{
+      type: "fill_blank",
+      content: "Summary {10} followed by {11}.",
+      options: [
+        { id: "10", score: 1, answers: ["first"] },
+        { id: "11", score: 1, answers: ["second"] },
+      ],
+    }];
+
+    const result = repairReadingFillBlankQuestions(
+      questions,
+      { start: 10, end: 11 },
+      "Questions 10-11 Complete the summary.",
+    );
+
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
+  });
 });
 
 describe("repairReadingDropdownQuestionMarkers", () => {
@@ -184,6 +204,71 @@ describe("repairReadingChoiceBankSummary", () => {
       { start: 20, end: 24 },
       "Questions 20-24. Match each advantage. 20. It requires several beds. 21. It is easier to construct.",
       [{ id: "A", text: "it requires several beds" }, { id: "B", text: "it is easier to construct" }],
+    );
+
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
+  });
+
+  it("reconstructs a continuous shared-bank summary when AI returned no question slots", () => {
+    const sourceText = [
+      "Questions 20 - 24",
+      "Complete the summary. Write the appropriate letters A-H in boxes 20-24 on your answer sheet.",
+      "The downflow system is 20...................; however, 21 ..................",
+      "It also 22.....................The horizontal system 23....................",
+      "and 24......................",
+      "A. first option B. second option C. third option D. fourth option",
+      "E. fifth option F. sixth option G. seventh option H. eighth option",
+      "Questions 25 - 26 Choose two letters.",
+    ].join(" ");
+    const optionTexts = [
+      "first option", "second option", "third option", "fourth option",
+      "fifth option", "sixth option", "seventh option", "eighth option",
+    ];
+    const choiceBank = ["A", "B", "C", "D", "E", "F", "G", "H"].map((id, index) => ({
+      id,
+      text: optionTexts[index],
+    }));
+
+    const result = repairReadingChoiceBankSummary(
+      [],
+      { start: 20, end: 24 },
+      sourceText,
+      choiceBank,
+    );
+
+    expect(result.repaired).toBe(true);
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0]).toMatchObject({
+      type: "dropdown",
+      questionNumbers: [20, 21, 22, 23, 24],
+    });
+    expect(result.questions[0].options).toHaveLength(5);
+    expect(result.questions[0].content).toBe(
+      "The downflow system is [[select]]; however, [[select]] It also [[select]] The horizontal system [[select]] and [[select]]",
+    );
+  });
+
+  it("preserves an already valid shared-bank summary unchanged", () => {
+    const choiceBank = [{ id: "A", text: "first" }, { id: "B", text: "second" }];
+    const questions = [{
+      type: "dropdown",
+      questionNumbers: [20, 21],
+      content: "This is [[select]] and this is [[select]].",
+      options: [20, 21].map((id) => ({
+        id: String(id),
+        score: 1,
+        answers: [],
+        answerMode: "shared_bank_dropdown",
+        choices: choiceBank,
+      })),
+    }];
+
+    const result = repairReadingChoiceBankSummary(
+      questions,
+      { start: 20, end: 21 },
+      "",
+      choiceBank,
     );
 
     expect(result.repaired).toBe(false);
