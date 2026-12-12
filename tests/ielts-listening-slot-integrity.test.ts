@@ -84,10 +84,10 @@ describe("IELTS Listening slot integrity", () => {
 
     expect(result.safe).toBe(true);
     expect(result.questions[0].options).toHaveLength(5);
-    expect(result.questions[0].content.match(/\.{3,}/g)).toHaveLength(5);
+    expect(result.questions[0].content.match(/\{\d+\}/g)).toEqual(["{1}", "{2}", "{3}", "{4}", "{5}"]);
   });
 
-  it("rejects duplicate or missing explicit slot numbers instead of guessing", () => {
+  it("renumbers a complete set by printed order when AI labels are duplicated or shifted", () => {
     const duplicate = reconcileIELTSListeningTextSlots([{
       type: "fill_blank",
       content: "A {1} B {2} C {3} D {4} E {5} Extra {5}",
@@ -102,8 +102,23 @@ describe("IELTS Listening slot integrity", () => {
       options: [1, 2, 4, 5, 6].map((id) => ({ id: String(id), answers: [] })),
     }], { start: 1, end: 5 });
 
-    expect(duplicate.safe).toBe(false);
-    expect(missing.safe).toBe(false);
+    expect(duplicate.safe).toBe(true);
+    expect(duplicate.questions[0].questionNumbers).toEqual([1, 2, 3, 4, 5]);
+    expect(duplicate.questions[0].options).toHaveLength(5);
+    expect(duplicate.questions[0].content.match(/\{\d+\}/g)).toEqual(["{1}", "{2}", "{3}", "{4}", "{5}"]);
+    expect(missing.safe).toBe(true);
+    expect(missing.questions[0].options?.map((option: any) => option.id)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(missing.questions[0].content.match(/\{\d+\}/g)).toEqual(["{1}", "{2}", "{3}", "{4}", "{5}"]);
+  });
+
+  it("rejects a text-entry group with fewer source markers than its printed range", () => {
+    const result = reconcileIELTSListeningTextSlots([{
+      type: "fill_blank",
+      content: "A {1} B {2} C {3} D {4}",
+      options: [1, 2, 3, 4].map((id) => ({ id: String(id), answers: [] })),
+    }], { start: 1, end: 5 });
+
+    expect(result.safe).toBe(false);
   });
 
   it("rejects a multi-slot overrun instead of truncating substantial AI output", () => {

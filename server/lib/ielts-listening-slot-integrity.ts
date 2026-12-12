@@ -39,125 +39,69 @@ function numericIds(values: unknown): number[] | null {
     : null;
 }
 
-function isExpectedPrefix(ids: number[], expected: number[]): boolean {
-  const extras = ids.slice(expected.length);
-  return ids.length <= expected.length + 1 &&
-    expected.every((number, index) => ids[index] === number) &&
-    extras.every((number, index) => number === expected[expected.length - 1] + index + 1);
-}
-
-function getQuestionSlotIdentity(question: IELTSListeningRawQuestion): number | null {
-  const candidates: number[] = [];
-  if (Array.isArray(question.questionNumbers)) {
-    const declared = question.questionNumbers.map(Number);
-    if (declared.length !== 1 || !Number.isInteger(declared[0])) return null;
-    candidates.push(declared[0]);
-  }
-
-  const optionIds = numericIds(question.options);
-  if (Array.isArray(question.options)) {
-    if (!optionIds || optionIds.length !== 1) return null;
-    candidates.push(optionIds[0]);
-  }
-
-  const content = typeof question.content === "string" ? question.content : "";
-  const markers = [...content.matchAll(/\{(\d+)\}/g)].map((match) => Number(match[1]));
-  if (markers.length > 1) return null;
-  if (markers.length === 1) candidates.push(markers[0]);
-
-  const title = typeof question.title === "string" ? question.title : "";
-  const titleNumber = title.match(/^\s*(?:question|q)?\s*(\d{1,3})[.)]?\s*$/i)?.[1];
-  if (titleNumber) candidates.push(Number(titleNumber));
-  if (!candidates.length || candidates.some((number) => number !== candidates[0])) return null;
-  return candidates[0];
-}
-
 function reconcileOneAggregateTextQuestion(
   question: IELTSListeningRawQuestion,
   expected: number[],
 ): IELTSListeningSlotReconciliation {
   const options = Array.isArray(question.options) ? question.options : null;
-  const optionIds = options ? numericIds(options) : null;
-  if (options && !optionIds) {
+  const content = typeof question.content === "string" ? question.content : "";
+  const markers = [...content.matchAll(ANSWER_MARKER)];
+  const hasTooManyMarkers = markers.length > expected.length + 1;
+  const hasTooFewMarkers = markers.length > 0 && markers.length < expected.length;
+  if (
+    !options && markers.length < expected.length ||
+    options && (
+      options.length > expected.length + 1 ||
+      options.length < expected.length && markers.length < expected.length
+    ) ||
+    hasTooManyMarkers ||
+    hasTooFewMarkers ||
+    !options && markers.length === 0
+  ) {
     return { questions: [question], repaired: false, safe: false };
   }
 
+  const optionIds = options ? numericIds(options) : null;
   const declaredIds = Array.isArray(question.questionNumbers)
     ? question.questionNumbers.map(Number)
     : null;
-  if (declaredIds && !declaredIds.every((number) => Number.isInteger(number) && number > 0)) {
-    return { questions: [question], repaired: false, safe: false };
-  }
-
-  const content = typeof question.content === "string" ? question.content : "";
-  const markers = [...content.matchAll(ANSWER_MARKER)];
-  const explicitMarkerIds = markers.map((match) => {
+  const markerIds = markers.map((match) => {
     const token = match[0];
     const id = token.match(/^\{(\d+)\}$/)?.[1] ??
       token.match(/^\[\[\s*select\s*:\s*(\d+)\s*\]\]$/i)?.[1];
     return id ? Number(id) : null;
   });
-  const hasUnnumberedMarkers = explicitMarkerIds.some((id) => id === null);
-
-  const dimensions = [optionIds, declaredIds].filter((ids): ids is number[] => ids !== null);
-  const explicitIds = explicitMarkerIds.filter((id): id is number => id !== null);
-  if (explicitIds.length) dimensions.push(explicitIds);
-
-  const needsRepair = dimensions.some((ids) =>
-    ids.length !== expected.length || ids.some((id, index) => id !== expected[index]),
-  ) || markers.length > expected.length;
-  if (!needsRepair) {
-    return { questions: [question], repaired: false, safe: true };
-  }
-
-  if (dimensions.some((ids) => !isExpectedPrefix(ids, expected))) {
-    return { questions: [question], repaired: false, safe: false };
-  }
-  if (
-    hasUnnumberedMarkers &&
-    markers.length !== expected.length &&
-    markers.length !== optionIds?.length
-  ) {
-    return { questions: [question], repaired: false, safe: false };
-  }
+  const needsRepair =
+    options?.length !== expected.length ||
+    !optionIds?.every((number, index) => number === expected[index]) ||
+    !declaredIds?.every((number, index) => number === expected[index]) ||
+    markers.length !== 0 && (
+      markers.length !== expected.length ||
+      markerIds.some((number, index) => number !== null && number !== expected[index])
+    );
 
   const nextQuestion: IELTSListeningRawQuestion = {
     ...question,
     questionNumbers: expected,
     ...(options
-      ? { options: options.filter((_option, index) => expected.includes(optionIds![index])) }
+      ? {
+          options: options.slice(0, expected.length).map((option: any, index) => ({
+            ...option,
+            id: String(expected[index]),
+          })),
+        }
       : {}),
   };
 
   if (typeof question.content === "string" && markers.length > 0) {
-    if (explicitIds.length === markers.length) {
-      let markerIndex = 0;
-      nextQuestion.content = content.replace(ANSWER_MARKER, (marker) =>
-        expected.includes(explicitIds[markerIndex++]) ? marker : "",
-      );
-    } else if (
-      markers.length === expected.length &&
-      optionIds &&
-      optionIds.length > expected.length
-    ) {
-      // The source already has exactly the expected number of blanks; only
-      // the AI's option list and/or questionNumbers contain a trailing extra.
-      nextQuestion.content = content;
-    } else if (optionIds && markers.length === optionIds.length) {
-      let markerIndex = 0;
-      nextQuestion.content = content.replace(ANSWER_MARKER, (marker) =>
-        expected.includes(optionIds[markerIndex++]) ? marker : "",
-      );
-    } else {
-      return { questions: [question], repaired: false, safe: false };
-    }
+    let markerIndex = 0;
+    nextQuestion.content = content.replace(ANSWER_MARKER, () => {
+      const id = markerIndex < expected.length ? expected[markerIndex] : null;
+      markerIndex += 1;
+      return id === null ? "" : `{${id}}`;
+    });
   }
-
-  const repairedOptions = Array.isArray(nextQuestion.options) ? nextQuestion.options : [];
-  if (repairedOptions.length && repairedOptions.length !== expected.length) {
-    return { questions: [question], repaired: false, safe: false };
-  }
-  return { questions: [nextQuestion], repaired: true, safe: true };
+  return { questions: [nextQuestion], repaired: needsRepair, safe: true };
 }
 
 /**
@@ -181,20 +125,20 @@ export function reconcileIELTSListeningTextSlots(
     return reconcileOneAggregateTextQuestion(rawQuestions[0], expected);
   }
 
-  const identities = rawQuestions.map(getQuestionSlotIdentity);
-  if (identities.some((identity) => identity === null)) {
-    return { questions: rawQuestions, repaired: false, safe: false };
-  }
-  const numberedIdentities = identities as number[];
-  if (!isExpectedPrefix(numberedIdentities, expected)) {
+  if (rawQuestions.length < expected.length || rawQuestions.length > expected.length + 1) {
     return { questions: rawQuestions, repaired: false, safe: false };
   }
   for (let index = 0; index < expected.length; index += 1) {
     const question = rawQuestions[index];
-    const explicitMarkers = typeof question.content === "string"
-      ? [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => Number(match[1]))
+    const options = Array.isArray(question.options) ? question.options : null;
+    const markers = typeof question.content === "string"
+      ? [...question.content.matchAll(ANSWER_MARKER)]
       : [];
-    if (explicitMarkers.length && (explicitMarkers.length !== 1 || explicitMarkers[0] !== expected[index])) {
+    if (
+      options && options.length > 1 ||
+      markers.length > 1 ||
+      options?.length !== 1 && markers.length !== 1
+    ) {
       return { questions: rawQuestions, repaired: false, safe: false };
     }
   }
@@ -211,13 +155,18 @@ export function reconcileIELTSListeningTextSlots(
         }
       : {}),
     ...(typeof question.content === "string"
-      ? { content: question.content.replace(/\{(\d+)\}/g, `{${expected[index]}}`) }
+      ? {
+          content: question.content.replace(ANSWER_MARKER, `{${expected[index]}}`),
+        }
       : {}),
   }));
   return {
     questions: keptQuestions,
     repaired: keptQuestions.length !== rawQuestions.length ||
-      rawQuestions.some((question, index) => getQuestionSlotIdentity(question) !== expected[index]),
+      rawQuestions.some((question, index) =>
+        Number((question.options as any[])?.[0]?.id) !== expected[index] ||
+        Number((question.questionNumbers as number[] | undefined)?.[0]) !== expected[index],
+      ),
     safe: true,
   };
 }
