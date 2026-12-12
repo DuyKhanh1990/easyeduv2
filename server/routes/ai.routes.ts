@@ -34,6 +34,11 @@ import {
   extractIELTSReadingQuestionStem,
   type IELTSReadingQuestionClassification,
 } from "../lib/ielts-reading-question-classification";
+import {
+  classifyIELTSListeningQuestionRanges,
+  getIELTSListeningQuestionInventory,
+  type IELTSListeningQuestionClassification,
+} from "../lib/ielts-listening-question-classification";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -558,6 +563,7 @@ function normalizeIELTSImport(
   selectedSkill: IELTSImportSkill,
   sourceText: string,
   sourceClassifications: IELTSReadingQuestionClassification[] = [],
+  listeningClassifications: IELTSListeningQuestionClassification[] = [],
 ): {
   parts: NormalizedIELTSPart[];
   warnings: string[];
@@ -575,7 +581,9 @@ function normalizeIELTSImport(
     : [];
   const sourceQuestionNumbers = selectedSkill === "reading"
     ? getIELTSReadingQuestionInventory(sourceText)
-    : null;
+    : selectedSkill === "listening"
+      ? getIELTSListeningQuestionInventory(sourceText)
+      : null;
   const questionNumberingWarnings: string[] = [];
   const seen = new Set<number>();
   let questionCount = 0;
@@ -607,18 +615,27 @@ function normalizeIELTSImport(
       let rawQuestions = Array.isArray(rawGroup?.questions) ? rawGroup.questions : [];
       const questionRangeTitle = rawQuestions
         .map((question: any) => typeof question?.title === "string" ? question.title.trim() : "")
-        .find((title: string) => /^(?:questions?|câu)\s*\d+\s*[–—-]\s*\d+\.?$/i.test(title));
+        .find((title: string) =>
+          /^(?:questions?|câu)\s*\d+(?:(?:\s*[–—-]\s*|\s+and\s+)\d+)?\.?$/i.test(title),
+        );
       const groupTitle = typeof rawGroup?.title === "string" ? rawGroup.title.trim() : "";
       const rangeMatch = `${groupTitle}\n${questionRangeTitle ?? ""}`
-        .match(/(?:questions?|câu)\s*(\d+)\s*[–—-]\s*(\d+)/i);
+        .match(/(?:questions?|câu)\s*(\d+)(?:\s*[–—-]\s*(\d+)|\s+and\s+(\d+))?/i);
       const rangeTitle = rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const answerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
-      const answerSlotEnd = rangeMatch ? Number(rangeMatch[2]) : null;
+      const answerSlotEnd = rangeMatch ? Number(rangeMatch[2] ?? rangeMatch[3] ?? rangeMatch[1]) : null;
       const sourceClassification = sectionType === "reading" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
         ? sourceClassifications.find((item) =>
             item.start === answerSlotStart && item.end === answerSlotEnd,
+          ) ?? null
+        : null;
+      const listeningClassification = sectionType === "listening" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+        ? listeningClassifications.find((item) =>
+            item.start <= answerSlotStart && item.end >= answerSlotEnd,
           ) ?? null
         : null;
       if (
@@ -665,6 +682,9 @@ function normalizeIELTSImport(
       const hasChoiceQuestions = rawQuestions.some((question: any) =>
         question?.type === "single_choice" || question?.type === "multiple_choice",
       );
+      const sourceAnswerFormat = sourceClassification?.answerFormat ?? listeningClassification?.answerFormat;
+      const isListeningSharedBankSelection = listeningClassification?.answerFormat.choiceSource === "shared_bank";
+      const isListeningMultiSelect = listeningClassification?.answerFormat.responseType === "multi_select";
       const isClassifiedCheckboxMultiSelect = sourceClassification?.family === "multiple_selection" &&
         sourceClassification.responseMode === "checkboxes";
       const sourceChoiceBank = (
@@ -677,7 +697,8 @@ function normalizeIELTSImport(
         : [];
       const isAuthoritativePerQuestionChoice =
         sourceClassification?.answerFormat.choiceSource === "per_question" &&
-        !isClassifiedCheckboxMultiSelect;
+        !isClassifiedCheckboxMultiSelect ||
+        listeningClassification?.answerFormat.choiceSource === "per_question";
       const rawChoiceBank = isAuthoritativePerQuestionChoice
         ? []
         : sourceChoiceBank.length > 0
@@ -687,7 +708,8 @@ function normalizeIELTSImport(
         : hasChoiceQuestions
           ? rawQuestions.find((question: any) =>
               (question?.displayMode === "dropdown" ||
-                (isClassifiedMultipleSelection && question?.type === "multiple_choice")) &&
+                (isClassifiedMultipleSelection && question?.type === "multiple_choice") ||
+                (isListeningSharedBankSelection && question?.type === "multiple_choice")) &&
               Array.isArray(question?.options),
             )?.options ?? sourceChoiceBank
           : sourceChoiceBank;
@@ -707,6 +729,18 @@ function normalizeIELTSImport(
         const warning =
           `Ngân hàng đáp án Questions ${answerSlotStart}–${answerSlotEnd} có ${choiceBank.length} lựa chọn, ` +
           `nhưng hướng dẫn PDF yêu cầu ${sourceClassification.expectedChoiceCount}; cần kiểm tra nguồn trước khi lưu.`;
+        warnings.push(warning);
+        questionNumberingWarnings.push(warning);
+      }
+      if (
+        listeningClassification?.expectedChoiceCount !== null &&
+        listeningClassification?.expectedChoiceCount !== undefined &&
+        listeningClassification.answerFormat.choiceSource === "shared_bank" &&
+        choiceBank.length !== listeningClassification.expectedChoiceCount
+      ) {
+        const warning =
+          `Ngân hàng đáp án Listening Questions ${answerSlotStart}–${answerSlotEnd} có ${choiceBank.length} lựa chọn, ` +
+          `nhưng hướng dẫn PDF nêu ${listeningClassification.expectedChoiceCount}; cần rà soát trước khi lưu.`;
         warnings.push(warning);
         questionNumberingWarnings.push(warning);
       }
@@ -830,13 +864,13 @@ function normalizeIELTSImport(
           };
         }
         if (normalizedQuestion.type !== "single_choice") return normalizedQuestion;
-        const classifiedControl = sourceClassification?.answerFormat.control;
+        const classifiedControl = sourceAnswerFormat?.control;
         const shouldUseDropdown = classifiedControl === "dropdown"
           ? true
           : classifiedControl === "radio"
             ? false
             : choiceBank.length > 0 || normalizedQuestion.displayMode === "dropdown";
-        const classifiedChoiceSource = sourceClassification?.answerFormat.choiceSource;
+        const classifiedChoiceSource = sourceAnswerFormat?.choiceSource;
         const usesSharedBank = classifiedChoiceSource === "shared_bank" ||
           (classifiedChoiceSource !== "per_question" && choiceBank.length > 0);
         return {
@@ -852,6 +886,60 @@ function normalizeIELTSImport(
             : normalizedQuestion.reviewNotes,
         };
       });
+      if (
+        isListeningMultiSelect &&
+        listeningClassification?.selectionCount &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const answerSlotNumbers = Array.from(
+          { length: answerSlotEnd - answerSlotStart + 1 },
+          (_, offset) => answerSlotStart + offset,
+        );
+        if (answerSlotNumbers.length !== listeningClassification.selectionCount) {
+          const warning =
+            `Listening Questions ${answerSlotStart}–${answerSlotEnd} có ${answerSlotNumbers.length} ô nhưng hướng dẫn yêu cầu chọn ${listeningClassification.selectionCount}; cần rà soát.`;
+          warnings.push(warning);
+          questionNumberingWarnings.push(warning);
+        } else if (questions.length === 1 && questions[0].type === "multiple_choice") {
+          const sourceOptions = Array.isArray(questions[0].options) && questions[0].options.length > 0
+            ? questions[0].options
+            : choiceBank;
+          if (sourceOptions.length > 0) {
+            questions = [{
+              ...questions[0],
+              questionNumbers: answerSlotNumbers,
+              score: String(listeningClassification.selectionCount),
+              options: sourceOptions.map((option: any, index: number) => ({
+                ...option,
+                requiredSelectionCount: listeningClassification.selectionCount,
+                ...(index === 0 ? { answerSlotNumbers } : {}),
+              })),
+            }];
+          } else {
+            const warning =
+              `Listening Questions ${answerSlotStart}–${answerSlotEnd} không có danh sách đáp án cho câu chọn nhiều; cần rà soát.`;
+            warnings.push(warning);
+            questionNumberingWarnings.push(warning);
+          }
+        }
+      }
+      if (
+        listeningClassification?.expectedChoiceCount &&
+        listeningClassification.answerFormat.choiceSource === "per_question"
+      ) {
+        const choicesMismatch = questions.some((question) =>
+          (question.type === "single_choice" || question.type === "multiple_choice") &&
+          (!Array.isArray(question.options) ||
+            question.options.length !== listeningClassification.expectedChoiceCount),
+        );
+        if (choicesMismatch) {
+          const warning =
+            `Listening Questions ${answerSlotStart}–${answerSlotEnd} không có đủ ${listeningClassification.expectedChoiceCount} phương án riêng cho từng câu; cần rà soát.`;
+          warnings.push(warning);
+          questionNumberingWarnings.push(warning);
+        }
+      }
 
       if (
         sourceClassification?.family === "shared_bank_selection" &&
@@ -1006,7 +1094,6 @@ function normalizeIELTSImport(
       }
       if (!questions.length) return [];
 
-      const sourceAnswerFormat = sourceClassification?.answerFormat;
       const hasAuthoritativeAnswerFormat = Boolean(
         sourceAnswerFormat && sourceAnswerFormat.responseType !== "unknown",
       );
@@ -1024,10 +1111,17 @@ function normalizeIELTSImport(
         : hasValidAIGroupAnswerFormat
           ? aiGroupAnswerFormat.data
           : inferIELTSAnswerFormat(questions[0], choiceBank.length > 0);
-      const needsAnswerFormatReview = sectionType === "reading" &&
+      const needsAnswerFormatReview = (
+        sectionType === "reading" &&
         (!sourceClassification ||
           sourceClassification.confidence !== "high" ||
-          groupAnswerFormat.responseType === "unknown");
+          groupAnswerFormat.responseType === "unknown")
+      ) || (
+        sectionType === "listening" &&
+        (!listeningClassification ||
+          listeningClassification.confidence !== "high" ||
+          groupAnswerFormat.responseType === "unknown")
+      );
       if (needsAnswerFormatReview) {
         const warning = `Chưa xác minh chắc loại trả lời của ${rangeTitle || `một nhóm ở Part ${partNumber}`}; hãy so với hướng dẫn in trên PDF.`;
         warnings.push(warning);
@@ -1165,6 +1259,35 @@ function normalizeIELTSImport(
           }
         }
       }
+      if (
+        sectionType === "listening" &&
+        listeningClassification &&
+        (
+          (hasValidAIGroupAnswerFormat &&
+            aiGroupAnswerFormat.data.responseType !== listeningClassification.answerFormat.responseType) ||
+          questions.some((question) =>
+            !isIELTSAnswerFormatCompatible(
+              listeningClassification.answerFormat,
+              question,
+              choiceBank.length > 0,
+            ),
+          )
+        )
+      ) {
+        const warning =
+          `Cấu trúc trả lời AI tạo cho Listening Questions ${answerSlotStart}–${answerSlotEnd} chưa khớp chỉ dẫn PDF; cần rà soát.`;
+        warnings.push(warning);
+      }
+      if (
+        sectionType === "listening" &&
+        isListeningMultiSelect &&
+        (questions.length !== 1 || questions[0]?.type !== "multiple_choice")
+      ) {
+        const warning =
+          `Listening Questions ${answerSlotStart}–${answerSlotEnd} yêu cầu chọn nhiều đáp án nhưng AI chưa tạo đúng một câu checkbox; cần rà soát.`;
+        warnings.push(warning);
+        questionNumberingWarnings.push(warning);
+      }
 
       const sourcePageValue = Number(rawGroup?.sourcePage);
       const sourcePage = Number.isInteger(sourcePageValue) && sourcePageValue > 0
@@ -1240,6 +1363,40 @@ function normalizeIELTSImport(
     warnings.push(
       `PDF có ${sourceQuestionNumbers.length} số câu trong các dải in trên đề, nhưng AI tạo ${questionCount} ô trả lời; cần đối chiếu trước khi lưu.`,
     );
+  }
+  if (selectedSkill === "listening") {
+    const classifiedParts = [...new Set(listeningClassifications.map(({ partNumber }) => partNumber))].sort((a, b) => a - b);
+    if (parts.length !== 4 || parts.some((part, index) => part.partNumber !== index + 1)) {
+      warnings.push(`Listening chuẩn thường có 4 Part; PDF này đang nhận diện ${parts.length} Part.`);
+    }
+    const standardInventory = Array.from({ length: 40 }, (_, index) => index + 1);
+    if (
+      sourceQuestionNumbers?.length !== standardInventory.length ||
+      sourceQuestionNumbers.some((number, index) => number !== standardInventory[index])
+    ) {
+      warnings.push(
+        `Listening chuẩn thường có các câu 1–40 liên tục; văn bản PDF trích được ${sourceQuestionNumbers?.length ?? 0} số câu có đánh số rõ.`,
+      );
+    }
+    if (classifiedParts.length && (classifiedParts.length !== 4 || classifiedParts.some((part, index) => part !== index + 1))) {
+      warnings.push("Không xác định đủ các nhóm câu hỏi thuộc Part 1–4 trong văn bản PDF; hãy đối chiếu từng phần.");
+    }
+    for (let partNumber = 1; partNumber <= 4; partNumber += 1) {
+      const partNumbers = [...new Set(listeningClassifications
+        .filter((classification) => classification.partNumber === partNumber)
+        .flatMap(({ start, end }) =>
+          Array.from({ length: end - start + 1 }, (_, index) => start + index),
+        ))].sort((a, b) => a - b);
+      const expectedNumbers = Array.from({ length: 10 }, (_, index) => (partNumber - 1) * 10 + index + 1);
+      if (partNumbers.length && (
+        partNumbers.length !== expectedNumbers.length ||
+        partNumbers.some((number, index) => number !== expectedNumbers[index])
+      )) {
+        warnings.push(
+          `Part ${partNumber} thường có 10 câu (${expectedNumbers[0]}–${expectedNumbers[9]}); PDF hiện có ${partNumbers.length} số câu được nhận diện.`,
+        );
+      }
+    }
   }
   if (unansweredCount > 0) {
     warnings.push(`${unansweredCount} câu chưa có đáp án rõ trong tài liệu; cần bổ sung và kiểm tra trước khi công bố.`);
@@ -1423,15 +1580,39 @@ Chỉ trả JSON object theo cấu trúc:
 `;
 
 const IELTS_SKILL_INSTRUCTIONS: Record<Exclude<IELTSImportSkill, "reading">, string> = {
-  listening: `KỸ NĂNG ĐÃ CHỌN: LISTENING.
-Mỗi section/part nghe là một phần listening, giữ số thứ tự gốc. Chỉ trích xuất câu hỏi và hướng dẫn thực sự in trong PDF; không tạo transcript, lời thoại, đáp án hoặc audio. Bảng, form, note completion là fill_blank; câu chọn chữ từ ngân hàng chung là dropdown. Tài liệu có thể không kèm audio; để passageText rỗng và không coi PDF đề là file nghe.`,
+  listening: `KỸ NĂNG ĐÃ CHỌN: IELTS LISTENING — dùng quy tắc riêng này, không áp dụng cách chia passage của Reading.
+
+CẤU TRÚC VÀ NGUỒN:
+- Một đề đầy đủ thường có 4 Section/Part, đánh số câu liên tục 1–40. Không ép đề luyện tập ngắn phải đủ 40; nếu thiếu Part hoặc số câu thì ghi cảnh báo, không tự bịa nội dung.
+- Mỗi Section là một partNumber tương ứng 1–4. Giữ đúng thứ tự; mỗi câu/ô trả lời chỉ xuất hiện một lần. Dải Questions N–M có đúng M−N+1 ô. Câu “Questions 19 and 20” là dải 19–20.
+- Chỉ trích xuất đề bài, bảng/biểu mẫu, lựa chọn, chỉ dẫn và hình có trong PDF. Không tạo transcript, lời thoại, audio hoặc câu hỏi từ nội dung đáp án.
+- Nếu PDF có mục Answer Key/Answers, dùng đúng mục đó để điền correctAnswer/answers cho câu tương ứng; tách mục này khỏi đề, không biến đáp án thành câu hỏi. Nếu không có đáp án chính thức, để trống và ghi reviewNotes.
+- Listening không có bài đọc làm passageText; để passageText rỗng. PDF đề và file nghe là hai tài liệu khác nhau. Audio là đính kèm tùy chọn riêng theo từng Part.
+
+QUY TẮC PHÂN LOẠI — chỉ ba cơ chế trả lời:
+- Multiple Choice chọn một đáp án: single_choice + single_select. Nếu từng câu có bộ A/B/C riêng, control=radio, choiceSource=per_question.
+- Choose TWO/THREE answers/letters: một câu multiple_choice + multi_select + checkboxes; ghi đủ questionNumbers cho các ô được chọn, đặt requiredSelectionCount đúng số cần chọn, và lưu answerSlotNumbers trên option đầu để hệ thống giữ đúng số ô/điểm. Không biến từng ô trong cùng yêu cầu Choose TWO thành câu chọn một độc lập.
+- Matching và câu chọn từ một danh sách dùng chung: mỗi số câu là một single_choice + single_select; dùng dropdown khi danh sách lựa chọn chung, radio khi lựa chọn riêng theo câu. Chỉ đánh dấu reusePolicy=allow/unique khi PDF nói rõ.
+- Form, Note, Table, Flow-chart, Sentence, Summary completion và trả lời tự nhập: fill_blank + text_entry; giữ nguyên nội dung và mỗi ô phải có placeholder {N}, options[].id đúng số câu N, score=1. Ghi layout=inline khi ô nằm giữa nội dung liên tục; separate_items khi mỗi dòng/câu tách biệt; diagram khi ghi nhãn sơ đồ.
+- Map/Plan/Diagram labelling: nếu hướng dẫn yêu cầu tự viết nhãn thì text_entry; nếu đề cho sẵn ngân hàng nhãn/chữ cái để chọn thì single_select với dropdown dùng chung, hoặc radio khi phương án riêng.
+- Chỉ dùng essay khi đề thật sự yêu cầu viết câu trả lời tự do; không dùng type matching trong đề mới.
+
+ĐỌC BỐ CỤC:
+- Giữ nguyên group.title, instructions, thứ tự, chữ lựa chọn và từ giới hạn “NO MORE THAN...”. Không trộn lựa chọn của câu trắc nghiệm riêng với choiceBank dùng chung.
+- Xác định layout từ chính hình thức in trên PDF: form/note/table có các dòng/ô riêng không được gộp thành một đoạn văn giả; đoạn tóm tắt liên tục giữ nguyên văn và đặt ô đúng vị trí.
+- Với sơ đồ/bản đồ, giữ đúng số nhãn được in; gắn sourcePage và requiresVisualSupport=true. Không suy đoán nội dung không đọc được; ghi cảnh báo.
+- Nếu AI không dựng được đúng số ô, thứ tự hoặc kiểu trả lời từ PDF, giữ nội dung đọc được và ghi warnings/reviewNotes cụ thể.`,
   writing: `KỸ NĂNG ĐÃ CHỌN: WRITING.
 Mỗi Task là một phần writing; giữ đúng nội dung Task 1/Task 2. Mỗi đề viết là essay question. Chép nguyên văn đề và hướng dẫn vào câu hỏi/hướng dẫn nhóm. Nếu có biểu đồ, bảng, bản đồ hoặc tư liệu nguồn, chép phần chữ đọc được vào passageText, đánh dấu requiresVisualSupport và sourcePage. Không tự thêm câu hướng dẫn IELTS quen thuộc nếu PDF không có.`,
   speaking: `KỸ NĂNG ĐÃ CHỌN: SPEAKING.
 Giữ đúng thứ tự Speaking Part 1, Part 2, Part 3 và các câu hỏi/cue card. Mỗi prompt yêu cầu thí sinh nói là một câu essay, không tự biến thành câu trắc nghiệm. Chép các gạch đầu dòng của cue card vào instructions hoặc content đúng vị trí; không tạo câu trả lời mẫu, transcript hay câu hỏi không có trong PDF. passageText để rỗng.`,
 };
 
-function buildIELTSImportSystemPrompt(skill: IELTSImportSkill, sourceQuestionNumbers: number[] | null = null): string {
+function buildIELTSImportSystemPrompt(
+  skill: IELTSImportSkill,
+  sourceQuestionNumbers: number[] | null = null,
+  listeningClassifications: IELTSListeningQuestionClassification[] = [],
+): string {
   if (skill === "reading") {
     const inventoryInstructions = sourceQuestionNumbers
       ? `\n\nDANH SÁCH SỐ CÂU DO HỆ THỐNG TRÍCH TỪ PDF (NGUỒN SỰ THẬT): ${sourceQuestionNumbers.join(", ")}.
@@ -1441,6 +1622,20 @@ Với fill_blank, questionNumbers phải khớp chính xác options[].id; với 
 Số đáp án lựa chọn trong choiceBank/options không phải số câu hỏi.`
       : `\n\nNếu PDF không có danh sách số câu do hệ thống trích được, hãy bám chính xác các dải câu in trong PDF. Mỗi question cần có "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot.`;
     return `${IELTS_READING_ONLY_IMPORT_SYSTEM_PROMPT}${inventoryInstructions}`;
+  }
+  if (skill === "listening") {
+    const inventoryInstructions = sourceQuestionNumbers
+      ? `\n\nDANH SÁCH SỐ CÂU LISTENING TRÍCH TỪ CÁC DẢI IN TRÊN PDF: ${sourceQuestionNumbers.join(", ")}.
+Không tự thêm, xóa hoặc đổi số. Câu Choose TWO/THREE phải khai báo toàn bộ số ô trong questionNumbers và answerSlotNumbers.`
+      : `\n\nKhông trích được inventory số câu tin cậy; bám đúng số và dải câu in trên PDF, ghi cảnh báo nếu không rõ.`;
+    const classificationInstructions = listeningClassifications.length
+      ? `\n\nPHÂN LOẠI THEO CHỈ DẪN IN TRÊN PDF (nguồn ưu tiên hơn suy đoán của AI):\n${listeningClassifications
+          .map(({ partNumber, start, end, answerFormat, selectionCount }) =>
+            `Part ${partNumber}, Questions ${start}–${end}: ${answerFormat.responseType}/${answerFormat.choiceSource}/${answerFormat.control}/${answerFormat.layout}${selectionCount ? `; chọn ${selectionCount}` : ""}`,
+          )
+          .join("\n")}`
+      : "";
+    return `${IELTS_SHARED_IMPORT_SYSTEM_PROMPT}\n\n${IELTS_SKILL_INSTRUCTIONS.listening}${inventoryInstructions}${classificationInstructions}`;
   }
   return `${IELTS_SHARED_IMPORT_SYSTEM_PROMPT}\n\n${IELTS_SKILL_INSTRUCTIONS[skill]}`;
 }
@@ -2203,20 +2398,37 @@ export function registerAIRoutes(app: Express) {
 
         const sourceQuestionNumbers = selectedSkill === "reading"
           ? getIELTSReadingQuestionInventory(extractedText)
-          : null;
+          : selectedSkill === "listening"
+            ? getIELTSListeningQuestionInventory(extractedText)
+            : null;
         const sourceQuestionClassifications = selectedSkill === "reading"
           ? classifyIELTSReadingQuestionRanges(extractedText)
           : [];
-        const systemPrompt = buildIELTSImportSystemPrompt(selectedSkill, sourceQuestionNumbers);
+        const listeningClassifications = selectedSkill === "listening"
+          ? classifyIELTSListeningQuestionRanges(extractedText)
+          : [];
+        const systemPrompt = buildIELTSImportSystemPrompt(
+          selectedSkill,
+          sourceQuestionNumbers,
+          listeningClassifications,
+        );
         console.info("[IELTS Import] Document routing:", {
           selectedSkill,
           pageCount,
           extractedTextLength: extractedText.length,
+          sourceQuestionNumbers,
           sourceQuestionClassifications: sourceQuestionClassifications.map((classification) => ({
             range: `${classification.start}-${classification.end}`,
             family: classification.family,
             responseMode: classification.responseMode,
             layout: classification.layout,
+            confidence: classification.confidence,
+          })),
+          listeningClassifications: listeningClassifications.map((classification) => ({
+            part: classification.partNumber,
+            range: `${classification.start}-${classification.end}`,
+            responseType: classification.answerFormat.responseType,
+            control: classification.answerFormat.control,
             confidence: classification.confidence,
           })),
         });
@@ -2304,6 +2516,7 @@ export function registerAIRoutes(app: Express) {
           selectedSkill,
           extractedText,
           sourceQuestionClassifications,
+          listeningClassifications,
         );
         const pageWarnings = normalized.parts.flatMap((part) =>
           part.groups

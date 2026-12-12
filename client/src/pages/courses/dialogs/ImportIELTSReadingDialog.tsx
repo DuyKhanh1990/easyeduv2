@@ -136,10 +136,10 @@ function normalizeChoiceLabel(value: unknown): string {
 }
 
 function getQuestionRangeFromTitle(title: string): { start: number; end: number } | null {
-  const match = title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
+  const match = title.match(/questions?\s*(\d{1,3})(?:\s*[–—-]\s*(\d{1,3})|\s+and\s+(\d{1,3}))?/i);
   if (!match) return null;
   const start = Number(match[1]);
-  const end = Number(match[2]);
+  const end = Number(match[2] ?? match[3] ?? match[1]);
   return start > 0 && end >= start ? { start, end } : null;
 }
 
@@ -398,7 +398,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     [parts],
   );
   const sourceQuestionWarnings = useMemo(() => {
-    if (selectedSkill !== "reading" || !sourceQuestionNumbers?.length) return [];
+    if ((selectedSkill !== "reading" && selectedSkill !== "listening") || !sourceQuestionNumbers?.length) return [];
     const assignedNumbers = parts.flatMap((part) => part.groups.flatMap((group) => {
       const range = getQuestionRangeFromTitle(group.title);
       return range
