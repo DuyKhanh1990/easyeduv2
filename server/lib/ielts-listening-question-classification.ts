@@ -1,4 +1,5 @@
 import type { IELTSAnswerFormat } from "@shared/ielts-import";
+import { getIELTSListeningQuestionPaperText } from "./ielts-listening-answer-key";
 
 export type IELTSListeningQuestionClassification = {
   partNumber: number;
@@ -137,7 +138,7 @@ function parseQuestionRange(match: RegExpMatchArray): { start: number; end: numb
  * The answer-key section is excluded so answer references cannot create fake question ranges.
  */
 export function classifyIELTSListeningQuestionRanges(sourceText: string): IELTSListeningQuestionClassification[] {
-  const questionPaperText = sourceText.split(/\banswer\s+keys?\s*:/i)[0] ?? sourceText;
+  const questionPaperText = getIELTSListeningQuestionPaperText(sourceText);
   const sectionPattern = /\b(?:section|part)\s+(1|2|3|4|one|two|three|four)\b/gi;
   const sections = [...questionPaperText.matchAll(sectionPattern)];
   const questionPattern = /\bquestions?\s+(\d{1,3})(?:\s*(?:[-–—]\s*(\d{1,3})|\band\s+(\d{1,3})))?/gi;

@@ -40,6 +40,11 @@ import {
   getIELTSListeningQuestionInventory,
   type IELTSListeningQuestionClassification,
 } from "../lib/ielts-listening-question-classification";
+import {
+  applyIELTSListeningAnswerKey,
+  extractIELTSListeningAnswerKey,
+  type IELTSListeningAnswerKey,
+} from "../lib/ielts-listening-answer-key";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -565,6 +570,7 @@ function normalizeIELTSImport(
   sourceText: string,
   sourceClassifications: IELTSReadingQuestionClassification[] = [],
   listeningClassifications: IELTSListeningQuestionClassification[] = [],
+  listeningAnswerKey: IELTSListeningAnswerKey | null = null,
 ): {
   parts: NormalizedIELTSPart[];
   warnings: string[];
@@ -589,6 +595,7 @@ function normalizeIELTSImport(
   const seen = new Set<number>();
   let questionCount = 0;
   let unansweredCount = 0;
+  const appliedListeningAnswerNumbers = new Set<number>();
 
   const parts: NormalizedIELTSPart[] = raw.parts.map((rawPart: any) => {
     const partNumber = Number(rawPart?.partNumber);
@@ -1307,6 +1314,14 @@ function normalizeIELTSImport(
         questionNumberingWarnings.push(warning);
       }
 
+      if (sectionType === "listening" && listeningAnswerKey?.answers.size) {
+        questions = applyIELTSListeningAnswerKey(
+          questions,
+          listeningAnswerKey.answers,
+          appliedListeningAnswerNumbers,
+        );
+      }
+
       const sourcePageValue = Number(rawGroup?.sourcePage);
       const sourcePage = Number.isInteger(sourcePageValue) && sourcePageValue > 0
         ? sourcePageValue
@@ -1383,6 +1398,25 @@ function normalizeIELTSImport(
     );
   }
   if (selectedSkill === "listening") {
+    if (listeningAnswerKey && sourceQuestionNumbers?.length) {
+      const detectedAnswerCount = listeningAnswerKey.answers.size;
+      if (detectedAnswerCount < sourceQuestionNumbers.length) {
+        warnings.push(
+          `Đã nhận diện phần đáp án nhưng chỉ trích được ${detectedAnswerCount}/${sourceQuestionNumbers.length} mục; cần rà soát.`,
+        );
+      }
+      const detectedQuestionNumbers = sourceQuestionNumbers.filter((number) =>
+        listeningAnswerKey.answers.has(number),
+      );
+      const mappedAnswerCount = detectedQuestionNumbers.filter((number) =>
+        appliedListeningAnswerNumbers.has(number),
+      ).length;
+      if (mappedAnswerCount < detectedQuestionNumbers.length) {
+        warnings.push(
+          `Đã trích ${detectedQuestionNumbers.length} đáp án nhưng chỉ ghép được ${mappedAnswerCount} vào câu hỏi; kiểm tra cấu trúc các câu còn lại.`,
+        );
+      }
+    }
     const classifiedParts = [...new Set(listeningClassifications.map(({ partNumber }) => partNumber))].sort((a, b) => a - b);
     if (parts.length !== 4 || parts.some((part, index) => part.partNumber !== index + 1)) {
       warnings.push(`Listening chuẩn thường có 4 Part; PDF này đang nhận diện ${parts.length} Part.`);
@@ -1607,6 +1641,7 @@ CẤU TRÚC VÀ NGUỒN:
 - Mỗi Section là một partNumber tương ứng 1–4. Giữ đúng thứ tự; mỗi câu/ô trả lời chỉ xuất hiện một lần. Dải Questions N–M có đúng M−N+1 ô. Câu “Questions 19 and 20” là dải 19–20.
 - Chỉ trích xuất đề bài, bảng/biểu mẫu, lựa chọn, chỉ dẫn và hình có trong PDF. Không tạo transcript, lời thoại, audio hoặc câu hỏi từ nội dung đáp án.
 - Nếu PDF có mục Answer Key/Answers, dùng đúng mục đó để điền correctAnswer/answers cho câu tương ứng; tách mục này khỏi đề, không biến đáp án thành câu hỏi. Nếu không có đáp án chính thức, để trống và ghi reviewNotes.
+- Mục đáp án có thể không ghi nhãn “Answer Key”: nếu sau câu 40/Part 4 có danh sách đánh số liên tục kiểu “1. … 2. …”, hãy coi đó là đáp án theo số câu, tách khỏi đề và ghép vào câu 1–40; không tạo câu hỏi mới từ danh sách này.
 - Listening không có bài đọc làm passageText; để passageText rỗng. PDF đề và file nghe là hai tài liệu khác nhau. Audio là đính kèm tùy chọn riêng theo từng Part.
 
 QUY TẮC PHÂN LOẠI — chỉ ba cơ chế trả lời:
@@ -2427,6 +2462,9 @@ export function registerAIRoutes(app: Express) {
         const listeningClassifications = selectedSkill === "listening"
           ? classifyIELTSListeningQuestionRanges(extractedText)
           : [];
+        const listeningAnswerKey = selectedSkill === "listening"
+          ? extractIELTSListeningAnswerKey(extractedText)
+          : null;
         const systemPrompt = buildIELTSImportSystemPrompt(
           selectedSkill,
           sourceQuestionNumbers,
@@ -2451,12 +2489,21 @@ export function registerAIRoutes(app: Express) {
             control: classification.answerFormat.control,
             confidence: classification.confidence,
           })),
+          listeningAnswerKey: listeningAnswerKey
+            ? {
+                detectedBy: listeningAnswerKey.detectedBy,
+                answerCount: listeningAnswerKey.answers.size,
+              }
+            : null,
         });
+        const answerKeyContext = listeningAnswerKey
+          ? `\n\nPHẦN ĐÁP ÁN ĐƯỢC HỆ THỐNG PHÁT HIỆN (${listeningAnswerKey.detectedBy === "explicit_heading" ? "có nhãn Answer/Answers" : "danh sách đánh số sau phần câu hỏi"}; ${listeningAnswerKey.answers.size} mục). Đây là đáp án theo số câu, không phải câu hỏi mới. Hãy giữ nguyên nội dung và ghép từng đáp án vào đúng question number:\n${listeningAnswerKey.text}`
+          : "";
         const userMessage = `Người dùng đã chọn kỹ năng IELTS: ${selectedSkill}. Chỉ xử lý kỹ năng này; mọi part phải có sectionType "${selectedSkill}". Không tự nhận diện hoặc đổi sang kỹ năng khác. File "${file.originalname}". ${
           extractedText
             ? `Văn bản PDF trích xuất theo từng trang (dùng để chép nội dung nguồn và kiểm tra số trang):\n${extractedText}`
             : `PDF không có lớp văn bản đọc được; hãy đọc nội dung trực tiếp từ các trang PDF theo kỹ năng ${selectedSkill}.`
-        }`;
+        }${answerKeyContext}`;
         let rawOutput = "";
 
         if (provider === "openai") {
@@ -2537,6 +2584,7 @@ export function registerAIRoutes(app: Express) {
           extractedText,
           sourceQuestionClassifications,
           listeningClassifications,
+          listeningAnswerKey,
         );
         const pageWarnings = normalized.parts.flatMap((part) =>
           part.groups
