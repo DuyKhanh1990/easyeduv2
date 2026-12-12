@@ -407,9 +407,33 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         ? Array.from({ length: range.end - range.start + 1 }, (_, index) => range.start + index)
         : [];
     }));
+    const assignedSlotNumbers = parts.flatMap((part) => part.groups.flatMap((group) =>
+      group.questions.flatMap((question) => {
+        const options = Array.isArray(question.options) ? question.options as any[] : [];
+        const answerSlotNumbers = options.find((option) =>
+          Array.isArray(option?.answerSlotNumbers),
+        )?.answerSlotNumbers;
+        if (Array.isArray(answerSlotNumbers) && answerSlotNumbers.length) {
+          return answerSlotNumbers.map(Number).filter(Number.isInteger);
+        }
+        if (question.type === "fill_blank" || question.type === "dropdown") {
+          const optionIds = options.map((option) => Number(option?.id));
+          if (optionIds.length && optionIds.every((number) => Number.isInteger(number) && number > 0)) {
+            return optionIds;
+          }
+        }
+        return Array.isArray(question.questionNumbers)
+          ? question.questionNumbers.map(Number).filter(Number.isInteger)
+          : [];
+      }),
+    ));
     const assignedCounts = new Map<number, number>();
     for (const number of assignedNumbers) {
       assignedCounts.set(number, (assignedCounts.get(number) ?? 0) + 1);
+    }
+    const assignedSlotCounts = new Map<number, number>();
+    for (const number of assignedSlotNumbers) {
+      assignedSlotCounts.set(number, (assignedSlotCounts.get(number) ?? 0) + 1);
     }
     const expectedNumbers = new Set(sourceQuestionNumbers);
     const missing = sourceQuestionNumbers.filter((number) => !assignedCounts.has(number));
@@ -426,6 +450,20 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       ].filter(Boolean).join("; ");
       warnings.push(`Các nhóm câu AI tách chưa phủ đúng danh sách câu trong PDF${details ? ` (${details})` : ""}.`);
     }
+    const missingSlots = sourceQuestionNumbers.filter((number) => !assignedSlotCounts.has(number));
+    const duplicatedSlots = [...assignedSlotCounts.entries()]
+      .filter(([number, count]) => expectedNumbers.has(number) && count > 1)
+      .map(([number]) => number);
+    const unexpectedSlots = [...assignedSlotCounts.keys()]
+      .filter((number) => !expectedNumbers.has(number));
+    if (missingSlots.length || duplicatedSlots.length || unexpectedSlots.length) {
+      const details = [
+        missingSlots.length ? `thiếu ${missingSlots.slice(0, 8).join(", ")}` : "",
+        duplicatedSlots.length ? `trùng ${duplicatedSlots.slice(0, 8).join(", ")}` : "",
+        unexpectedSlots.length ? `ngoài dải ${unexpectedSlots.slice(0, 8).join(", ")}` : "",
+      ].filter(Boolean).join("; ");
+      warnings.push(`Các số gắn vào ô trả lời Listening chưa khớp PDF${details ? ` (${details})` : ""}.`);
+    }
     if (currentAnswerSlotCount !== sourceQuestionNumbers.length) {
       warnings.push(
         `PDF có ${sourceQuestionNumbers.length} số câu, nhưng hiện có ${currentAnswerSlotCount} ô trả lời.`,
@@ -438,6 +476,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     ...sourceQuestionWarnings,
     ...questionNumberingWarnings,
   ];
+  const hasBlockingListeningNumberError =
+    selectedSkill === "listening" && blockingQuestionWarnings.length > 0;
   const audioAttachmentWarnings = parts
     .filter((part) => part.sectionType === "listening" && !partAudioFiles[part.partNumber])
     .map((part) => `Part ${part.partNumber} là Listening nhưng chưa có audio; bạn có thể đính kèm tại đây hoặc bổ sung sau trong phần chỉnh sửa Session.`);
@@ -911,6 +951,15 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       toast({
         title: "Chọn nguồn hình cho nhóm câu hỏi.",
         description: "Với mỗi nhóm cần hình, hãy chọn Trang PDF hoặc Upload hình riêng.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (hasBlockingListeningNumberError) {
+      toast({
+        title: "Không thể lưu vì số câu Listening chưa khớp PDF.",
+        description: "Phân tích lại hoặc sửa các dải số để mỗi câu xuất hiện đúng một lần.",
         variant: "destructive",
       });
       return;
@@ -2014,7 +2063,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             <Button
               type="button"
               onClick={() => void saveImport()}
-              disabled={!isDraft || isBusy}
+              disabled={!isDraft || isBusy || hasBlockingListeningNumberError}
             >
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
@@ -2032,7 +2081,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           <AlertDialogTitle>Vẫn lưu đề với cảnh báo này?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="max-h-56 space-y-2 overflow-y-auto text-left">
-              <p>Hãy rà soát các vấn đề dưới đây. Bạn vẫn có thể lưu nếu đã kiểm tra và đồng ý tiếp tục:</p>
+              <p>
+                {hasBlockingListeningNumberError
+                  ? "Các lỗi số câu Listening bên dưới phải được sửa trước khi lưu."
+                  : "Hãy rà soát các vấn đề dưới đây. Bạn vẫn có thể lưu nếu đã kiểm tra và đồng ý tiếp tục:"}
+              </p>
               <ul className="list-disc space-y-1 pl-5">
                 {displayWarnings.map((warning, index) => (
                   <li key={`${index}-${warning}`}>{warning}</li>
@@ -2044,7 +2097,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isSaving}>Quay lại kiểm tra</AlertDialogCancel>
           <AlertDialogAction
-            disabled={isSaving}
+            disabled={isSaving || hasBlockingListeningNumberError}
             onClick={(event) => {
               event.preventDefault();
               setWarningConfirmationOpen(false);

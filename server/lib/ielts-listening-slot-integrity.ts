@@ -15,6 +15,13 @@ export type IELTSListeningSlotReconciliation = {
   safe: boolean;
 };
 
+export type IELTSListeningInventoryValidation = {
+  valid: boolean;
+  duplicated: number[];
+  missing: number[];
+  unexpected: number[];
+};
+
 const ANSWER_MARKER = /\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]|\.{3,}|_{3,}|…{2,}/gi;
 
 function expectedNumbers(range: IELTSListeningSlotRange): number[] {
@@ -33,26 +40,36 @@ function numericIds(values: unknown): number[] | null {
 }
 
 function isExpectedPrefix(ids: number[], expected: number[]): boolean {
-  return expected.every((number, index) => ids[index] === number) &&
-    ids.slice(expected.length).every((number) => !expected.includes(number));
+  const extras = ids.slice(expected.length);
+  return ids.length <= expected.length + 1 &&
+    expected.every((number, index) => ids[index] === number) &&
+    extras.every((number, index) => number === expected[expected.length - 1] + index + 1);
 }
 
 function getQuestionSlotIdentity(question: IELTSListeningRawQuestion): number | null {
-  const declared = Array.isArray(question.questionNumbers)
-    ? question.questionNumbers.map(Number)
-    : [];
-  if (declared.length === 1 && Number.isInteger(declared[0])) return declared[0];
+  const candidates: number[] = [];
+  if (Array.isArray(question.questionNumbers)) {
+    const declared = question.questionNumbers.map(Number);
+    if (declared.length !== 1 || !Number.isInteger(declared[0])) return null;
+    candidates.push(declared[0]);
+  }
 
   const optionIds = numericIds(question.options);
-  if (optionIds?.length === 1) return optionIds[0];
+  if (Array.isArray(question.options)) {
+    if (!optionIds || optionIds.length !== 1) return null;
+    candidates.push(optionIds[0]);
+  }
 
   const content = typeof question.content === "string" ? question.content : "";
   const markers = [...content.matchAll(/\{(\d+)\}/g)].map((match) => Number(match[1]));
-  if (markers.length === 1) return markers[0];
+  if (markers.length > 1) return null;
+  if (markers.length === 1) candidates.push(markers[0]);
 
   const title = typeof question.title === "string" ? question.title : "";
   const titleNumber = title.match(/^\s*(?:question|q)?\s*(\d{1,3})[.)]?\s*$/i)?.[1];
-  return titleNumber ? Number(titleNumber) : null;
+  if (titleNumber) candidates.push(Number(titleNumber));
+  if (!candidates.length || candidates.some((number) => number !== candidates[0])) return null;
+  return candidates[0];
 }
 
 function reconcileOneAggregateTextQuestion(
@@ -172,6 +189,15 @@ export function reconcileIELTSListeningTextSlots(
   if (!isExpectedPrefix(numberedIdentities, expected)) {
     return { questions: rawQuestions, repaired: false, safe: false };
   }
+  for (let index = 0; index < expected.length; index += 1) {
+    const question = rawQuestions[index];
+    const explicitMarkers = typeof question.content === "string"
+      ? [...question.content.matchAll(/\{(\d+)\}/g)].map((match) => Number(match[1]))
+      : [];
+    if (explicitMarkers.length && (explicitMarkers.length !== 1 || explicitMarkers[0] !== expected[index])) {
+      return { questions: rawQuestions, repaired: false, safe: false };
+    }
+  }
 
   const keptQuestions = rawQuestions.slice(0, expected.length).map((question, index) => ({
     ...question,
@@ -185,9 +211,7 @@ export function reconcileIELTSListeningTextSlots(
         }
       : {}),
     ...(typeof question.content === "string"
-      ? { content: question.content.replace(/\{(\d+)\}/g, (_marker, id: string) =>
-          Number(id) === expected[index] ? `{${expected[index]}}` : "",
-        ) }
+      ? { content: question.content.replace(/\{(\d+)\}/g, `{${expected[index]}}`) }
       : {}),
   }));
   return {
@@ -221,5 +245,27 @@ export function assignIELTSListeningQuestionNumbers<T extends IELTSListeningRawQ
     return { questions, numbers: [], safe: false };
   }
   return { questions: normalized, numbers: expected, safe: true };
+}
+
+export function validateIELTSListeningQuestionInventory(
+  expectedNumbers: number[],
+  assignedNumbers: number[],
+): IELTSListeningInventoryValidation {
+  const expectedSet = new Set(expectedNumbers);
+  const counts = new Map<number, number>();
+  for (const number of assignedNumbers) {
+    counts.set(number, (counts.get(number) ?? 0) + 1);
+  }
+  const duplicated = [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([number]) => number);
+  const missing = expectedNumbers.filter((number) => !counts.has(number));
+  const unexpected = [...counts.keys()].filter((number) => !expectedSet.has(number));
+  return {
+    valid: duplicated.length === 0 && missing.length === 0 && unexpected.length === 0,
+    duplicated,
+    missing,
+    unexpected,
+  };
 }
 

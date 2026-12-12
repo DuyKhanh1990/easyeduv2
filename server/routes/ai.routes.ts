@@ -48,6 +48,7 @@ import {
 import {
   assignIELTSListeningQuestionNumbers,
   reconcileIELTSListeningTextSlots,
+  validateIELTSListeningQuestionInventory,
 } from "../lib/ielts-listening-slot-integrity";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
@@ -1493,23 +1494,14 @@ function normalizeIELTSImport(
   }
   if (selectedSkill === "listening") {
     if (sourceQuestionNumbers?.length) {
-      const expectedNumbers = new Set(sourceQuestionNumbers);
-      const assignedCounts = new Map<number, number>();
-      for (const questionNumber of assignedListeningQuestionNumbers) {
-        assignedCounts.set(questionNumber, (assignedCounts.get(questionNumber) ?? 0) + 1);
-      }
-      const duplicatedNumbers = [...assignedCounts.entries()]
-        .filter(([, count]) => count > 1)
-        .map(([questionNumber]) => questionNumber);
-      const unexpectedNumbers = [...assignedCounts.keys()]
-        .filter((questionNumber) => !expectedNumbers.has(questionNumber));
-      const missingNumbers = sourceQuestionNumbers.filter((questionNumber) =>
-        !assignedCounts.has(questionNumber),
+      const inventory = validateIELTSListeningQuestionInventory(
+        sourceQuestionNumbers,
+        assignedListeningQuestionNumbers,
       );
-      if (duplicatedNumbers.length || unexpectedNumbers.length || missingNumbers.length) {
+      if (!inventory.valid) {
         throw new Error(
-          `Cấu trúc Listening chưa khớp inventory PDF (trùng: ${duplicatedNumbers.join(", ") || "không"}; ` +
-          `ngoài dải: ${unexpectedNumbers.join(", ") || "không"}; thiếu: ${missingNumbers.join(", ") || "không"}); ` +
+          `Cấu trúc Listening chưa khớp inventory PDF (trùng: ${inventory.duplicated.join(", ") || "không"}; ` +
+          `ngoài dải: ${inventory.unexpected.join(", ") || "không"}; thiếu: ${inventory.missing.join(", ") || "không"}); ` +
           "không tạo bản xem trước.",
         );
       }
