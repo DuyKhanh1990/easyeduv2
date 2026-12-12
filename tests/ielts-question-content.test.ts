@@ -10,7 +10,7 @@ describe("IELTS question table rendering", () => {
         content: [
           "| Date | Event | Venue |",
           "| --- | --- | --- |",
-          "| Monday | The Magic Flute | {17} |",
+          "| Monday | The Magic Flute | {17}<br>Near shops |",
           "| Wednesday | {18} | Cinema 2 |",
         ].join("\n"),
         renderMarker: ({ questionNumber }) =>
@@ -25,6 +25,7 @@ describe("IELTS question table rendering", () => {
     expect(html).toContain("<th");
     expect(html).toContain("<td");
     expect(html).toContain("The Magic Flute");
+    expect(html).toContain("<br/>");
     expect(html).toContain('data-question-number="17"');
     expect(html).toContain('data-question-number="18"');
     expect(html.indexOf("The Magic Flute")).toBeLessThan(html.indexOf('data-question-number="17"'));

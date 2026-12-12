@@ -14,7 +14,7 @@ type IELTSQuestionContentProps = {
   className?: string;
 };
 
-const ANSWER_MARKER_PATTERN = /(\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi;
+const CONTENT_TOKEN_PATTERN = /(\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]|<br\s*\/?>)/gi;
 
 function defaultMarker(marker: IELTSContentMarker) {
   if (marker.kind === "select") {
@@ -39,8 +39,11 @@ export function IELTSQuestionContent({
 }: IELTSQuestionContentProps) {
   let markerIndex = 0;
   const renderInlineContent = (text: string, keyPrefix: string) => {
-    const pieces = text.split(ANSWER_MARKER_PATTERN);
+    const pieces = text.split(CONTENT_TOKEN_PATTERN);
     return pieces.map((piece, pieceIndex) => {
+      if (/^<br\s*\/?>$/i.test(piece)) {
+        return <br key={`${keyPrefix}-break-${pieceIndex}`} />;
+      }
       const match = piece.match(/^\{(\d+)\}$|^\[\[\s*select(?:\s*:\s*(\d+))?\s*\]\]$/i);
       if (!match) return <span key={`${keyPrefix}-text-${pieceIndex}`}>{piece}</span>;
 

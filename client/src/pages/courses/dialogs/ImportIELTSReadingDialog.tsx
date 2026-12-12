@@ -35,6 +35,7 @@ import {
   AnswerKeyTextInput,
   type IELTSAnswerChoice,
 } from "./IELTSAnswerKeyControls";
+import { IELTSListeningFullPreview } from "./IELTSListeningFullPreview";
 import { IELTSQuestionContent, type IELTSContentMarker } from "@/pages/courses/IELTSQuestionContent";
 
 if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
@@ -297,6 +298,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [analysisError, setAnalysisError] = useState<{ stage?: string; code?: string; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [warningConfirmationOpen, setWarningConfirmationOpen] = useState(false);
+  const [showFullExamPreview, setShowFullExamPreview] = useState(false);
+  const groupEditorRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingPreviewEditTargetRef = useRef<{ partNumber: number; groupIndex: number } | null>(null);
 
   const isBusy = isAnalyzing || isSaving;
   const currentPart = useMemo(
@@ -446,6 +450,27 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       ?? (groupImages[key] ? "upload_image" : group.sourcePage ? "pdf_page" : null);
   }
 
+  function getFullPreviewGroupImages(): Record<string, string> {
+    const images: Record<string, string> = {};
+    parts.forEach((part) => part.groups.forEach((group, groupIndex) => {
+      const key = getGroupImageKey(part.partNumber, groupIndex);
+      const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
+      const imageUrl = mode === "upload_image"
+        ? groupImagePreviewUrls[key]
+        : mode === "pdf_page" && group.sourcePage
+          ? renderedPdfPages[group.sourcePage]?.previewUrl
+          : undefined;
+      if (imageUrl) images[key] = imageUrl;
+    }));
+    return images;
+  }
+
+  function editPreviewGroup(partNumber: number, groupIndex: number) {
+    pendingPreviewEditTargetRef.current = { partNumber, groupIndex };
+    setActivePartNumber(partNumber);
+    setShowFullExamPreview(false);
+  }
+
   function chooseGroupVisualSource(partNumber: number, groupIndex: number, mode: VisualSourceMode) {
     const key = getGroupImageKey(partNumber, groupIndex);
     setVisualSourceModes((current) => ({ ...current, [key]: mode }));
@@ -533,6 +558,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (!open) return;
     clearPdfPagePreviews();
     setActivePartNumber(1);
+    setShowFullExamPreview(false);
     setSelectedSkill("");
     setFile(null);
     setGroupImages({});
@@ -546,6 +572,18 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setQuestionNumberingWarnings([]);
     setProviderUsed(null);
   }, [open]);
+
+  useEffect(() => {
+    const target = pendingPreviewEditTargetRef.current;
+    if (!target || showFullExamPreview || activePartNumber !== target.partNumber) return;
+
+    const frameId = window.requestAnimationFrame(() => {
+      groupEditorRefs.current[`${target.partNumber}-${target.groupIndex}`]
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      pendingPreviewEditTargetRef.current = null;
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activePartNumber, showFullExamPreview, parts]);
 
   useEffect(() => {
     const previews = Object.fromEntries(
@@ -566,6 +604,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
 
   function handleClose() {
     if (isBusy) return;
+    setShowFullExamPreview(false);
+    pendingPreviewEditTargetRef.current = null;
     setSelectedSkill("");
     setFile(null);
     setGroupImages({});
@@ -661,6 +701,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       return;
     }
     setFile(nextFile);
+    setShowFullExamPreview(false);
     setParts([]);
     setGroupImages({});
     setVisualSourceModes({});
@@ -1038,7 +1079,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             Import bài thi IELTS hoàn chỉnh
           </DialogTitle>
           <DialogDescription>
-            Chọn kỹ năng trước; AI sẽ phân tích file theo đúng kỹ năng đó. Hãy rà soát kết quả trước khi lưu.
+            {showFullExamPreview
+              ? "Bản xem trước hiển thị đề theo thứ tự người học sẽ đọc. Chọn Sửa nhóm để quay lại chỉnh nội dung."
+              : "Chọn kỹ năng trước; AI sẽ phân tích file theo đúng kỹ năng đó. Hãy rà soát kết quả trước khi lưu."}
           </DialogDescription>
 
           {parts.length > 0 && (
@@ -1053,51 +1096,80 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 </Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
                 <div className="ml-auto flex flex-wrap gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={!isDraft || isBusy}
-                  >
-                    Chọn file
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2"
-                    onClick={() => file && void analyzeFile(file)}
-                    disabled={!file || isBusy}
-                  >
-                    Phân tích lại
-                  </Button>
+                  {showFullExamPreview ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2"
+                      onClick={() => setShowFullExamPreview(false)}
+                    >
+                      Quay lại chỉnh sửa
+                    </Button>
+                  ) : (
+                    <>
+                      {selectedSkill === "listening" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2"
+                          onClick={() => setShowFullExamPreview(true)}
+                          disabled={isBusy}
+                        >
+                          <Eye className="mr-1.5 h-3.5 w-3.5" />
+                          Xem toàn đề
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={!isDraft || isBusy}
+                      >
+                        Chọn file
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2"
+                        onClick={() => file && void analyzeFile(file)}
+                        disabled={!file || isBusy}
+                      >
+                        Phân tích lại
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {parts.map((part) => {
-                  const count = part.groups.reduce(
-                    (total, group) => total + group.questions.reduce(
-                      (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+              {!showFullExamPreview && (
+                <div className="flex flex-wrap gap-1.5">
+                  {parts.map((part) => {
+                    const count = part.groups.reduce(
+                      (total, group) => total + group.questions.reduce(
+                        (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+                        0,
+                      ),
                       0,
-                    ),
-                    0,
-                  );
-                  return (
-                    <Button
-                      key={part.partNumber}
-                      type="button"
-                      variant={activePartNumber === part.partNumber ? "default" : "outline"}
-                      size="sm"
-                      className="h-7 px-2.5"
-                      onClick={() => setActivePartNumber(part.partNumber)}
-                    >
-                      Part {part.partNumber} · {sectionTypeLabel(part.sectionType)} · {count} câu
-                    </Button>
-                  );
-                })}
-              </div>
+                    );
+                    return (
+                      <Button
+                        key={part.partNumber}
+                        type="button"
+                        variant={activePartNumber === part.partNumber ? "default" : "outline"}
+                        size="sm"
+                        className="h-7 px-2.5"
+                        onClick={() => setActivePartNumber(part.partNumber)}
+                      >
+                        Part {part.partNumber} · {sectionTypeLabel(part.sectionType)} · {count} câu
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </DialogHeader>
@@ -1213,6 +1285,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </Button>
                   )}
                 </div>
+              ) : showFullExamPreview && selectedSkill === "listening" ? (
+                <IELTSListeningFullPreview
+                  fileName={file?.name ?? "IELTS Listening"}
+                  parts={parts}
+                  partAudioFiles={partAudioFiles}
+                  groupPreviewImages={getFullPreviewGroupImages()}
+                  onEditGroup={editPreviewGroup}
+                />
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col gap-4">
                   {currentPart && (
@@ -1372,7 +1452,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                           const groupImage = groupImages[groupImageKey];
                           const visualSourceMode = getGroupVisualSourceMode(currentPart.partNumber, groupIndex, group);
                           return (
-                          <div key={groupIndex} className="space-y-3 rounded-lg border bg-background p-3">
+                          <div
+                            key={groupIndex}
+                            ref={(element) => {
+                              groupEditorRefs.current[`${currentPart.partNumber}-${groupIndex}`] = element;
+                            }}
+                            className="space-y-3 rounded-lg border bg-background p-3"
+                          >
                             <div className="grid gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
                               <div className="space-y-1">
                                 <Label className="text-xs">Tiêu đề nhóm</Label>
