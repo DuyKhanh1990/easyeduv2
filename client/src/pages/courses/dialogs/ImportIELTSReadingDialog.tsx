@@ -7,6 +7,16 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -288,6 +298,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<{ stage?: string; code?: string; message: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [warningConfirmationOpen, setWarningConfirmationOpen] = useState(false);
 
   const isBusy = isAnalyzing || isSaving;
   const currentPart = useMemo(
@@ -826,7 +837,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     });
   }
 
-  async function saveImport() {
+  async function saveImport(confirmedWarnings = false) {
     if (!file || !parts.length || !isDraft) return;
     const incomplete = parts.some((part) =>
       (part.sectionType === "reading" && !part.passageText.trim()) ||
@@ -837,14 +848,6 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       toast({
         title: "Kiểm tra nội dung các phần IELTS.",
         description: "Reading cần bài đọc; mỗi phần cần ít nhất một nhóm câu hỏi.",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (blockingQuestionWarnings.length > 0) {
-      toast({
-        title: "Danh sách câu chưa khớp đề gốc",
-        description: blockingQuestionWarnings[0],
         variant: "destructive",
       });
       return;
@@ -871,6 +874,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         description: "Với mỗi nhóm cần hình, hãy chọn Trang PDF hoặc Upload hình riêng.",
         variant: "destructive",
       });
+      return;
+    }
+
+    if (displayWarnings.length > 0 && !confirmedWarnings) {
+      setWarningConfirmationOpen(true);
       return;
     }
 
@@ -1008,6 +1016,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}>
       <DialogContent className="ielts-import-dialog !fixed !inset-0 !left-0 !top-0 !h-[100dvh] !w-screen !max-w-none !translate-x-0 !translate-y-0 flex flex-col overflow-hidden rounded-none p-0">
         <input
@@ -1894,7 +1903,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             <Button
               type="button"
               onClick={() => void saveImport()}
-              disabled={!isDraft || isBusy || blockingQuestionWarnings.length > 0}
+              disabled={!isDraft || isBusy}
             >
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
@@ -1906,5 +1915,36 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <AlertDialog open={warningConfirmationOpen} onOpenChange={setWarningConfirmationOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Vẫn lưu đề với cảnh báo này?</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="max-h-56 space-y-2 overflow-y-auto text-left">
+              <p>Hãy rà soát các vấn đề dưới đây. Bạn vẫn có thể lưu nếu đã kiểm tra và đồng ý tiếp tục:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {displayWarnings.map((warning, index) => (
+                  <li key={`${index}-${warning}`}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isSaving}>Quay lại kiểm tra</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={isSaving}
+            onClick={(event) => {
+              event.preventDefault();
+              setWarningConfirmationOpen(false);
+              void saveImport(true);
+            }}
+          >
+            {isSaving ? "Đang lưu..." : "Vẫn lưu"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }
