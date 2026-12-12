@@ -45,6 +45,10 @@ import {
   extractIELTSListeningAnswerKey,
   type IELTSListeningAnswerKey,
 } from "../lib/ielts-listening-answer-key";
+import {
+  assignIELTSListeningQuestionNumbers,
+  reconcileIELTSListeningTextSlots,
+} from "../lib/ielts-listening-slot-integrity";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -593,6 +597,8 @@ function normalizeIELTSImport(
       : null;
   const questionNumberingWarnings: string[] = [];
   const seen = new Set<number>();
+  const seenListeningQuestionNumbers = new Set<number>();
+  const assignedListeningQuestionNumbers: number[] = [];
   let questionCount = 0;
   let unansweredCount = 0;
   const appliedListeningAnswerNumbers = new Set<number>();
@@ -629,9 +635,34 @@ function normalizeIELTSImport(
       const groupTitle = typeof rawGroup?.title === "string" ? rawGroup.title.trim() : "";
       const rangeMatch = `${groupTitle}\n${questionRangeTitle ?? ""}`
         .match(/(?:questions?|câu)\s*(\d+)(?:\s*[–—-]\s*(\d+)|\s+and\s+(\d+))?/i);
-      const rangeTitle = rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
-      const answerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
-      const answerSlotEnd = rangeMatch ? Number(rangeMatch[2] ?? rangeMatch[3] ?? rangeMatch[1]) : null;
+      const rawAnswerSlotStart = rangeMatch ? Number(rangeMatch[1]) : null;
+      const rawAnswerSlotEnd = rangeMatch
+        ? Number(rangeMatch[2] ?? rangeMatch[3] ?? rangeMatch[1])
+        : null;
+      const matchingListeningClassification = sectionType === "listening" &&
+        rawAnswerSlotStart !== null &&
+        rawAnswerSlotEnd !== null
+        ? listeningClassifications.find((item) =>
+            item.partNumber === partNumber &&
+            (
+              item.start === rawAnswerSlotStart ||
+              (item.start <= rawAnswerSlotStart && item.end >= rawAnswerSlotEnd)
+            ),
+          ) ?? null
+        : null;
+      const sourceRangeOverrun = matchingListeningClassification &&
+        rawAnswerSlotStart === matchingListeningClassification.start &&
+        rawAnswerSlotEnd !== null &&
+        rawAnswerSlotEnd > matchingListeningClassification.end;
+      const answerSlotStart = sourceRangeOverrun
+        ? matchingListeningClassification!.start
+        : rawAnswerSlotStart;
+      const answerSlotEnd = sourceRangeOverrun
+        ? matchingListeningClassification!.end
+        : rawAnswerSlotEnd;
+      const rangeTitle = sourceRangeOverrun
+        ? `Questions ${answerSlotStart}–${answerSlotEnd}`
+        : rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const sourceClassification = sectionType === "reading" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
@@ -642,10 +673,13 @@ function normalizeIELTSImport(
       const listeningClassification = sectionType === "listening" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
-        ? listeningClassifications.find((item) =>
-            item.start <= answerSlotStart && item.end >= answerSlotEnd,
-          ) ?? null
+        ? matchingListeningClassification
         : null;
+      if (sourceRangeOverrun) {
+        warnings.push(
+          `AI gán ${rangeMatch?.[0] ?? "dải câu"} vượt quá phạm vi PDF; đã dùng dải Questions ${answerSlotStart}–${answerSlotEnd} theo PDF.`,
+        );
+      }
       if (
         sourceClassification?.answerBoxRange &&
         (sourceClassification.answerBoxRange.start !== answerSlotStart ||
@@ -684,6 +718,28 @@ function normalizeIELTSImport(
           rawQuestions = repair.questions;
           warnings.push(
             `Đã đối chiếu Questions ${answerSlotStart}–${answerSlotEnd} với nội dung và số ô trong PDF; hãy kiểm tra lại.`,
+          );
+        }
+      }
+      if (
+        sectionType === "listening" &&
+        listeningClassification?.answerFormat.responseType === "text_entry" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const reconciliation = reconcileIELTSListeningTextSlots(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+        );
+        if (!reconciliation.safe) {
+          throw new Error(
+            `Cấu trúc Listening Questions ${answerSlotStart}–${answerSlotEnd} có số ô không khớp PDF và không thể sửa an toàn; không tạo bản xem trước để tránh thêm, thiếu hoặc trùng câu.`,
+          );
+        }
+        if (reconciliation.repaired) {
+          rawQuestions = reconciliation.questions;
+          warnings.push(
+            `Đã loại ô Listening nằm ngoài dải Questions ${answerSlotStart}–${answerSlotEnd} theo PDF; hãy rà soát bảng trước khi lưu.`,
           );
         }
       }
@@ -1214,6 +1270,11 @@ function normalizeIELTSImport(
       if (answerSlotStart !== null && answerSlotEnd !== null) {
         const expectedSlotCount = answerSlotEnd - answerSlotStart + 1;
         if (answerSlotCount !== expectedSlotCount) {
+          if (sectionType === "listening") {
+            throw new Error(
+              `Cấu trúc Listening Questions ${answerSlotStart}–${answerSlotEnd} vẫn lệch số ô sau khi đối chiếu PDF; không tạo bản xem trước.`,
+            );
+          }
           warnings.push(
             `Nhóm ${rangeTitle} ở Part ${partNumber} có ${answerSlotCount} ô trả lời, nhưng phạm vi yêu cầu ${expectedSlotCount}; cần kiểm tra trước khi lưu.`,
           );
@@ -1313,6 +1374,32 @@ function normalizeIELTSImport(
         warnings.push(warning);
         questionNumberingWarnings.push(warning);
       }
+      if (
+        sectionType === "listening" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const canonicalSlots = assignIELTSListeningQuestionNumbers(
+          questions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          getIELTSAnswerSlotCount,
+        );
+        if (!canonicalSlots.safe) {
+          throw new Error(
+            `Cấu trúc Listening Questions ${answerSlotStart}–${answerSlotEnd} không có đúng số ô theo PDF; không tạo bản xem trước để tránh thêm, thiếu hoặc trùng câu.`,
+          );
+        }
+        questions = canonicalSlots.questions;
+        for (const questionNumber of canonicalSlots.numbers) {
+          if (seenListeningQuestionNumbers.has(questionNumber)) {
+            throw new Error(
+              `Cấu trúc Listening bị trùng câu ${questionNumber} giữa các nhóm; không tạo bản xem trước.`,
+            );
+          }
+          seenListeningQuestionNumbers.add(questionNumber);
+          assignedListeningQuestionNumbers.push(questionNumber);
+        }
+      }
 
       if (sectionType === "listening" && listeningAnswerKey?.answers.size) {
         questions = applyIELTSListeningAnswerKey(
@@ -1354,7 +1441,9 @@ function normalizeIELTSImport(
 
       questionCount += answerSlotCount;
       return [{
-        title: typeof rawGroup.title === "string" && rawGroup.title.trim() && rawGroup.title.trim().toLowerCase() !== "câu hỏi"
+        title: sourceRangeOverrun
+          ? rangeTitle.slice(0, 255)
+          : typeof rawGroup.title === "string" && rawGroup.title.trim() && rawGroup.title.trim().toLowerCase() !== "câu hỏi"
           ? rawGroup.title.trim().slice(0, 255)
           : questionRangeTitle
             ? questionRangeTitle.slice(0, 255)
@@ -1393,11 +1482,38 @@ function normalizeIELTSImport(
     throw new Error("Đề có hơn 100 câu hỏi; vui lòng chia nhỏ file để nhập.");
   }
   if (sourceQuestionNumbers && questionCount !== sourceQuestionNumbers.length) {
+    if (selectedSkill === "listening") {
+      throw new Error(
+        `Cấu trúc Listening có ${questionCount} ô nhưng PDF có ${sourceQuestionNumbers.length} câu; không tạo bản xem trước để tránh thêm hoặc thiếu câu.`,
+      );
+    }
     warnings.push(
       `PDF có ${sourceQuestionNumbers.length} số câu trong các dải in trên đề, nhưng AI tạo ${questionCount} ô trả lời; cần đối chiếu trước khi lưu.`,
     );
   }
   if (selectedSkill === "listening") {
+    if (sourceQuestionNumbers?.length) {
+      const expectedNumbers = new Set(sourceQuestionNumbers);
+      const assignedCounts = new Map<number, number>();
+      for (const questionNumber of assignedListeningQuestionNumbers) {
+        assignedCounts.set(questionNumber, (assignedCounts.get(questionNumber) ?? 0) + 1);
+      }
+      const duplicatedNumbers = [...assignedCounts.entries()]
+        .filter(([, count]) => count > 1)
+        .map(([questionNumber]) => questionNumber);
+      const unexpectedNumbers = [...assignedCounts.keys()]
+        .filter((questionNumber) => !expectedNumbers.has(questionNumber));
+      const missingNumbers = sourceQuestionNumbers.filter((questionNumber) =>
+        !assignedCounts.has(questionNumber),
+      );
+      if (duplicatedNumbers.length || unexpectedNumbers.length || missingNumbers.length) {
+        throw new Error(
+          `Cấu trúc Listening chưa khớp inventory PDF (trùng: ${duplicatedNumbers.join(", ") || "không"}; ` +
+          `ngoài dải: ${unexpectedNumbers.join(", ") || "không"}; thiếu: ${missingNumbers.join(", ") || "không"}); ` +
+          "không tạo bản xem trước.",
+        );
+      }
+    }
     if (listeningAnswerKey && sourceQuestionNumbers?.length) {
       const detectedAnswerCount = listeningAnswerKey.answers.size;
       if (detectedAnswerCount < sourceQuestionNumbers.length) {
@@ -1681,7 +1797,10 @@ Số đáp án lựa chọn trong choiceBank/options không phải số câu h�
   if (skill === "listening") {
     const inventoryInstructions = sourceQuestionNumbers
       ? `\n\nDANH SÁCH SỐ CÂU LISTENING TRÍCH TỪ CÁC DẢI IN TRÊN PDF: ${sourceQuestionNumbers.join(", ")}.
-Không tự thêm, xóa hoặc đổi số. Câu Choose TWO/THREE phải khai báo toàn bộ số ô trong questionNumbers và answerSlotNumbers.`
+Đây là inventory duy nhất cho toàn bài: mỗi số phải xuất hiện đúng một lần, không thêm, không bỏ, không lặp số giữa các nhóm.
+Tuân thủ đúng từng dải Part/Questions được liệt kê bên dưới; nhóm Questions A–B phải có chính xác B-A+1 ô. Không lấy số ô từ số dòng, cột, ví dụ, nhãn bảng hoặc hàng số câu in lặp lại dưới bảng.
+Với fill_blank/dropdown, questionNumbers, options[].id và placeholder {N} phải cùng khớp các số trong dải, theo đúng thứ tự. Câu Choose TWO/THREE phải khai báo đúng toàn bộ số ô của dải trong questionNumbers và answerSlotNumbers.
+Nếu nội dung nhìn thấy không khớp dải số, không tự thêm/bớt để bù; ghi cảnh báo và giữ cấu trúc đọc được.`
       : `\n\nKhông trích được inventory số câu tin cậy; bám đúng số và dải câu in trên PDF, ghi cảnh báo nếu không rõ.`;
     const classificationInstructions = listeningClassifications.length
       ? `\n\nPHÂN LOẠI THEO CHỈ DẪN IN TRÊN PDF (nguồn ưu tiên hơn suy đoán của AI):\n${listeningClassifications
