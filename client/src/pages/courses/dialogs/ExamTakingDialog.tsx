@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { isExclusiveChoiceSlotCorrect } from "@shared/exclusive-choice-scoring";
 import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
+import { IELTSQuestionContent } from "@/pages/courses/IELTSQuestionContent";
 import type { Exam, ExamSection, ExamQuestionGroup, Question, ExamSubmission } from "@shared/schema";
 
 type SectionQuestionRow = {
@@ -621,10 +622,7 @@ function renderFillBlankInteractive(
   questionNumbers: number[] = [],
   reusePolicy: "allow" | "unique" | "not_applicable" | "unknown" = "unknown",
 ) {
-  const parts = content.split(/(\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
-  const isBlankToken = (part: string) =>
-    /^\{\d+\}$/.test(part) || /^\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]$/i.test(part);
-  const inputs = parts.filter(isBlankToken);
+  const inputCount = [...content.matchAll(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi)].length;
   const sortedBlankOptions = Array.isArray(blankOptions)
     ? [...blankOptions]
         .filter((blank: any) => blank && typeof blank === "object")
@@ -633,98 +631,96 @@ function renderFillBlankInteractive(
   const optionIds = sortedBlankOptions.map((blank: any) => String(blank.id));
   const blankIndexById = new Map(optionIds.map((id, index) => [id, index]));
   const values = value ? value.split("|||") : [];
-  let nextBlankIndex = 0;
 
   return (
-    <span className="leading-loose">
-      {parts.map((part, i) => {
-        if (isBlankToken(part)) {
-          const tokenIndex = nextBlankIndex++;
-          const explicitNumber = part.match(/^\{(\d+)\}$/)?.[1]
-            ?? part.match(/^\[\[\s*select\s*:\s*(\d+)\s*\]\]$/i)?.[1];
-          const explicitIndex = explicitNumber ? blankIndexById.get(explicitNumber) : undefined;
-          const blankIdx = explicitIndex ?? tokenIndex;
-          const questionNumber = questionNumbers[blankIdx] ??
-            (Number(explicitNumber || optionIds[blankIdx]) || blankIdx + 1);
-          const blankVal = values[blankIdx] || "";
-          const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
-          const choices = Array.isArray(sortedBlankOptions[blankIdx]?.choices)
-            ? sortedBlankOptions[blankIdx].choices
-            : [];
-          return (
-            <span key={i} className="mx-1 inline-flex items-center align-middle">
-              {questionNumbers.length > 1 && (
-                <span className="mr-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
-                  {questionNumber}
-                </span>
-              )}
-              {choices.length > 0 ? (
-                <select
-                  value={blankVal}
-                  aria-label={`Câu ${questionNumber}`}
-                  title={choices.find((choice: any) => String(choice.id) === blankVal)?.text ?? ""}
-                  onChange={e => {
-                    const newVals = [...values];
-                    newVals[blankIdx] = e.target.value;
-                    while (newVals.length < inputs.length) newVals.push("");
-                    onChange(newVals.join("|||"));
-                  }}
-                  disabled={result !== null}
-                  data-question-number={questionNumber}
-                  className={cn(
-                    "inline-block min-w-[100px] max-w-[220px] border-b-2 px-2 py-1 text-sm rounded-sm focus:outline-none",
-                    result === null
-                      ? "border-primary/60 bg-primary/5 focus:border-primary"
-                      : result
-                        ? "border-green-500 bg-green-50 text-green-700 font-medium"
-                        : "border-red-400 bg-red-50 text-red-700"
-                  )}
-                  data-testid={`fill-blank-select-${blankIdx}`}
-                >
-                  <option value="">Chọn đáp án</option>
-                  {choices.map((choice: any) => {
-                    const choiceId = String(choice.id);
-                    const alreadyUsed = reusePolicy === "unique" &&
-                      values.some((selectedValue, selectedIndex) =>
-                        selectedIndex !== blankIdx && String(selectedValue ?? "") === choiceId,
-                      );
-                    return (
+    <IELTSQuestionContent
+      content={content}
+      className="leading-loose"
+      renderMarker={(marker) => {
+        const explicitNumber = marker.token.match(/^\{(\d+)\}$/)?.[1]
+          ?? marker.token.match(/^\[\[\s*select\s*:\s*(\d+)\s*\]\]$/i)?.[1];
+        const explicitIndex = explicitNumber ? blankIndexById.get(explicitNumber) : undefined;
+        const blankIdx = explicitIndex ?? marker.index;
+        const questionNumber = questionNumbers[blankIdx] ??
+          (Number(explicitNumber || optionIds[blankIdx]) || blankIdx + 1);
+        const blankVal = values[blankIdx] || "";
+        const result = blankCorrectness != null ? blankCorrectness[blankIdx] : null;
+        const choices = Array.isArray(sortedBlankOptions[blankIdx]?.choices)
+          ? sortedBlankOptions[blankIdx].choices
+          : [];
+
+        return (
+          <span className="mx-1 inline-flex items-center align-middle">
+            {questionNumbers.length > 1 && (
+              <span className="mr-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                {questionNumber}
+              </span>
+            )}
+            {choices.length > 0 ? (
+              <select
+                value={blankVal}
+                aria-label={`Câu ${questionNumber}`}
+                title={choices.find((choice: any) => String(choice.id) === blankVal)?.text ?? ""}
+                onChange={e => {
+                  const newVals = [...values];
+                  newVals[blankIdx] = e.target.value;
+                  while (newVals.length < inputCount) newVals.push("");
+                  onChange(newVals.join("|||"));
+                }}
+                disabled={result !== null}
+                data-question-number={questionNumber}
+                className={cn(
+                  "inline-block min-w-[100px] max-w-[220px] border-b-2 px-2 py-1 text-sm rounded-sm focus:outline-none",
+                  result === null
+                    ? "border-primary/60 bg-primary/5 focus:border-primary"
+                    : result
+                      ? "border-green-500 bg-green-50 text-green-700 font-medium"
+                      : "border-red-400 bg-red-50 text-red-700"
+                )}
+                data-testid={`fill-blank-select-${blankIdx}`}
+              >
+                <option value="">Chọn đáp án</option>
+                {choices.map((choice: any) => {
+                  const choiceId = String(choice.id);
+                  const alreadyUsed = reusePolicy === "unique" &&
+                    values.some((selectedValue, selectedIndex) =>
+                      selectedIndex !== blankIdx && String(selectedValue ?? "") === choiceId,
+                    );
+                  return (
                     <option key={choiceId} value={choiceId} disabled={alreadyUsed}>
                       {choice.id}
                     </option>
-                    );
-                  })}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={blankVal}
-                  aria-label={`Câu ${questionNumber}`}
-                  onChange={e => {
-                    const newVals = [...values];
-                    newVals[blankIdx] = e.target.value;
-                    while (newVals.length < inputs.length) newVals.push("");
-                    onChange(newVals.join("|||"));
-                  }}
-                  disabled={result !== null}
-                  data-question-number={questionNumber}
-                  className={cn(
-                    "inline-block min-w-[80px] max-w-[180px] border-b-2 px-2 py-0.5 text-sm rounded-sm focus:outline-none",
-                    result === null
-                      ? "border-primary/60 bg-primary/5 focus:border-primary"
-                      : result
-                        ? "border-green-500 bg-green-50 text-green-700 font-medium"
-                        : "border-red-400 bg-red-50 text-red-700 line-through"
-                  )}
-                  data-testid={`fill-blank-input-${blankIdx}`}
-                />
-              )}
-            </span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </span>
+                  );
+                })}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={blankVal}
+                aria-label={`Câu ${questionNumber}`}
+                onChange={e => {
+                  const newVals = [...values];
+                  newVals[blankIdx] = e.target.value;
+                  while (newVals.length < inputCount) newVals.push("");
+                  onChange(newVals.join("|||"));
+                }}
+                disabled={result !== null}
+                data-question-number={questionNumber}
+                className={cn(
+                  "inline-block min-w-[80px] max-w-[180px] border-b-2 px-2 py-0.5 text-sm rounded-sm focus:outline-none",
+                  result === null
+                    ? "border-primary/60 bg-primary/5 focus:border-primary"
+                    : result
+                      ? "border-green-500 bg-green-50 text-green-700 font-medium"
+                      : "border-red-400 bg-red-50 text-red-700 line-through"
+                )}
+                data-testid={`fill-blank-input-${blankIdx}`}
+              />
+            )}
+          </span>
+        );
+      }}
+    />
   );
 }
 

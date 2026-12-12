@@ -177,7 +177,7 @@
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
 - [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công, chuyển quỹ hai phía đồng bộ và bản in chứng từ đơn sắc.
 - [IELTS Reading import mapping](ielts-reading-import-mapping.md) — require explicit Reading/Listening/Writing/Speaking selection before upload; validate numbered Reading slots.
-- [IELTS Listening import mapping](ielts-listening-import-mapping.md) — classify Listening separately; check Part and slot coverage, answer keys, banks, and multi-select groups.
+- [IELTS Listening import mapping](ielts-listening-import-mapping.md) — validate Listening Parts and slots; preserve table cells separately from the three answer mechanics.
 - [PDF.js worker in Vite](pdfjs-vite-worker.md) — the Replit Vite preview may fail PDF.js dynamic fake-worker loading; bundle with `?worker` and set `workerPort`.
 - [Vietnamese phone imports](vietnam-phone-import-normalization.md) — preserve `0`, convert valid `+84`, and prefix assumed domestic 9-digit numbers without altering other country codes.
 - [SePay provider isolation](sepay-provider-isolation.md) — SePay is an independent payment provider; keep its account connection and webhook flow separate from BIDV.

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   getIELTSQuestionAnswerSlotCount,
   inferIELTSAnswerFormat,
+  isIELTSMarkdownTable,
   ieltsAnswerFormatSchema,
+  parseIELTSQuestionContent,
   type IELTSAnswerFormat,
 } from "../shared/ielts-import";
 
@@ -127,5 +129,57 @@ describe("IELTS canonical answer format", () => {
       choiceSource: "shared_bank",
       control: "dropdown",
     });
+  });
+
+  it("keeps table rows and answer markers structured without changing answer semantics", () => {
+    const content = [
+      "Complete the table below.",
+      "",
+      "| Day | Event | Venue |",
+      "| --- | :---: | ---: |",
+      "| Monday | The Magic Flute | {17} |",
+      "| Wednesday | {18} | Cinema 2 |",
+    ].join("\n");
+
+    expect(isIELTSMarkdownTable(content)).toBe(true);
+    expect(parseIELTSQuestionContent(content)).toEqual([
+      { type: "text", content: "Complete the table below." },
+      {
+        type: "table",
+        headers: ["Day", "Event", "Venue"],
+        alignments: ["left", "center", "right"],
+        rows: [
+          ["Monday", "The Magic Flute", "{17}"],
+          ["Wednesday", "{18}", "Cinema 2"],
+        ],
+      },
+    ]);
+    expect(inferIELTSAnswerFormat({
+      type: "fill_blank",
+      content,
+      options: [{ id: "17" }, { id: "18" }],
+      questionNumbers: [17, 18],
+    })).toMatchObject({
+      responseType: "text_entry",
+      control: "text",
+      layout: "table",
+    });
+    expect(getIELTSQuestionAnswerSlotCount({
+      type: "fill_blank",
+      content,
+      options: [{ id: "17" }, { id: "18" }],
+      questionNumbers: [17, 18],
+      answerFormat: {
+        responseType: "text_entry",
+        choiceSource: "none",
+        control: "text",
+        layout: "table",
+        reusePolicy: "not_applicable",
+      },
+    })).toBe(2);
+  });
+
+  it("does not treat ordinary pipe characters as a table without a separator row", () => {
+    expect(isIELTSMarkdownTable("Choose A | B or C for the answer.")).toBe(false);
   });
 });

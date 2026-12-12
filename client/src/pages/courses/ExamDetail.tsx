@@ -62,6 +62,7 @@ import { MatchingDialog, type MatchingData } from "./dialogs/MatchingDialog";
 import { EssayDialog, type EssayData } from "./dialogs/EssayDialog";
 import { ImportQuestionsDialog } from "./dialogs/ImportQuestionsDialog";
 import { ImportIELTSReadingDialog } from "./dialogs/ImportIELTSReadingDialog";
+import { IELTSQuestionContent } from "./IELTSQuestionContent";
 import { PickFromBankDialog } from "./dialogs/PickFromBankDialog";
 import { AIGenerateQuestionsDialog, type GeneratedQuestion } from "./dialogs/AIGenerateQuestionsDialog";
 
@@ -119,31 +120,21 @@ const TYPE_BADGE_COLOR: Record<string, string> = {
 };
 
 function renderFillBlankContent(content: string, isDropdown = false) {
-  const parts = content.split(/(\{\d+\})/g);
   return (
-    <span>
-      {parts.map((part, i) => {
-        const slotNumber = part.match(/^\{(\d+)\}$/)?.[1];
-        if (slotNumber && isDropdown) {
-          return (
-            <span key={i} className="mx-1 inline-flex items-center rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
-              Câu {slotNumber} ▾
-            </span>
-          );
-        }
-        if (slotNumber) {
-          return (
-            <span
-              key={i}
-              className="inline-block min-w-[60px] border-b-2 border-foreground/40 mx-1 text-center text-muted-foreground text-xs align-bottom pb-0.5"
-            >
-              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-            </span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </span>
+    <IELTSQuestionContent
+      content={content}
+      renderMarker={({ kind, questionNumber }) =>
+        isDropdown || kind === "select" ? (
+          <span className="mx-1 inline-flex items-center rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+            {questionNumber ? `Câu ${questionNumber} ` : ""}▾
+          </span>
+        ) : (
+          <span className="mx-1 inline-block min-w-[60px] border-b-2 border-foreground/40 pb-0.5 text-center text-xs text-muted-foreground align-bottom">
+            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+          </span>
+        )
+      }
+    />
   );
 }
 

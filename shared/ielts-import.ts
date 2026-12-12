@@ -9,7 +9,7 @@ export const IELTS_ANSWER_FORMAT_VALUES = {
   responseType: ["single_select", "multi_select", "text_entry", "matching", "unknown"],
   choiceSource: ["per_question", "shared_bank", "none", "unknown"],
   control: ["radio", "dropdown", "checkboxes", "text", "matching_pairs", "unknown"],
-  layout: ["inline", "separate_items", "diagram", "unknown"],
+  layout: ["inline", "separate_items", "table", "diagram", "unknown"],
   reusePolicy: ["allow", "unique", "not_applicable", "unknown"],
 } as const;
 
@@ -31,6 +31,98 @@ export type IELTSQuestionSlotShape = {
   answerFormat?: IELTSAnswerFormat | null;
 };
 
+export type IELTSQuestionContentBlock =
+  | { type: "text"; content: string }
+  | {
+      type: "table";
+      headers: string[];
+      rows: string[][];
+      alignments: Array<"left" | "center" | "right">;
+    };
+
+function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim();
+  const source = trimmed.startsWith("|") ? trimmed.slice(1) : trimmed;
+  const withoutTrailingPipe = source.endsWith("|") ? source.slice(0, -1) : source;
+  const cells: string[] = [];
+  let cell = "";
+
+  for (let index = 0; index < withoutTrailingPipe.length; index += 1) {
+    const character = withoutTrailingPipe[index];
+    if (
+      character === "\\" &&
+      index + 1 < withoutTrailingPipe.length &&
+      (withoutTrailingPipe[index + 1] === "|" || withoutTrailingPipe[index + 1] === "\\")
+    ) {
+      cell += withoutTrailingPipe[index + 1];
+      index += 1;
+    } else if (character === "|") {
+      cells.push(cell.trim());
+      cell = "";
+    } else {
+      cell += character;
+    }
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  return line.includes("|") && splitMarkdownTableRow(line).length > 1;
+}
+
+function parseMarkdownTableAlignment(line: string): Array<"left" | "center" | "right"> | null {
+  const cells = splitMarkdownTableRow(line);
+  if (!cells.length || !cells.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
+  return cells.map((cell) => {
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    return left && right ? "center" : right ? "right" : "left";
+  });
+}
+
+export function parseIELTSQuestionContent(content: string): IELTSQuestionContentBlock[] {
+  const lines = content.split(/\r?\n/);
+  const blocks: IELTSQuestionContentBlock[] = [];
+  let textLines: string[] = [];
+  const flushText = () => {
+    const text = textLines.join("\n").trim();
+    if (text) blocks.push({ type: "text", content: text });
+    textLines = [];
+  };
+
+  for (let index = 0; index < lines.length;) {
+    const alignments = index + 2 < lines.length
+      ? parseMarkdownTableAlignment(lines[index + 1])
+      : null;
+    if (
+      alignments &&
+      isMarkdownTableRow(lines[index]) &&
+      isMarkdownTableRow(lines[index + 2])
+    ) {
+      flushText();
+      const headers = splitMarkdownTableRow(lines[index]);
+      const rows: string[][] = [];
+      index += 2;
+      while (index < lines.length && isMarkdownTableRow(lines[index])) {
+        rows.push(splitMarkdownTableRow(lines[index]));
+        index += 1;
+      }
+      blocks.push({ type: "table", headers, rows, alignments });
+      continue;
+    }
+    textLines.push(lines[index]);
+    index += 1;
+  }
+
+  flushText();
+  return blocks;
+}
+
+export function isIELTSMarkdownTable(content: string): boolean {
+  return parseIELTSQuestionContent(content).some((block) => block.type === "table");
+}
+
 export function getIELTSQuestionAnswerSlotCount(question: IELTSQuestionSlotShape): number {
   const options = Array.isArray(question.options) ? question.options : [];
   const questionNumbers = Array.isArray(question.questionNumbers)
@@ -48,7 +140,11 @@ export function getIELTSQuestionAnswerSlotCount(question: IELTSQuestionSlotShape
   if (question.answerFormat) {
     switch (question.answerFormat.responseType) {
       case "single_select":
-        if (question.answerFormat.layout === "inline" || question.type === "dropdown") {
+        if (
+          question.answerFormat.layout === "inline" ||
+          question.answerFormat.layout === "table" ||
+          question.type === "dropdown"
+        ) {
           const inlineAnswerSlots = question.type === "dropdown" ? options.length : 0;
           return Math.max(inlineAnswerSlots, selectMarkerCount, questionNumbers.length, 0);
         }
@@ -90,12 +186,15 @@ export function inferIELTSAnswerFormat(
 ): IELTSAnswerFormat {
   if (question.answerFormat) return question.answerFormat;
   const type = String(question.type ?? "");
+  const isTable = isIELTSMarkdownTable(String(question.content ?? ""));
   if (type === "single_choice") {
     return {
       responseType: "single_select",
       choiceSource: hasSharedBank ? "shared_bank" : "per_question",
       control: question.displayMode === "dropdown" || hasSharedBank ? "dropdown" : "radio",
-      layout: /\[\[\s*select/i.test(String(question.content ?? "")) ? "inline" : "separate_items",
+      layout: isTable
+        ? "table"
+        : /\[\[\s*select/i.test(String(question.content ?? "")) ? "inline" : "separate_items",
       reusePolicy: question.exclusiveChoiceSetId ? "unique" : hasSharedBank ? "unknown" : "not_applicable",
     };
   }
@@ -113,7 +212,7 @@ export function inferIELTSAnswerFormat(
       responseType: "single_select",
       choiceSource: hasSharedBank ? "shared_bank" : "per_question",
       control: "dropdown",
-      layout: "inline",
+      layout: isTable ? "table" : "inline",
       reusePolicy: "unknown",
     };
   }
@@ -122,7 +221,7 @@ export function inferIELTSAnswerFormat(
       responseType: "text_entry",
       choiceSource: "none",
       control: "text",
-      layout: "inline",
+      layout: isTable ? "table" : "inline",
       reusePolicy: "not_applicable",
     };
   }
@@ -131,7 +230,7 @@ export function inferIELTSAnswerFormat(
       responseType: "single_select",
       choiceSource: hasSharedBank ? "shared_bank" : "unknown",
       control: "dropdown",
-      layout: "separate_items",
+      layout: isTable ? "table" : "separate_items",
       reusePolicy: "unknown",
     };
   }

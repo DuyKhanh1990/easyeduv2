@@ -12,6 +12,7 @@ import {
   getIELTSQuestionAnswerSlotCount,
   inferIELTSAnswerFormat,
   isIELTSAnswerFormatCompatible,
+  isIELTSMarkdownTable,
   ieltsAnswerFormatSchema,
   isIELTSImportSkill,
   type IELTSAnswerFormat,
@@ -1097,6 +1098,7 @@ function normalizeIELTSImport(
       const hasAuthoritativeAnswerFormat = Boolean(
         sourceAnswerFormat && sourceAnswerFormat.responseType !== "unknown",
       );
+      const hasTableLayout = questions.some((question) => isIELTSMarkdownTable(question.content));
       const aiGroupAnswerFormat = ieltsAnswerFormatSchema.safeParse(rawGroup?.answerFormat);
       const hasValidAIGroupAnswerFormat = aiGroupAnswerFormat.success &&
         questions.every((question) =>
@@ -1106,11 +1108,22 @@ function normalizeIELTSImport(
             choiceBank.length > 0,
           ),
         );
-      const groupAnswerFormat = hasAuthoritativeAnswerFormat
+      const baseGroupAnswerFormat = hasAuthoritativeAnswerFormat
         ? sourceAnswerFormat!
         : hasValidAIGroupAnswerFormat
           ? aiGroupAnswerFormat.data
           : inferIELTSAnswerFormat(questions[0], choiceBank.length > 0);
+      const groupAnswerFormat = hasTableLayout
+        ? { ...baseGroupAnswerFormat, layout: "table" as const }
+        : baseGroupAnswerFormat;
+      const aiDeclaredTableLayout =
+        (aiGroupAnswerFormat.success && aiGroupAnswerFormat.data.layout === "table") ||
+        questions.some((question) => question.answerFormat?.layout === "table");
+      if (aiDeclaredTableLayout && !hasTableLayout) {
+        warnings.push(
+          `AI đánh dấu bố cục bảng cho ${rangeTitle || `một nhóm ở Part ${partNumber}`} nhưng chưa giữ được cấu trúc hàng/cột; hãy kiểm tra nội dung trước khi lưu.`,
+        );
+      }
       const needsAnswerFormatReview = (
         sectionType === "reading" &&
         (!sourceClassification ||
@@ -1126,9 +1139,8 @@ function normalizeIELTSImport(
         const warning = `Chưa xác minh chắc loại trả lời của ${rangeTitle || `một nhóm ở Part ${partNumber}`}; hãy so với hướng dẫn in trên PDF.`;
         warnings.push(warning);
       }
-      questions = questions.map((question) => ({
-        ...question,
-        answerFormat: hasAuthoritativeAnswerFormat
+      questions = questions.map((question) => {
+        const questionAnswerFormat = hasAuthoritativeAnswerFormat
           ? groupAnswerFormat
           : hasValidAIGroupAnswerFormat
             ? aiGroupAnswerFormat.data
@@ -1139,16 +1151,22 @@ function normalizeIELTSImport(
                   choiceBank.length > 0,
                 )
               ? question.answerFormat
-              : inferIELTSAnswerFormat(question, choiceBank.length > 0),
-        ...(needsAnswerFormatReview
-          ? {
-              reviewNotes: [
-                ...question.reviewNotes,
-                "Định dạng được AI đề xuất; cần đối chiếu với chỉ dẫn in trên PDF.",
-              ],
-            }
-          : {}),
-      }));
+              : inferIELTSAnswerFormat(question, choiceBank.length > 0);
+        return {
+          ...question,
+          answerFormat: hasTableLayout
+            ? { ...questionAnswerFormat, layout: "table" as const }
+            : questionAnswerFormat,
+          ...(needsAnswerFormatReview
+            ? {
+                reviewNotes: [
+                  ...question.reviewNotes,
+                  "Định dạng được AI đề xuất; cần đối chiếu với chỉ dẫn in trên PDF.",
+                ],
+              }
+            : {}),
+        };
+      });
       if (
         groupAnswerFormat.responseType === "single_select" &&
         groupAnswerFormat.choiceSource === "shared_bank"
@@ -1443,6 +1461,7 @@ Người dùng đã chọn kỹ năng trong giao diện. Chỉ phân tích kỹ 
 - Chép nguyên văn tuyệt đối: passageTitle, passageText, group.title, group.instructions và question.content chỉ lấy từ chữ thực sự xuất hiện trong PDF; giữ nguyên từ ngữ, dấu câu, viết hoa và cách diễn đạt. Không viết lại, không tự thêm tiêu đề, chỉ dẫn, thời lượng, số từ hoặc câu mẫu IELTS quen thuộc. Nếu tài liệu không ghi thì để null/chuỗi rỗng.
 - Giữ ranh giới từng Task theo nhãn Task và nội dung/hình ngay cạnh nó. Không sao chép chỉ dẫn của Task trước/sau sang Task hiện tại, kể cả khi hai Task cùng là Task 1. Ví dụ, câu “Summarise the information...” của một biểu đồ khác không được gán cho Task chỉ có mô tả “The graph and chart below...”.
 - Ghi nhận loại trả lời, nguồn lựa chọn, control và layout thành các thuộc tính riêng trong answerFormat; không suy ra layout chỉ từ responseType. Dropdown là control của single_select, không phải một responseType khác.
+- Khi PDF có bảng hàng-cột, giữ nguyên hàng, cột, tiêu đề và nội dung từng ô bằng bảng Markdown chuẩn ngay trong question.content; không dàn phẳng thành đoạn văn, không dùng HTML. Đặt marker trả lời đúng trong ô gốc: {N} cho ô tự điền, [[select]] cho ô chọn từ ngân hàng dùng chung; đặt layout=table.
 - Reading: nhận diện đủ ba Reading Passages khi file có đủ; chép nguyên văn bài đọc vào passageText, giữ chữ cái đoạn A/B/C, đặt tiêu đề vào passageTitle và không đưa câu hỏi vào passageText.
 - Listening: thường có 4 sections; không bịa transcript hay audio. passageText để rỗng nếu không có bài đọc riêng. Tách câu hỏi và các chỉ dẫn; bảng/notes/form completion là fill_blank; chọn một đáp án là single_choice; chọn nhiều đáp án là multiple_choice; danh sách dùng chung cho nhiều câu dùng dropdown, lựa chọn riêng từng câu dùng radio.
 - Writing: mỗi Task là một phần writing. Đề bài/yêu cầu trả lời là essay question; nếu có biểu đồ, bảng hoặc văn bản nguồn, chép phần tư liệu đọc được vào passageText để hiển thị ở panel trái. Không tạo đáp án đúng cho bài tự luận.
@@ -1453,12 +1472,13 @@ Chỉ dùng question types: single_choice, multiple_choice, fill_blank, essay. R
 - Nếu nhiều câu dùng chung một ngân hàng lựa chọn (A–K, chữ số La Mã i–x, tên/nhãn), mỗi số câu dùng một dropdown. Nếu mỗi câu có bộ lựa chọn riêng (ví dụ A–D riêng cho từng câu), hiển thị các nút radio.
 - Chỉ dùng multiple_choice/multi_select khi một số câu in trên đề yêu cầu chọn từ hai đáp án trở lên. Nếu dải câu có hai số/ô trả lời riêng, tạo đúng hai câu single_choice; dùng dropdown khi chúng dùng chung choiceBank, nếu không thì dùng radio.
 - Chỉ dùng fill_blank/text_entry khi đề không cho sẵn ngân hàng lựa chọn và người học phải tự nhập chữ hoặc số. Summary/notes/table có danh sách A–K vẫn là single_choice dropdown, không phải text entry.
-- Dạng summary/note/table có chỗ trống nằm trong đoạn liền mạch dùng layout=inline; câu hỏi đánh số tách riêng dùng layout=separate_items. Không suy ra inline chỉ từ câu “write your answers in boxes N–M”.
+- Đoạn summary/note liền mạch dùng layout=inline; danh sách câu tách riêng dùng layout=separate_items; bảng có hàng và cột dùng layout=table. Không suy ra inline chỉ từ câu “write your answers in boxes N–M”.
+- Với bảng có nhiều ô trả lời cùng một cơ chế, giữ nguyên toàn bộ bảng trong một question.content và liệt kê đủ questionNumbers theo thứ tự đọc; options phải có một mục tương ứng cho mỗi ô. Không nhân bản cả bảng cho từng câu.
 - Dạng điền từ tự nhập: giữ nội dung nguyên văn và placeholder theo số câu như {23}, {24}; options có một mục cho mỗi ô, id đúng số câu, score=1.
 - Dropdown dùng marker chính xác [[select]] tại đúng vị trí; không viết [[select:22]]. Chỉ fill_blank dùng placeholder có số như {22}. Nếu không có marker, dropdown xuất hiện cuối câu.
 - Với nhóm Questions N–M, số answer slot phải đúng M−N+1; mỗi số in trên đề tương ứng đúng một ô trả lời.
-- Mô tả answerFormat bằng năm thuộc tính độc lập: responseType (single_select, multi_select, text_entry, unknown), choiceSource (per_question, shared_bank, none, unknown), control (radio, dropdown, checkboxes, text, unknown), layout (inline, separate_items, diagram, unknown), reusePolicy (allow, unique, not_applicable, unknown).
-- Dropdown không phải responseType riêng: single_select + shared_bank dùng dropdown; single_select + per_question dùng radio. Đoạn văn liền mạch dùng layout=inline, câu tách riêng dùng layout=separate_items.
+- Mô tả answerFormat bằng năm thuộc tính độc lập: responseType (single_select, multi_select, text_entry, unknown), choiceSource (per_question, shared_bank, none, unknown), control (radio, dropdown, checkboxes, text, unknown), layout (inline, separate_items, table, diagram, unknown), reusePolicy (allow, unique, not_applicable, unknown).
+- Dropdown không phải responseType riêng: single_select + shared_bank dùng dropdown; single_select + per_question dùng radio. Đoạn văn liền mạch dùng layout=inline, câu tách riêng dùng layout=separate_items, bảng có hàng/cột dùng layout=table.
 - Câu tự điền là text_entry + none + text; một số câu có nhiều đáp án là multi_select + checkboxes. “May use any letter more than once” đặt reusePolicy=allow; chỉ đặt unique khi hướng dẫn yêu cầu rõ.
 - Không gộp các số câu riêng thành một câu nếu có thể giữ từng số riêng; không lặp toàn bộ câu dẫn/đoạn văn ở nhiều câu.
 - Không tự tạo câu hỏi, không suy đoán đáp án. Chỉ điền correctAnswer/answers khi file ghi rõ (kể cả answer key); nếu không, để null/rỗng và ghi reviewNotes hoặc warnings.
@@ -1481,7 +1501,7 @@ Trả về CHỈ JSON:
           "responseType": "single_select | multi_select | text_entry | unknown",
          "choiceSource": "per_question | shared_bank | none | unknown",
           "control": "radio | dropdown | checkboxes | text | unknown",
-         "layout": "inline | separate_items | diagram | unknown",
+          "layout": "inline | separate_items | table | diagram | unknown",
          "reusePolicy": "allow | unique | not_applicable | unknown"
        },
         "sourcePage": null,
@@ -1495,7 +1515,7 @@ Trả về CHỈ JSON:
            "responseType": "single_select | multi_select | text_entry | unknown",
            "choiceSource": "per_question | shared_bank | none | unknown",
            "control": "radio | dropdown | checkboxes | text | unknown",
-           "layout": "inline | separate_items | diagram | unknown",
+            "layout": "inline | separate_items | table | diagram | unknown",
            "reusePolicy": "allow | unique | not_applicable | unknown"
          },
            "displayMode": "radio | dropdown",
@@ -1547,7 +1567,7 @@ Chỉ trả JSON object theo cấu trúc:
          "responseType": "single_select | multi_select | text_entry | unknown",
            "choiceSource": "per_question | shared_bank | none | unknown",
             "control": "radio | dropdown | checkboxes | text | unknown",
-           "layout": "inline | separate_items | diagram | unknown",
+        "layout": "inline | separate_items | table | diagram | unknown",
            "reusePolicy": "allow | unique | not_applicable | unknown"
          },
       "sourcePage": null,
@@ -1561,7 +1581,7 @@ Chỉ trả JSON object theo cấu trúc:
             "responseType": "single_select | multi_select | text_entry | unknown",
              "choiceSource": "per_question | shared_bank | none | unknown",
             "control": "radio | dropdown | checkboxes | text | unknown",
-             "layout": "inline | separate_items | diagram | unknown",
+              "layout": "inline | separate_items | table | diagram | unknown",
              "reusePolicy": "allow | unique | not_applicable | unknown"
            },
             "displayMode": "radio | dropdown",
@@ -1593,13 +1613,13 @@ QUY TẮC PHÂN LOẠI — chỉ ba cơ chế trả lời:
 - Multiple Choice chọn một đáp án: single_choice + single_select. Nếu từng câu có bộ A/B/C riêng, control=radio, choiceSource=per_question.
 - Choose TWO/THREE answers/letters: một câu multiple_choice + multi_select + checkboxes; ghi đủ questionNumbers cho các ô được chọn, đặt requiredSelectionCount đúng số cần chọn, và lưu answerSlotNumbers trên option đầu để hệ thống giữ đúng số ô/điểm. Không biến từng ô trong cùng yêu cầu Choose TWO thành câu chọn một độc lập.
 - Matching và câu chọn từ một danh sách dùng chung: mỗi số câu là một single_choice + single_select; dùng dropdown khi danh sách lựa chọn chung, radio khi lựa chọn riêng theo câu. Chỉ đánh dấu reusePolicy=allow/unique khi PDF nói rõ.
-- Form, Note, Table, Flow-chart, Sentence, Summary completion và trả lời tự nhập: fill_blank + text_entry; giữ nguyên nội dung và mỗi ô phải có placeholder {N}, options[].id đúng số câu N, score=1. Ghi layout=inline khi ô nằm giữa nội dung liên tục; separate_items khi mỗi dòng/câu tách biệt; diagram khi ghi nhãn sơ đồ.
+- Form, Note, Table, Flow-chart, Sentence, Summary completion và trả lời tự nhập: fill_blank + text_entry; giữ nguyên nội dung và mỗi ô phải có placeholder {N}, options[].id đúng số câu N, score=1. Với bảng có cột/hàng, biểu diễn nguyên cấu trúc bằng bảng Markdown trong content, đặt {N} đúng ô và layout=table; các dạng khác dùng inline, separate_items hoặc diagram theo bố cục thật.
 - Map/Plan/Diagram labelling: nếu hướng dẫn yêu cầu tự viết nhãn thì text_entry; nếu đề cho sẵn ngân hàng nhãn/chữ cái để chọn thì single_select với dropdown dùng chung, hoặc radio khi phương án riêng.
 - Chỉ dùng essay khi đề thật sự yêu cầu viết câu trả lời tự do; không dùng type matching trong đề mới.
 
 ĐỌC BỐ CỤC:
 - Giữ nguyên group.title, instructions, thứ tự, chữ lựa chọn và từ giới hạn “NO MORE THAN...”. Không trộn lựa chọn của câu trắc nghiệm riêng với choiceBank dùng chung.
-- Xác định layout từ chính hình thức in trên PDF: form/note/table có các dòng/ô riêng không được gộp thành một đoạn văn giả; đoạn tóm tắt liên tục giữ nguyên văn và đặt ô đúng vị trí.
+- Xác định layout từ chính hình thức in trên PDF: form/note/table có các dòng/ô riêng không được gộp thành một đoạn văn giả; bảng phải giữ ranh giới ô; đoạn tóm tắt liên tục giữ nguyên văn và đặt ô đúng vị trí.
 - Với sơ đồ/bản đồ, giữ đúng số nhãn được in; gắn sourcePage và requiresVisualSupport=true. Không suy đoán nội dung không đọc được; ghi cảnh báo.
 - Nếu AI không dựng được đúng số ô, thứ tự hoặc kiểu trả lời từ PDF, giữ nội dung đọc được và ghi warnings/reviewNotes cụ thể.`,
   writing: `KỸ NĂNG ĐÃ CHỌN: WRITING.

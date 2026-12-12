@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   getIELTSQuestionAnswerSlotCount,
   inferIELTSAnswerFormat,
+  isIELTSMarkdownTable,
   IELTS_IMPORT_SKILLS,
   type IELTSAnswerFormat,
   type IELTSImportSkill,
@@ -34,6 +35,7 @@ import {
   AnswerKeyTextInput,
   type IELTSAnswerChoice,
 } from "./IELTSAnswerKeyControls";
+import { IELTSQuestionContent, type IELTSContentMarker } from "@/pages/courses/IELTSQuestionContent";
 
 if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
   pdfjsLib.GlobalWorkerOptions.workerPort = new PdfWorker();
@@ -156,15 +158,12 @@ function SharedBankSummary({
   reusePolicy: IELTSAnswerFormat["reusePolicy"];
   onSelect: (blankId: string, answerId: string) => void;
 }) {
-  const chunks = content.split(/(\[\[\s*select\s*\]\])/gi);
   const renderedIds = new Set<string>();
   let nextSlotIndex = 0;
-  const parts = chunks.map((chunk, index) => {
-    if (!/^\[\[\s*select\s*\]\]$/i.test(chunk)) {
-      return <span key={`text-${index}`}>{chunk}</span>;
-    }
+  const renderMarker = (marker: IELTSContentMarker) => {
+    if (marker.kind !== "select") return <span>{marker.token}</span>;
     const blank = options[nextSlotIndex++];
-    if (!blank) return <span key={`missing-slot-${index}`}>{chunk}</span>;
+    if (!blank) return <span>{marker.token}</span>;
     const blankId = String(blank.id);
     const usedBySiblingIds = reusePolicy === "unique"
       ? options
@@ -175,7 +174,6 @@ function SharedBankSummary({
     renderedIds.add(blankId);
     return (
       <AnswerKeySelect
-        key={`slot-${blankId}-${index}`}
         label={`Đáp án đúng câu ${blankId}`}
         inline
         placeholder={`Câu ${blankId} · chọn đáp án`}
@@ -185,12 +183,12 @@ function SharedBankSummary({
         onChange={(answerId) => onSelect(blankId, answerId)}
       />
     );
-  });
+  };
   const missingOptions = options.filter((option) => !renderedIds.has(String(option?.id)));
 
   return (
     <div className="rounded-md border bg-background px-3 py-3 text-sm leading-8 text-foreground whitespace-pre-wrap">
-      {parts}
+      <IELTSQuestionContent content={content} renderMarker={renderMarker} />
       {missingOptions.length > 0 && (
         <span className="ml-2 inline-flex flex-wrap gap-2">
           {missingOptions.map((blank) => (
@@ -1610,6 +1608,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 : 0;
                               const isMultipleChoice = answerFormat.responseType === "multi_select" ||
                                 question.type === "multiple_choice";
+                              const hasTableContent = isIELTSMarkdownTable(question.content);
                               const answerChoices: IELTSAnswerChoice[] = group.choiceBank?.length
                                 ? group.choiceBank
                                 : (Array.isArray(question.options) ? question.options : [])
@@ -1690,6 +1689,32 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                         className="mt-2 resize-y"
                                         aria-label="Chỉnh sửa đoạn văn câu hỏi"
                                       />
+                                    </details>
+                                  </div>
+                                ) : hasTableContent ? (
+                                  <div className="space-y-2">
+                                    <div className="rounded-md border bg-background px-3 py-2">
+                                      <IELTSQuestionContent
+                                        content={question.content}
+                                        renderMarker={({ questionNumber, token }) => (
+                                          <span className="mx-1 inline-flex min-w-16 items-center justify-center rounded border border-dashed border-primary/50 bg-primary/5 px-2 py-0.5 text-xs text-primary">
+                                            {questionNumber ? `Câu ${questionNumber}` : token}
+                                          </span>
+                                        )}
+                                      />
+                                    </div>
+                                    <details className="text-xs text-muted-foreground">
+                                      <summary className="cursor-pointer">Chỉnh sửa nội dung và cấu trúc bảng</summary>
+                                      <Textarea
+                                        value={question.content}
+                                        onChange={(event) => updateQuestion(currentPart.partNumber, groupIndex, questionIndex, { content: event.target.value })}
+                                        rows={8}
+                                        className="mt-2 resize-y font-mono text-xs"
+                                        aria-label="Chỉnh sửa nội dung bảng"
+                                      />
+                                      <p className="mt-1">
+                                        Giữ hàng tiêu đề, dòng phân cách Markdown và marker {"{N}"} trong đúng ô.
+                                      </p>
                                     </details>
                                   </div>
                                 ) : (
