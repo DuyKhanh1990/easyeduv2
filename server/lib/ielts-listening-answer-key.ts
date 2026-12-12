@@ -13,9 +13,9 @@ type NumberedAnswerSequence = {
 
 const FINAL_QUESTION_RANGE = /\bquestions?\s+(?:\d{1,3}\s*(?:[-–—]|to|and)\s*)?40\b/i;
 const PAGE_MARKER = /---\s*PAGE\s+\d+\s*---/gi;
-const NUMBERED_ANSWER_MARKER = /(^|\s)(\d{1,2})\s*[.)]\s*/g;
+const NUMBERED_ANSWER_MARKER = /(^|\s)(\d{1,2})(?:\s*(?:[-–—]|and|&)\s*(\d{1,2}))?\s*[:.)]/gi;
 const EXPLICIT_ANSWER_HEADING =
-  /\b(?:answer\s*keys?|answers?)\b\s*:?\s*(?=\s*(?:\d{1,2}\s*[.)]|section\s+\d+|part\s+\d+))/i;
+  /\banswer\s*keys?\b(?=\s*(?::|\d{1,2}\s*[.)]|section\s+\d+|part\s+\d+|---\s*page\s+\d+))|\banswers?\s*:/gi;
 
 function expandAcceptedAnswer(value: string): string[] {
   const cleaned = value
@@ -38,33 +38,51 @@ function findBestNumberedSequence(
   text: string,
   baseIndex: number,
   minimumEntries: number,
+  minimumLastNumber = 1,
+  allowAnyStart = false,
 ): NumberedAnswerSequence | null {
   const markers = [...text.matchAll(NUMBERED_ANSWER_MARKER)].map((match) => ({
     index: match.index ?? 0,
     valueStart: (match.index ?? 0) + match[0].length,
     number: Number(match[2]),
+    rangeEnd: match[3] ? Number(match[3]) : Number(match[2]),
   }));
   let best: NumberedAnswerSequence | null = null;
 
   for (let start = 0; start < markers.length; start += 1) {
-    if (markers[start].number !== 1) continue;
+    if (!allowAnyStart && markers[start].number !== 1) continue;
     const answers = new Map<number, string[]>();
-    let expectedNumber = 1;
-    let startOffset = markers[start].index;
+    let lastNumber = 0;
+    const startOffset = markers[start].index;
 
     for (let cursor = start; cursor < markers.length; cursor += 1) {
       const marker = markers[cursor];
-      if (marker.number !== expectedNumber) break;
+      if (marker.number < 1 || marker.rangeEnd < marker.number || marker.rangeEnd > 40) continue;
       const nextMarker = markers[cursor + 1];
       const rawValue = text.slice(marker.valueStart, nextMarker?.index ?? text.length);
-      const accepted = expandAcceptedAnswer(rawValue);
-      if (!accepted.length) break;
+      if (marker.rangeEnd === marker.number) {
+        const accepted = expandAcceptedAnswer(rawValue);
+        if (accepted.length && !answers.has(marker.number)) answers.set(marker.number, accepted);
+        lastNumber = Math.max(lastNumber, marker.number);
+        continue;
+      }
 
-      answers.set(expectedNumber, accepted);
-      expectedNumber += 1;
+      const answerTokens = rawValue
+        .replace(/\s+(?:and|&)\s+/gi, ",")
+        .split(/\s*[,;]\s*/)
+        .map((answer) => expandAcceptedAnswer(answer))
+        .filter((answer) => answer.length > 0);
+      const rangeLength = marker.rangeEnd - marker.number + 1;
+      if (answerTokens.length === rangeLength) {
+        answerTokens.forEach((answer, offset) => {
+          const questionNumber = marker.number + offset;
+          if (!answers.has(questionNumber)) answers.set(questionNumber, answer);
+        });
+      }
+      lastNumber = Math.max(lastNumber, marker.rangeEnd);
     }
 
-    if (answers.size < minimumEntries) continue;
+    if (answers.size < minimumEntries || lastNumber < minimumLastNumber) continue;
     if (!best || answers.size > best.answers.size) {
       const keyText = text.slice(startOffset).replace(PAGE_MARKER, " ").trim();
       best = {
@@ -109,13 +127,19 @@ function getFinalQuestionArea(sourceText: string): { text: string; startIndex: n
 export function extractIELTSListeningAnswerKey(sourceText: string): IELTSListeningAnswerKey | null {
   if (!sourceText.trim()) return null;
 
-  const explicitHeading = EXPLICIT_ANSWER_HEADING.exec(sourceText);
+  const finalQuestionRanges = [...sourceText.matchAll(new RegExp(FINAL_QUESTION_RANGE.source, "gi"))];
+  const finalQuestionRangeIndex = finalQuestionRanges.at(-1)?.index ?? -1;
+  const explicitHeading = [...sourceText.matchAll(EXPLICIT_ANSWER_HEADING)]
+    .filter((match) => finalQuestionRangeIndex < 0 || (match.index ?? -1) > finalQuestionRangeIndex)
+    .at(-1);
   if (explicitHeading && explicitHeading.index !== undefined) {
     const answerTextStart = explicitHeading.index + explicitHeading[0].length;
     const sequence = findBestNumberedSequence(
       sourceText.slice(answerTextStart),
       answerTextStart,
       1,
+      1,
+      true,
     );
     if (sequence) {
       return {
@@ -129,7 +153,12 @@ export function extractIELTSListeningAnswerKey(sourceText: string): IELTSListeni
 
   const finalQuestionArea = getFinalQuestionArea(sourceText);
   if (!finalQuestionArea) return null;
-  const sequence = findBestNumberedSequence(finalQuestionArea.text, finalQuestionArea.startIndex, 8);
+  const sequence = findBestNumberedSequence(
+    finalQuestionArea.text,
+    finalQuestionArea.startIndex,
+    8,
+    30,
+  );
   if (!sequence) return null;
   return { ...sequence, detectedBy: "after_question_40" };
 }
@@ -237,6 +266,17 @@ export function applyIELTSListeningAnswerKey<T extends IELTSListeningQuestionWit
           note !== "Kiểm tra vị trí chỗ trống và các đáp án được chấp nhận.",
         )
       : question.reviewNotes;
-    return { ...question, options: updatedOptions, reviewNotes } as T;
+    const answerSummary = updatedOptions
+      .flatMap((option) => {
+        const firstAnswer = Array.isArray(option?.answers) ? option.answers[0] : null;
+        return firstAnswer ? [`{${option.id}}: ${firstAnswer}`] : [];
+      })
+      .join("; ");
+    return {
+      ...question,
+      options: updatedOptions,
+      correctAnswer: answerSummary || question.correctAnswer,
+      reviewNotes,
+    } as T;
   });
 }
