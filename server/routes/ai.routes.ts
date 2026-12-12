@@ -740,7 +740,7 @@ function normalizeIELTSImport(
         if (reconciliation.repaired) {
           rawQuestions = reconciliation.questions;
           warnings.push(
-            `Đã loại ô Listening nằm ngoài dải Questions ${answerSlotStart}–${answerSlotEnd} theo PDF; hãy rà soát bảng trước khi lưu.`,
+            `Đã chuẩn hóa số thứ tự ô Listening Questions ${answerSlotStart}–${answerSlotEnd} theo dải PDF; hãy rà soát bố cục trước khi lưu.`,
           );
         }
       }

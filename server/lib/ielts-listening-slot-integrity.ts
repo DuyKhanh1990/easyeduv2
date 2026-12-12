@@ -72,9 +72,14 @@ function reconcileOneAggregateTextQuestion(
     return id ? Number(id) : null;
   });
   const needsRepair =
-    options?.length !== expected.length ||
-    !optionIds?.every((number, index) => number === expected[index]) ||
-    !declaredIds?.every((number, index) => number === expected[index]) ||
+    options !== null && (
+      options.length !== expected.length ||
+      !optionIds?.every((number, index) => number === expected[index])
+    ) ||
+    declaredIds !== null && (
+      declaredIds.length !== expected.length ||
+      !declaredIds.every((number, index) => number === expected[index])
+    ) ||
     markers.length !== 0 && (
       markers.length !== expected.length ||
       markerIds.some((number, index) => number !== null && number !== expected[index])
@@ -105,9 +110,9 @@ function reconcileOneAggregateTextQuestion(
 }
 
 /**
- * Uses the printed PDF range as the authority for text-entry slots. It only
- * removes a clearly numbered trailing overrun; ambiguous AI output is rejected
- * by the caller instead of being shown with duplicate or invented numbers.
+ * Uses the printed PDF range as the authority for text-entry slots. It assigns
+ * IDs by reading order when enough slot markers exist and removes at most one
+ * trailing overrun; missing or substantially ambiguous output is rejected.
  */
 export function reconcileIELTSListeningTextSlots(
   rawQuestions: IELTSListeningRawQuestion[],

@@ -87,6 +87,22 @@ describe("IELTS Listening slot integrity", () => {
     expect(result.questions[0].content.match(/\{\d+\}/g)).toEqual(["{1}", "{2}", "{3}", "{4}", "{5}"]);
   });
 
+  it("rebuilds unreliable AI IDs from the printed range and slot order", () => {
+    const result = reconcileIELTSListeningTextSlots([{
+      type: "fill_blank",
+      content: "A {91} B {91} C {3} D {4} E {5} Extra {6}",
+      questionNumbers: [91, 91, 3, 4, 5, 6],
+      options: ["slot-a", "slot-b", "slot-c", "slot-d", "slot-e", "slot-f"]
+        .map((id) => ({ id, answers: [] })),
+    }], { start: 1, end: 5 });
+
+    expect(result.safe).toBe(true);
+    expect(result.repaired).toBe(true);
+    expect(result.questions[0].questionNumbers).toEqual([1, 2, 3, 4, 5]);
+    expect(result.questions[0].options?.map((option: any) => option.id)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(result.questions[0].content.match(/\{\d+\}/g)).toEqual(["{1}", "{2}", "{3}", "{4}", "{5}"]);
+  });
+
   it("renumbers a complete set by printed order when AI labels are duplicated or shifted", () => {
     const duplicate = reconcileIELTSListeningTextSlots([{
       type: "fill_blank",
