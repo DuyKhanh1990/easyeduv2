@@ -53,7 +53,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   gradeHomeworkText: gradeTextMock,
   gradeHomeworkVideoTranscript: gradeVideoMock,
   HOMEWORK_AI_PROMPT_VERSION: "text-homework-v4-sectioned-feedback",
-  HOMEWORK_VIDEO_AI_PROMPT_VERSION: "video-homework-v1-transcript-content",
+  HOMEWORK_VIDEO_AI_PROMPT_VERSION: "video-homework-v2-off-topic-scoring",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
@@ -356,7 +356,7 @@ describe("homework AI grading routes", () => {
     expect(insertedReview).toMatchObject({
       sourceType: "video",
       status: "queued",
-      promptVersion: "video-homework-v1-transcript-content",
+      promptVersion: "video-homework-v2-off-topic-scoring",
       speechAnalysis: {
         sourceVideoUrl: selectedVideo,
         processing: { stage: "queued", attempts: 0 },
@@ -702,7 +702,7 @@ describe("homework AI grading routes", () => {
       dueDate: null,
     };
     const videoFingerprint = createHash("sha256").update(JSON.stringify({
-      promptVersion: "video-homework-v1-transcript-content",
+      promptVersion: "video-homework-v2-off-topic-scoring",
       sourceType: "video",
       assignment: assignmentSnapshot,
       rubric,

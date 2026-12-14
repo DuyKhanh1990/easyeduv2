@@ -290,19 +290,64 @@ describe("homework AI grading helpers", () => {
     expect(result.videoAnalysis?.transcriptionConfidence).toBe("unavailable");
   });
 
-  it("refuses to score an insufficient transcript", async () => {
+  it("still scores a clear transcript that is unrelated to the assignment", async () => {
     callAIWithRetryMock.mockResolvedValue(JSON.stringify({
-      comment: "Transcript quá ngắn.",
+      score: 0,
+      comment: "Bài nói nói về hình ảnh khác, không trả lời đề bài. Điểm hoàn thành yêu cầu: 0.",
+      videoAnalysis: {
+        transcriptAdequate: true,
+        adequacyReason: "",
+        warnings: ["Transcript rõ nhưng hoàn toàn lạc đề; không hoàn thành yêu cầu bài tập."],
+        dimensions: [
+          {
+            id: "content",
+            label: "Nội dung bài nói",
+            score: 1,
+            feedback: "Có nói thành câu nhưng nội dung không liên quan đến đề.",
+            evidence: [{ quote: "She has a kite.", paragraphIndex: 1, explanation: "Câu này mô tả hình ảnh khác đề bài." }],
+            issues: [],
+          },
+          { id: "grammar", label: "Ngữ pháp", score: 6, feedback: "Có câu đơn rõ nghĩa.", evidence: [], issues: [] },
+          { id: "vocabulary", label: "Từ vựng", score: 5, feedback: "Từ vựng cơ bản.", evidence: [], issues: [] },
+          {
+            id: "task_completion",
+            label: "Hoàn thành yêu cầu",
+            score: 0,
+            feedback: "Không trả lời nội dung được giao.",
+            evidence: [],
+            issues: [],
+          },
+        ],
+      },
+    }));
+
+    const result = await gradeHomeworkVideoTranscript("gemini", assignment, rubric, [
+      { paragraphIndex: 1, text: "She has a kite. He has a camera." },
+    ]);
+
+    expect(result.suggestedTotalScore).toBe(0);
+    expect(result.overallFeedback).toContain("không trả lời đề bài");
+    expect(result.videoAnalysis?.dimensions.find((dimension) => dimension.id === "task_completion")?.score).toBe(0);
+    expect(result.videoAnalysis?.warnings[0]).toContain("lạc đề");
+    expect(result.videoAnalysis?.dimensions[0].evidence[0]).toMatchObject({
+      quote: "She has a kite.",
+      verified: true,
+    });
+  });
+
+  it("refuses to score when the recognized words are unintelligible", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
+      comment: "Không thể đánh giá transcript.",
       videoAnalysis: {
         transcriptAdequate: false,
-        adequacyReason: "Chỉ nhận diện được một từ.",
+        adequacyReason: "Transcript bị lỗi nhận diện nghiêm trọng.",
         warnings: [],
         dimensions: [],
       },
     }));
 
     await expect(gradeHomeworkVideoTranscript("gemini", assignment, rubric, [
-      { paragraphIndex: 1, text: "Yes." },
+      { paragraphIndex: 1, text: "uh brll ... mmm" },
     ])).rejects.toMatchObject({ code: "AI_TRANSCRIPT_UNCLEAR" });
   });
 });
