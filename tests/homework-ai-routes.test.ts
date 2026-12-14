@@ -417,12 +417,49 @@ describe("homework AI grading routes", () => {
   });
 
   it("applies the teacher-confirmed revision and keeps the original AI result", async () => {
+    const directReview = {
+      ...review,
+      aiResult: {
+        suggestedTotalScore: 6,
+        maxScore: 10,
+        criteria: [{
+          criterionId: "overall",
+          criterionName: "Đánh giá tổng thể",
+          score: 6,
+          maxScore: 10,
+          feedback: "",
+          evidence: [],
+          issues: [],
+        }],
+        overallFeedback: "AI suggestion",
+        strengths: [],
+        weaknesses: [],
+        improvementSuggestions: [],
+      },
+      teacherRevision: {
+        totalScore: 6,
+        maxScore: 10,
+        criteria: [{
+          criterionId: "overall",
+          criterionName: "Đánh giá tổng thể",
+          score: 6,
+          maxScore: 10,
+          feedback: "",
+          evidence: [],
+          issues: [],
+        }],
+        overallFeedback: "AI suggestion",
+        strengths: [],
+        weaknesses: [],
+        improvementSuggestions: [],
+      },
+    };
     selectQueue.push(
-      [review],
+      [directReview],
       [submissionContext],
       [{ id: "staff-1" }],
       [{ id: "department-assignment-1" }],
-      [review],
+      [directReview],
       [{
         id: "submission-1",
         submissionContent: "<p>My answer.</p>",

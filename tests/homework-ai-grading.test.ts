@@ -114,6 +114,24 @@ describe("homework AI grading helpers", () => {
     expect(result.overallFeedback).toBe("Clear answer.");
   });
 
+  it("normalizes an older multi-field response without requiring matching criterion IDs", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
+      criteria: [{
+        criterionName: "Task response",
+        score: 3.5,
+        maxScore: 5,
+        feedback: "The response addresses the topic but needs an example.",
+      }],
+      strengths: ["Clear position."],
+    }));
+
+    const result = await gradeHomeworkText("gemini", assignment, rubric, "An answer.");
+    expect(result.suggestedTotalScore).toBe(3.5);
+    expect(result.overallFeedback).toContain("Task response");
+    expect(result.overallFeedback).toContain("needs an example");
+    expect(result.strengths).toEqual(["Clear position."]);
+  });
+
   it("rejects missing feedback and scores outside the configured scale", async () => {
     callAIWithRetryMock.mockResolvedValue(JSON.stringify({ score: 4 }));
     await expect(gradeHomeworkText("openai", assignment, rubric, "An answer."))
