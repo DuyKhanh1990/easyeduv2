@@ -3,7 +3,7 @@ import { FileViewer } from "@/components/ui/file-viewer";
 import { FileAttachmentInput, type AttachedFile } from "@/components/ui/file-attachment-input";
 import { useCanDownloadFiles } from "@/hooks/use-can-download-files";
 import {
-  X, Send, FileText, Eye, CheckCircle2, Loader2,
+  X, Send, FileText, Eye, CheckCircle2, Loader2, AlertCircle,
   Image, FileSpreadsheet, FileVideo, FileAudio, FileType2, File, Star, Play,
   ImageIcon, Link as LinkIcon, Sparkles,
 } from "lucide-react";
@@ -15,7 +15,7 @@ import { useMutation } from "@tanstack/react-query";
 import { RichEditor } from "@/components/ui/rich-editor";
 import { RichContentRenderer } from "@/components/ui/rich-content-renderer";
 import { useLanguage } from "@/hooks/use-language";
-import { HomeworkAIReviewPanel, type HomeworkAIHeaderActionState } from "./HomeworkAIReviewPanel";
+import { HomeworkAISuggestionButton, type HomeworkAIHeaderActionState } from "./HomeworkAISuggestionButton";
 import {
   ASSIGNMENT_UPLOAD_MAX_BATCH_BYTES,
   ASSIGNMENT_UPLOAD_MAX_FILE_BYTES,
@@ -137,15 +137,23 @@ export function AssignmentSubmitDialog({
     label: "Đang tải AI...",
     disabled: true,
     loading: true,
+    message: null,
   });
   const handleHomeworkAIActionStateChange = useCallback((next: HomeworkAIHeaderActionState) => {
     setHomeworkAIActionState((current) =>
       current.label === next.label &&
       current.disabled === next.disabled &&
-      current.loading === next.loading
+      current.loading === next.loading &&
+      current.message === next.message
         ? current
         : next,
     );
+  }, []);
+  const [pendingAIReviewId, setPendingAIReviewId] = useState<string | null>(null);
+  const handleAISuggestionReady = useCallback((reviewId: string, score: string, comment: string) => {
+    setPendingAIReviewId(reviewId);
+    setGradeScore(score);
+    setGradeComment(comment);
   }, []);
 
   const isAlreadySubmitted = row.submissionStatus === "submitted";
@@ -198,7 +206,22 @@ export function AssignmentSubmitDialog({
   });
 
   const gradeHomework = useMutation({
-    mutationFn: async (payload: { studentSessionContentId: string; score: string; gradingComment: string }) => {
+    mutationFn: async (payload: {
+      studentSessionContentId: string;
+      score: string;
+      gradingComment: string;
+      homeworkAiReviewId?: string | null;
+    }) => {
+      if (payload.homeworkAiReviewId) {
+        const prefix = permissionContext === "my-space"
+          ? "/api/my-space/homework-ai"
+          : "/api/learning-overview/homework-ai";
+        await apiRequest("POST", `${prefix}/reviews/${payload.homeworkAiReviewId}/confirm`, {
+          score: payload.score,
+          gradingComment: payload.gradingComment,
+        });
+        return;
+      }
       const endpoint = permissionContext === "my-space"
         ? "/api/my-space/assignments/staff/grade"
         : "/api/learning-overview/assignments/grade";
@@ -207,6 +230,7 @@ export function AssignmentSubmitDialog({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/my-space/assignments/staff"] });
       queryClient.invalidateQueries({ queryKey: ["/api/my-space/assignments/student"] });
+      setPendingAIReviewId(null);
       toast({ title: t("mySpace.assignments.gradeSuccess"), description: t("mySpace.assignments.gradeSuccessDescription") });
       onGraded?.();
       onClose();
@@ -293,10 +317,16 @@ export function AssignmentSubmitDialog({
       toast({ title: t("mySpace.assignments.error"), description: t("mySpace.assignments.noSubmissionToGrade"), variant: "destructive" });
       return;
     }
+    if (
+      pendingAIReviewId &&
+      hasExistingGrade &&
+      !window.confirm("Xác nhận sẽ thay điểm và nhận xét chính thức hiện tại bằng nội dung bạn đã rà soát. Bạn có muốn tiếp tục?")
+    ) return;
     gradeHomework.mutate({
       studentSessionContentId: row.studentSessionContentId,
       score: gradeScore,
       gradingComment: gradeComment,
+      homeworkAiReviewId: pendingAIReviewId,
     });
   };
 
@@ -509,6 +539,22 @@ export function AssignmentSubmitDialog({
                 {t("mySpace.assignments.grade")}
               </h4>
 
+              {homeworkAIActionState.message && (
+                <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{homeworkAIActionState.message}</span>
+                </div>
+              )}
+              {pendingAIReviewId && (
+                <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-medium">Đây chỉ là đề xuất của AI. Giáo viên cần rà soát và xác nhận trước khi dùng để chấm.</p>
+                    <p className="mt-1 text-xs">AI chưa lưu điểm chính thức. Chỉnh sửa hai ô bên dưới nếu cần, rồi bấm “Chấm bài” để xác nhận.</p>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="text-sm font-medium text-foreground mb-1.5 block">Điểm</label>
                 {canModifyGrade ? (
@@ -544,19 +590,14 @@ export function AssignmentSubmitDialog({
               </div>
 
               {row.itemType === "BTVN" && isAlreadySubmitted && row.studentSessionContentId && (
-                <HomeworkAIReviewPanel
+                <HomeworkAISuggestionButton
                   studentSessionContentId={row.studentSessionContentId}
                   permissionContext={permissionContext}
                   canModify={canModifyGrade}
                   hasText={!!row.submissionContent?.trim()}
-                  hasOfficialGrade={!!gradeScore.trim() || !!gradeComment.trim()}
-                  headerActionTrigger={homeworkAIActionTrigger}
-                  onHeaderActionStateChange={handleHomeworkAIActionStateChange}
-                  onConfirmed={(score, comment) => {
-                    setGradeScore(score);
-                    setGradeComment(comment);
-                    onGraded?.();
-                  }}
+                  trigger={homeworkAIActionTrigger}
+                  onActionStateChange={handleHomeworkAIActionStateChange}
+                  onSuggestionReady={handleAISuggestionReady}
                 />
               )}
             </div>

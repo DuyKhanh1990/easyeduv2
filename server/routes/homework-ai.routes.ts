@@ -52,11 +52,16 @@ interface SubmissionContext {
   assignment: HomeworkAssignmentContext;
   rubricId: string | null;
   rubricSnapshot: unknown;
+  gradingMaxScore: number | null;
 }
 
 const rubricIdSchema = z.object({ rubricId: z.string().uuid() });
 const reviewStartSchema = z.object({ regrade: z.boolean().optional().default(false) });
 const proposalApprovalSchema = z.object({ saveAsTemplate: z.boolean().optional().default(false) });
+const aiSuggestionConfirmationSchema = z.object({
+  score: z.string().trim().min(1).max(20).optional(),
+  gradingComment: z.string().max(30_000).optional(),
+}).default({});
 
 const rubricFromModelSchema = homeworkRubricSchema;
 
@@ -243,6 +248,7 @@ async function getSubmissionContext(studentSessionContentId: string): Promise<Su
       dueDate: sessionContents.dueDate,
       rubricId: sessionContents.gradingRubricId,
       rubricSnapshot: sessionContents.gradingRubricSnapshot,
+      gradingMaxScore: sessionContents.gradingMaxScore,
       programTitle: courseProgramContents.title,
       programContent: courseProgramContents.content,
     })
@@ -268,7 +274,28 @@ async function getSubmissionContext(studentSessionContentId: string): Promise<Su
     },
     rubricId: row.rubricId,
     rubricSnapshot: row.rubricSnapshot,
+    gradingMaxScore: row.gradingMaxScore == null ? null : Number(row.gradingMaxScore),
   };
+}
+
+function getEffectiveRubric(context: SubmissionContext): HomeworkRubricInput {
+  const saved = homeworkRubricSchema.safeParse(context.rubricSnapshot);
+  if (saved.success) return saved.data;
+
+  const maxScore = context.gradingMaxScore && context.gradingMaxScore > 0
+    ? context.gradingMaxScore
+    : 10;
+  return homeworkRubricSchema.parse({
+    title: "Đánh giá tổng thể",
+    description: "Đánh giá mức độ đáp ứng đề bài, nội dung, tính chính xác và cách trình bày.",
+    maxScore,
+    criteria: [{
+      id: "overall",
+      name: "Mức độ hoàn thành bài",
+      description: "Đánh giá tổng thể dựa trên đề bài và chất lượng bài làm.",
+      maxScore,
+    }],
+  });
 }
 
 async function requireHomeworkAssignment(
@@ -765,13 +792,12 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       }
       if (review?.status === "completed" && review.decisionStatus === "draft") {
         const currentText = homeworkHtmlToPlainText(context.answer.submissionContent ?? "");
-        if (!currentText || !context.rubricSnapshot) return res.json(null);
-        const currentRubric = homeworkRubricSchema.safeParse(context.rubricSnapshot);
-        if (!currentRubric.success) return res.json({ ...review, isStale: true });
+        if (!currentText) return res.json(null);
+        const currentRubric = getEffectiveRubric(context);
         const isStale = !reviewFingerprintMatches(
           review,
           context.assignment,
-          currentRubric.data,
+          currentRubric,
           context.answer.submissionContent,
         );
         return res.json({ ...review, isStale });
@@ -793,10 +819,7 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       const auth = await authorizeStaff(req, res, surface, action);
       if (!auth) return;
       const { regrade } = reviewStartSchema.parse(req.body ?? {});
-      if (!context.rubricSnapshot) {
-        return res.status(409).json({ message: "Bài tập chưa có rubric đã được giáo viên xác nhận." });
-      }
-      const rubric = homeworkRubricSchema.parse(context.rubricSnapshot);
+      const rubric = getEffectiveRubric(context);
       const providers = await getConfiguredProviders();
       if (!providers.length) return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
       const provider = providers[0];
@@ -916,19 +939,20 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       }
 
       const rubric = homeworkRubricSchema.parse(review.rubricSnapshot);
-      const currentRubric = homeworkRubricSchema.safeParse(context.rubricSnapshot);
+      const currentRubric = getEffectiveRubric(context);
       const currentText = homeworkHtmlToPlainText(context.answer.submissionContent);
-      if (!currentRubric.success || !currentText) {
+      if (!currentText) {
         return res.status(409).json({ message: "Bài nộp hoặc rubric đã thay đổi. Hãy chấm lại trước khi xác nhận." });
       }
       if (!reviewFingerprintMatches(
         review,
         context.assignment,
-        currentRubric.data,
+        currentRubric,
         context.answer.submissionContent,
       )) {
         return res.status(409).json({ message: "Bài nộp, đề bài hoặc rubric đã thay đổi. Hãy chấm lại trước khi xác nhận." });
       }
+      const confirmation = aiSuggestionConfirmationSchema.parse(req.body ?? {});
       const chosen = review.teacherRevision ?? review.aiResult;
       if (!chosen) return res.status(409).json({ message: "Kết quả AI chưa có điểm để xác nhận." });
       const revision = validateTeacherRevision(
@@ -944,8 +968,18 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         weaknesses: revision.weaknesses,
         improvementSuggestions: revision.improvementSuggestions,
       });
-      const officialScore = `${scoreText(revision.totalScore)} / ${scoreText(revision.maxScore)}`;
-      const officialComment = buildOfficialHomeworkComment(finalResult);
+      const officialScore = confirmation.score ?? `${scoreText(revision.totalScore)} / ${scoreText(revision.maxScore)}`;
+      const officialComment = confirmation.gradingComment ?? buildOfficialHomeworkComment(finalResult);
+      const teacherRevisionSnapshot = {
+        ...revision,
+        scoreText: officialScore,
+        gradingComment: officialComment,
+      };
+      const appliedSnapshot = {
+        ...finalResult,
+        scoreText: officialScore,
+        gradingComment: officialComment,
+      };
       const previousOfficialSnapshot: Record<string, unknown> = {};
 
       await db.transaction(async (tx) => {
@@ -972,8 +1006,8 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         }).where(eq(studentSessionContents.id, review.studentSessionContentId));
         await tx.update(homeworkAiReviews).set({
           decisionStatus: "applied",
-          teacherRevision: revision,
-          appliedSnapshot: finalResult,
+          teacherRevision: teacherRevisionSnapshot,
+          appliedSnapshot,
           previousOfficialSnapshot,
           appliedByUserId: auth.userId,
           appliedAt: new Date(),

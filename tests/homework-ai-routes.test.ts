@@ -36,7 +36,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   buildOfficialHomeworkComment: vi.fn(() => "Teacher-approved comment"),
   getHomeworkAIModel: vi.fn(() => "test-model"),
   gradeHomeworkText: gradeTextMock,
-  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v1",
+  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v2",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
@@ -116,11 +116,12 @@ const submissionContext = {
   rubricSnapshot: rubric,
   programTitle: null,
   programContent: null,
+  gradingMaxScore: null,
 };
 const submissionWithoutRubric = { ...submissionContext, rubricId: null, rubricSnapshot: null };
 
 const expectedFingerprint = createHash("sha256").update(JSON.stringify({
-  promptVersion: "text-homework-v1",
+  promptVersion: "text-homework-v2",
   assignment: {
     sessionContentId: "assignment-1",
     title: "Homework",
@@ -140,7 +141,7 @@ const review = {
   decisionStatus: "draft",
   provider: "gemini",
   model: "test-model",
-  promptVersion: "text-homework-v1",
+  promptVersion: "text-homework-v2",
   assignmentSnapshot: { sessionContentId: "assignment-1", title: "Homework", description: "Write.", dueDate: null },
   rubricSnapshot: rubric,
   aiResult: {
@@ -252,6 +253,38 @@ describe("homework AI grading routes", () => {
     expect(response.status).toBe(503);
     expect(response.body.message).toContain("Chưa cấu hình");
     expect(dbMock.insert).not.toHaveBeenCalled();
+    expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("grades Text directly with a default ten-point scale when no rubric exists", async () => {
+    let insertedReview: any;
+    selectQueue.push(
+      [submissionWithoutRubric],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [],
+      [],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.insert.mockImplementation(() => ({
+      values: (value: any) => {
+        insertedReview = value;
+        return { returning: async () => [{ id: "new-review" }] };
+      },
+    }));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({});
+
+    expect(response.status).toBe(202);
+    expect(insertedReview.rubricSnapshot).toMatchObject({
+      title: "Đánh giá tổng thể",
+      maxScore: 10,
+      criteria: [{ id: "overall", maxScore: 10 }],
+    });
     expect(dbMock.update).not.toHaveBeenCalled();
   });
 
@@ -402,14 +435,14 @@ describe("homework AI grading routes", () => {
 
     const response = await request(makeApp())
       .post("/api/learning-overview/homework-ai/reviews/review-1/confirm")
-      .send({});
+      .send({ score: "7 / 10", gradingComment: "Teacher edited comment" });
 
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ success: true, score: "6 / 10" });
+    expect(response.body).toMatchObject({ success: true, score: "7 / 10", gradingComment: "Teacher edited comment" });
     expect(updateCaptures).toHaveLength(2);
     expect(updateCaptures[0]).toMatchObject({
-      score: "6 / 10",
-      gradingComment: "Teacher-approved comment",
+      score: "7 / 10",
+      gradingComment: "Teacher edited comment",
       gradedByUserId: "teacher-user",
     });
     expect(updateCaptures[1]).toMatchObject({
@@ -417,6 +450,16 @@ describe("homework AI grading routes", () => {
       appliedByUserId: "teacher-user",
     });
     expect(updateCaptures[1]).not.toHaveProperty("aiResult");
+    expect(updateCaptures[1].teacherRevision).toMatchObject({
+      totalScore: 6,
+      scoreText: "7 / 10",
+      gradingComment: "Teacher edited comment",
+    });
+    expect(updateCaptures[1].appliedSnapshot).toMatchObject({
+      suggestedTotalScore: 6,
+      scoreText: "7 / 10",
+      gradingComment: "Teacher edited comment",
+    });
     expect(updateCaptures[1].previousOfficialSnapshot).toMatchObject({
       score: "5 / 10",
       gradingComment: "Manual comment",
@@ -424,8 +467,8 @@ describe("homework AI grading routes", () => {
     });
     expect(notificationMock).toHaveBeenCalledWith(
       "submission-1",
-      "6 / 10",
-      "Teacher-approved comment",
+      "7 / 10",
+      "Teacher edited comment",
       "teacher-user",
     );
   });
