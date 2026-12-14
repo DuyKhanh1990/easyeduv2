@@ -393,6 +393,10 @@ export function AssignmentSubmitDialog({
       text: string;
     }>
     : [];
+  const videoSTTProviders = Array.isArray(videoReviewForSelected?.speechAnalysis?.transcription?.providersUsed)
+    ? videoReviewForSelected.speechAnalysis.transcription.providersUsed as string[]
+    : [];
+  const videoSTTFallbackUsed = videoReviewForSelected?.speechAnalysis?.transcription?.fallbackUsed === true;
   const videoAnalysis = videoReviewForSelected?.aiResult?.videoAnalysis;
 
   if (!open) return null;
@@ -685,6 +689,12 @@ export function AssignmentSubmitDialog({
                       {videoReviewForSelected?.transcript && (
                         <div>
                           <p className="mb-1.5 text-sm font-semibold text-foreground">Transcript AI nhận diện</p>
+                          {videoSTTProviders.length > 0 && (
+                            <p className="mb-2 text-xs text-muted-foreground" data-testid="text-homework-video-stt-providers">
+                              Nhận diện bằng: {videoSTTProviders.map((provider) => provider === "openai" ? "OpenAI" : provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider).join(", ")}
+                              {videoSTTFallbackUsed ? " (đã dùng nhà cung cấp dự phòng)" : ""}
+                            </p>
+                          )}
                           <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border bg-background p-3 text-sm">
                             {videoTranscriptSegments.length > 0
                               ? videoTranscriptSegments.map((segment) => (

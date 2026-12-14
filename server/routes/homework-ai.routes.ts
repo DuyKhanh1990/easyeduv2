@@ -42,8 +42,10 @@ import {
   type HomeworkAnswerContext,
 } from "../services/homework-ai-grading.service";
 import {
+  HOMEWORK_VIDEO_STT_PROVIDER_ORDER,
   transcribeHomeworkVideo,
   type HomeworkVideoAudioSegment,
+  type HomeworkVideoSTTProviderConfig,
 } from "../services/homework-video-transcription.service";
 import { startHomeworkAIVideoWorker } from "../services/homework-ai-video.worker";
 
@@ -62,6 +64,18 @@ interface SubmissionContext {
   rubricSnapshot: unknown;
   gradingMaxScore: number | null;
   submissionAttachments: string[];
+}
+
+async function getConfiguredHomeworkVideoSTTProviders(): Promise<HomeworkVideoSTTProviderConfig[]> {
+  const configuredKeys = await Promise.all(
+    HOMEWORK_VIDEO_STT_PROVIDER_ORDER.map(async (provider) => ({
+      provider,
+      apiKey: await getDecryptedApiKey(provider),
+    })),
+  );
+  return configuredKeys.flatMap(({ provider, apiKey }) => (
+    apiKey?.trim() ? [{ provider, apiKey }] : []
+  ));
 }
 
 const rubricIdSchema = z.object({ rubricId: z.string().uuid() });
@@ -549,6 +563,18 @@ function getVideoAnalysisWarnings(
   };
 }
 
+function getTranscriptionProviderSummary(segments: HomeworkVideoAudioSegment[]) {
+  const providers = [...new Set(segments
+    .map((segment) => segment.provider)
+    .filter((provider): provider is "openai" | "gemini" | "groq" => !!provider))];
+  const models = [...new Set(segments.map((segment) => segment.model).filter(Boolean))];
+  return {
+    provider: providers.length === 1 ? providers[0] : providers.length ? "mixed" : "unknown",
+    model: models.length === 1 ? models[0] : models.length ? "mixed" : "unknown",
+    providersUsed: providers,
+  };
+}
+
 async function processVideoReview(reviewId: string, leaseToken: string): Promise<void> {
   const [review] = await db.select().from(homeworkAiReviews)
     .where(eq(homeworkAiReviews.id, reviewId))
@@ -602,24 +628,25 @@ async function processVideoReview(reviewId: string, leaseToken: string): Promise
     transcriptSegments.length > 0;
   if (!hasReusableTranscript) {
     await updateOwnedVideoStage(reviewId, leaseToken, "transcribing");
-    const openAiApiKey = await getDecryptedApiKey("openai");
-    if (!openAiApiKey) {
-      const error = new Error("Trung tâm chưa cấu hình API Key OpenAI cho Speech-to-Text.");
-      (error as any).code = "AI_OPENAI_KEY_REQUIRED";
+    const speechProviders = await getConfiguredHomeworkVideoSTTProviders();
+    if (!speechProviders.length) {
+      const error = new Error("Chưa có API Key OpenAI, Gemini hoặc Groq đang hoạt động cho Speech-to-Text.");
+      (error as any).code = "AI_STT_NOT_CONFIGURED";
       throw error;
     }
     const transcription = await transcribeHomeworkVideo({
       videoUrl,
-      openAiApiKey,
+      providers: speechProviders,
       existingSegments: priorTranscription?.sourceFingerprint === sourceFingerprint
         ? transcriptSegments
         : [],
+      existingProvider: priorTranscription?.provider,
       onSegment: async (segments) => {
         const partialTranscript = segments.map((segment) => segment.text).filter(Boolean).join("\n\n");
+        const providerSummary = getTranscriptionProviderSummary(segments);
         await saveOwnedVideoTranscription(reviewId, leaseToken, partialTranscript, {
           sourceFingerprint,
-          provider: "openai",
-          model: "gpt-transcribe",
+          ...providerSummary,
           status: "processing",
           durationSeconds: segments.at(-1)?.endSeconds ?? null,
           segments,
@@ -630,11 +657,13 @@ async function processVideoReview(reviewId: string, leaseToken: string): Promise
     transcript = transcription.transcript;
     transcriptSegments = transcription.segments;
     transcriptionWarnings = transcription.warnings;
+    const providerSummary = getTranscriptionProviderSummary(transcriptSegments);
     await saveOwnedVideoTranscription(reviewId, leaseToken, transcript, {
       sourceFingerprint,
-      provider: "openai",
+      ...providerSummary,
       model: transcription.model,
       status: "completed",
+      fallbackUsed: transcription.fallbackUsed,
       durationSeconds: transcription.durationSeconds,
       segments: transcriptSegments,
       warnings: transcriptionWarnings,
@@ -741,7 +770,31 @@ function formatHomeworkVideoWorkerError(error: unknown): { code: string; message
   if (code === "AI_TRANSCRIPT_TOO_LONG") {
     return { code, message: source?.message || "Transcript quá dài để chấm an toàn.", retryable: false };
   }
-  if (code.startsWith("HOMEWORK_VIDEO_") || code === "AI_OPENAI_KEY_REQUIRED" || code === "AI_PROVIDER_NOT_CONFIGURED") {
+  if (code === "AI_STT_NOT_CONFIGURED") {
+    return {
+      code,
+      message: "Hãy cấu hình API Key OpenAI, Gemini hoặc Groq trong Cài đặt AI để nhận diện giọng nói.",
+      retryable: false,
+    };
+  }
+  if (code === "AI_STT_PROVIDERS_FAILED") {
+    const providerLabels: Record<string, string> = {
+      openai: "OpenAI",
+      gemini: "Gemini",
+      groq: "Groq",
+    };
+    const attemptedProviders = Array.isArray(source?.homeworkTranscriptionFailures)
+      ? [...new Set(source.homeworkTranscriptionFailures
+        .map((failure: any) => providerLabels[String(failure?.provider)] ?? null)
+        .filter((provider: string | null): provider is string => !!provider))]
+      : [];
+    return {
+      code,
+      message: `${attemptedProviders.length ? attemptedProviders.join(", ") : "Các nhà cung cấp Speech-to-Text"} chưa nhận diện được video. Hãy kiểm tra API Key/hạn mức hoặc thử lại sau.`,
+      retryable: source?.retryable === true,
+    };
+  }
+  if (code.startsWith("HOMEWORK_VIDEO_") || code === "AI_PROVIDER_NOT_CONFIGURED") {
     return { code, message: source?.message || "Không thể xử lý video.", retryable: false };
   }
   const status = Number(source?.status ?? source?.statusCode ?? source?.response?.status ?? 0);
@@ -1172,9 +1225,6 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       const auth = await authorizeStaff(req, res, surface, action);
       if (!auth) return;
       const { regrade, sourceType } = request;
-      if (sourceType === "video" && !await getDecryptedApiKey("openai")) {
-        return res.status(503).json({ message: "Trung tâm chưa cấu hình API Key OpenAI trong Cài đặt AI để nhận diện giọng nói." });
-      }
       const rubric = getEffectiveRubric(context);
       const providers = await getConfiguredProviders();
       if (!providers.length) return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
@@ -1233,6 +1283,11 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       const reusableTranscript = Array.isArray(reusableSpeech?.segments) && reusableSpeech.segments.length
         ? reusableTranscription
         : null;
+      if (sourceType === "video" && !reusableTranscript && !(await getConfiguredHomeworkVideoSTTProviders()).length) {
+        return res.status(503).json({
+          message: "Hãy cấu hình API Key OpenAI, Gemini hoặc Groq trong Cài đặt AI để nhận diện giọng nói.",
+        });
+      }
       const initialSpeechAnalysis = sourceType === "video"
         ? {
           sourceVideoUrl: selectedVideoUrl,
@@ -1242,8 +1297,10 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
             ? { ...reusableSpeech, sourceFingerprint: videoSourceFingerprint }
             : {
               sourceFingerprint: videoSourceFingerprint,
-              provider: "openai",
-              model: "gpt-transcribe",
+              provider: "auto",
+              model: "provider-fallback",
+              providersUsed: [],
+              fallbackUsed: false,
               status: "queued",
               segments: [],
               warnings: [],

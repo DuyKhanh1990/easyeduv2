@@ -181,3 +181,4 @@
 - [PDF.js worker in Vite](pdfjs-vite-worker.md) — the Replit Vite preview may fail PDF.js dynamic fake-worker loading; bundle with `?worker` and set `workerPort`.
 - [Vietnamese phone imports](vietnam-phone-import-normalization.md) — preserve `0`, convert valid `+84`, and prefix assumed domestic 9-digit numbers without altering other country codes.
 - [SePay provider isolation](sepay-provider-isolation.md) — SePay is an independent payment provider; keep its account connection and webhook flow separate from BIDV.
+- [Homework video STT fallback](homework-video-stt-fallback.md) — use center ai_settings keys in OpenAI→Gemini→Groq order; stop at the first transcript to avoid unnecessary provider charges.

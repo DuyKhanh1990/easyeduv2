@@ -60,6 +60,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   proposeHomeworkRubric: proposeRubricMock,
 }));
 vi.mock("../server/services/homework-video-transcription.service", () => ({
+  HOMEWORK_VIDEO_STT_PROVIDER_ORDER: ["openai", "gemini", "groq"],
   transcribeHomeworkVideo: vi.fn(),
   cleanupStaleHomeworkVideoTempDirs: vi.fn(),
 }));
@@ -320,7 +321,7 @@ describe("homework AI grading routes", () => {
     expect(dbMock.update).not.toHaveBeenCalled();
   });
 
-  it("queues only the selected video and leaves all grading to the background worker", async () => {
+  it("queues the selected video when Gemini and Groq can replace an unavailable OpenAI key", async () => {
     const selectedVideo = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
     let insertedReview: any;
     selectQueue.push(
@@ -337,6 +338,9 @@ describe("homework AI grading routes", () => {
     );
     getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
     getProvidersMock.mockResolvedValue(["gemini"]);
+    getOpenAiKeyMock.mockImplementation(async (provider: string) =>
+      provider === "openai" ? null : `test-center-${provider}-key`
+    );
     dbMock.insert.mockImplementation(() => ({
       values: (value: any) => {
         insertedReview = value;
@@ -359,7 +363,31 @@ describe("homework AI grading routes", () => {
       },
     });
     expect(getOpenAiKeyMock).toHaveBeenCalledWith("openai");
+    expect(getOpenAiKeyMock).toHaveBeenCalledWith("gemini");
+    expect(getOpenAiKeyMock).toHaveBeenCalledWith("groq");
     expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects video grading only when no Speech-to-Text provider is configured", async () => {
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: ["https://storage.example.com/uploads/center-a/speaking.mp4"] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [],
+      [],
+      [],
+    );
+    getOpenAiKeyMock.mockResolvedValue(null);
+    getProvidersMock.mockResolvedValue(["gemini"]);
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "video", videoUrl: "https://storage.example.com/uploads/center-a/speaking.mp4" });
+
+    expect(response.status).toBe(503);
+    expect(response.body.message).toContain("OpenAI, Gemini hoặc Groq");
+    expect(dbMock.insert).not.toHaveBeenCalled();
   });
 
   it("reuses a saved transcript when the teacher requests another video grading pass", async () => {

@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { GoogleGenAI } from "@google/genai";
 import OpenAI, { toFile } from "openai";
 import { downloadPortalUploadToDisk } from "../lib/s3";
 
@@ -13,12 +14,22 @@ const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 export const MAX_HOMEWORK_VIDEO_BYTES = 200 * 1024 * 1024;
 export const MAX_HOMEWORK_VIDEO_DURATION_SECONDS = 60 * 60;
 export const MAX_HOMEWORK_AUDIO_CHUNK_SECONDS = 8 * 60;
+export const HOMEWORK_VIDEO_STT_PROVIDER_ORDER = ["openai", "gemini", "groq"] as const;
+
+export type HomeworkVideoSTTProviderName = typeof HOMEWORK_VIDEO_STT_PROVIDER_ORDER[number];
+
+export interface HomeworkVideoSTTProviderConfig {
+  provider: HomeworkVideoSTTProviderName;
+  apiKey: string;
+}
 
 export interface HomeworkVideoAudioSegment {
   index: number;
   startSeconds: number;
   endSeconds: number;
   text: string;
+  provider?: HomeworkVideoSTTProviderName;
+  model?: string;
 }
 
 interface AudioRange {
@@ -37,6 +48,8 @@ export interface HomeworkVideoTranscription {
   segments: HomeworkVideoAudioSegment[];
   durationSeconds: number;
   model: string;
+  providersUsed: HomeworkVideoSTTProviderName[];
+  fallbackUsed: boolean;
   warnings: string[];
 }
 
@@ -47,7 +60,10 @@ export interface HomeworkVideoTranscriptionDependencies {
   findSilenceBoundaries: (filePath: string) => Promise<number[]>;
   extractAudioChunk: (sourcePath: string, outputPath: string, range: AudioRange) => Promise<void>;
   readChunk: (filePath: string) => Promise<Buffer>;
-  transcribeChunk: (audioBuffer: Buffer, apiKey: string) => Promise<{ text: string; model: string }>;
+  transcribeChunk: (
+    audioBuffer: Buffer,
+    provider: HomeworkVideoSTTProviderConfig,
+  ) => Promise<{ text: string; model: string }>;
   removeTempDir: (dirPath: string) => Promise<void>;
 }
 
@@ -186,15 +202,73 @@ async function extractAudioChunk(
   }
 }
 
-async function transcribeAudioChunk(audioBuffer: Buffer, apiKey: string): Promise<{ text: string; model: string }> {
-  const client = new OpenAI({ apiKey, maxRetries: 0 });
-  const file = await toFile(audioBuffer, "homework-audio.mp3");
-  const response = await client.audio.transcriptions.create({
-    file,
-    model: "gpt-transcribe",
-    response_format: "json",
+async function transcribeAudioChunk(
+  audioBuffer: Buffer,
+  provider: HomeworkVideoSTTProviderConfig,
+): Promise<{ text: string; model: string }> {
+  if (provider.provider === "openai") {
+    const model = "gpt-transcribe";
+    const client = new OpenAI({ apiKey: provider.apiKey, maxRetries: 0 });
+    const file = await toFile(audioBuffer, "homework-audio.mp3");
+    const response = await client.audio.transcriptions.create({
+      file,
+      model,
+      response_format: "json",
+    });
+    return { text: response.text, model };
+  }
+
+  if (provider.provider === "groq") {
+    const model = "whisper-large-v3-turbo";
+    const client = new OpenAI({
+      apiKey: provider.apiKey,
+      baseURL: "https://api.groq.com/openai/v1",
+      maxRetries: 0,
+    });
+    const file = await toFile(audioBuffer, "homework-audio.mp3");
+    const response = await client.audio.transcriptions.create({
+      file,
+      model,
+      response_format: "json",
+    });
+    return { text: response.text, model };
+  }
+
+  const model = "gemini-4-hydrogen";
+  const client = new GoogleGenAI({ apiKey: provider.apiKey });
+  const response = await client.models.generateContent({
+    model,
+    contents: [{
+      role: "user",
+      parts: [
+        {
+          text: [
+            "Transcribe the spoken words in this audio exactly.",
+            "Keep the original language; do not translate, summarize, or add speaker labels.",
+            "Return only the transcript. If no intelligible speech is audible, return an empty response.",
+          ].join(" "),
+        },
+        {
+          inlineData: {
+            mimeType: "audio/mpeg",
+            data: audioBuffer.toString("base64"),
+          },
+        },
+      ],
+    }],
   });
-  return { text: response.text, model: "gpt-transcribe" };
+  return { text: response.text?.trim() ?? "", model };
+}
+
+function isRetryableSTTProviderError(error: unknown): boolean {
+  const source = error as any;
+  const status = Number(source?.status ?? source?.statusCode ?? source?.response?.status ?? 0);
+  const code = String(source?.code ?? "").toLowerCase();
+  const message = String(source?.message ?? "").toLowerCase();
+  const quotaExhausted = /credit|billing|quota|insufficient/.test(`${code} ${message}`);
+  if (quotaExhausted) return false;
+  return [408, 425, 429, 500, 502, 503, 504].includes(status) ||
+    /^(econnreset|econnrefused|etimedout|eai_again|enetunreach)$/.test(code);
 }
 
 const defaultTranscriptionDependencies: HomeworkVideoTranscriptionDependencies = {
@@ -210,6 +284,8 @@ const defaultTranscriptionDependencies: HomeworkVideoTranscriptionDependencies =
 
 export function getHomeworkVideoTranscriptWarnings(
   segments: HomeworkVideoAudioSegment[],
+  providersUsed: HomeworkVideoSTTProviderName[] = [],
+  fallbackUsed = false,
 ): string[] {
   const warnings = [
     "Dịch vụ Speech-to-Text không cung cấp điểm tin cậy; giáo viên cần đối chiếu transcript với video gốc trước khi xác nhận.",
@@ -219,18 +295,30 @@ export function getHomeworkVideoTranscriptWarnings(
   if (segments.some((segment) => !segment.text.trim())) {
     warnings.push("Có đoạn âm thanh không nhận diện được lời nói; hãy kiểm tra các mốc thời gian tương ứng trong video.");
   }
+  if (fallbackUsed || providersUsed.length > 1 || providersUsed.some((provider) => provider !== "openai")) {
+    warnings.push(`Đã dùng Speech-to-Text: ${providersUsed.join(", ")}.`);
+  }
   return warnings;
 }
 
 export async function transcribeHomeworkVideo(input: {
   videoUrl: string;
-  openAiApiKey: string;
+  providers: HomeworkVideoSTTProviderConfig[];
   existingSegments?: HomeworkVideoAudioSegment[];
+  existingProvider?: string | null;
   onSegment?: (segments: HomeworkVideoAudioSegment[]) => Promise<void>;
 }, dependencies: Partial<HomeworkVideoTranscriptionDependencies> = {}): Promise<HomeworkVideoTranscription> {
   const deps = { ...defaultTranscriptionDependencies, ...dependencies };
-  if (!input.openAiApiKey.trim()) {
-    return videoProcessingError("AI_OPENAI_KEY_REQUIRED", "Trung tâm chưa cấu hình API Key OpenAI cho Speech-to-Text.");
+  const providers = HOMEWORK_VIDEO_STT_PROVIDER_ORDER
+    .map((providerName) => input.providers.find((provider) =>
+      provider.provider === providerName && provider.apiKey.trim()
+    ))
+    .filter((provider): provider is HomeworkVideoSTTProviderConfig => !!provider);
+  if (!providers.length) {
+    return videoProcessingError(
+      "AI_STT_NOT_CONFIGURED",
+      "Chưa có API Key OpenAI, Gemini hoặc Groq đang hoạt động cho Speech-to-Text.",
+    );
   }
 
   const tempDir = await deps.createTempDir();
@@ -254,7 +342,9 @@ export async function transcribeHomeworkVideo(input: {
     }
 
     const segments: HomeworkVideoAudioSegment[] = [];
-    let model = "gpt-transcribe";
+    const providersUsed = new Set<HomeworkVideoSTTProviderName>();
+    let fallbackUsed = false;
+    let encounteredProviderFailure = false;
     for (const range of ranges) {
       const cached = input.existingSegments?.find((segment) =>
         segment.index === range.index &&
@@ -262,19 +352,58 @@ export async function transcribeHomeworkVideo(input: {
         Math.abs(segment.endSeconds - range.endSeconds) < 0.5
       );
       let text = cached?.text ?? "";
+      let usedProvider = cached?.provider;
+      let usedModel = cached?.model;
       if (!cached) {
         const chunkPath = path.join(tempDir, `audio-${String(range.index).padStart(3, "0")}.mp3`);
         await deps.extractAudioChunk(sourcePath, chunkPath, range);
         const chunkBuffer = await deps.readChunk(chunkPath);
-        const transcription = await deps.transcribeChunk(chunkBuffer, input.openAiApiKey);
-        text = transcription.text.trim();
-        model = transcription.model;
+        let emptyTranscript: { provider: HomeworkVideoSTTProviderName; model: string } | null = null;
+        const failures: Array<{ provider: HomeworkVideoSTTProviderName; retryable: boolean }> = [];
+        for (const [providerIndex, provider] of providers.entries()) {
+          try {
+            const transcription = await deps.transcribeChunk(chunkBuffer, provider);
+            text = transcription.text.trim();
+            usedProvider = provider.provider;
+            usedModel = transcription.model;
+            if (text) {
+              if (providerIndex > 0 || encounteredProviderFailure) fallbackUsed = true;
+              break;
+            }
+            emptyTranscript = { provider: provider.provider, model: transcription.model };
+          } catch (error) {
+            encounteredProviderFailure = true;
+            failures.push({
+              provider: provider.provider,
+              retryable: isRetryableSTTProviderError(error),
+            });
+          }
+        }
+        if (!text && emptyTranscript) {
+          usedProvider = emptyTranscript.provider;
+          usedModel = emptyTranscript.model;
+        } else if (!text && failures.length === providers.length) {
+          const error = new Error("Các nhà cung cấp Speech-to-Text hiện không xử lý được đoạn âm thanh.");
+          (error as any).code = "AI_STT_PROVIDERS_FAILED";
+          (error as any).retryable = failures.some((failure) => failure.retryable);
+          (error as any).homeworkTranscriptionFailures = failures.map(({ provider, retryable }) => ({ provider, retryable }));
+          throw error;
+        }
+      }
+      if (usedProvider) providersUsed.add(usedProvider);
+      else if (
+        input.existingProvider &&
+        HOMEWORK_VIDEO_STT_PROVIDER_ORDER.includes(input.existingProvider as HomeworkVideoSTTProviderName)
+      ) {
+        providersUsed.add(input.existingProvider as HomeworkVideoSTTProviderName);
       }
       segments.push({
         index: range.index,
         startSeconds: range.startSeconds,
         endSeconds: range.endSeconds,
         text,
+        ...(usedProvider ? { provider: usedProvider } : {}),
+        ...(usedModel ? { model: usedModel } : {}),
       });
       await input.onSegment?.([...segments]);
     }
@@ -290,8 +419,10 @@ export async function transcribeHomeworkVideo(input: {
       transcript,
       segments,
       durationSeconds: probe.durationSeconds,
-      model,
-      warnings: getHomeworkVideoTranscriptWarnings(segments),
+      model: [...new Set(segments.map((segment) => segment.model).filter(Boolean))].join(", ") || "unknown",
+      providersUsed: [...providersUsed],
+      fallbackUsed,
+      warnings: getHomeworkVideoTranscriptWarnings(segments, [...providersUsed], fallbackUsed),
     };
   } finally {
     await deps.removeTempDir(tempDir).catch(() => undefined);
