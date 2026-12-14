@@ -104,6 +104,45 @@ describe("homework AI grading helpers", () => {
     expect(result.strengths).toEqual(["Relevant detail."]);
   });
 
+  it("separates inline feedback headings and sends the assignment prompt to the grader", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
+      score: 4,
+      comment: "Nhận xét chung: Bài phù hợp đề. Điểm tốt: Quan điểm rõ. Điểm cần cải thiện: Thiếu ví dụ. Lỗi cụ thể và cách sửa: Đoạn 2, thêm dẫn chứng. Gợi ý cải thiện: Rà soát đề.",
+    }));
+
+    const result = await gradeHomeworkText(
+      "gemini",
+      assignment,
+      rubric,
+      "<p>First paragraph.</p><p>Second paragraph.</p>",
+    );
+
+    expect(result.overallFeedback).toBe([
+      "Nhận xét chung: Bài phù hợp đề.",
+      "",
+      "Điểm tốt: Quan điểm rõ.",
+      "",
+      "Điểm cần cải thiện: Thiếu ví dụ.",
+      "",
+      "Lỗi cụ thể và cách sửa: Đoạn 2, thêm dẫn chứng.",
+      "",
+      "Gợi ý cải thiện: Rà soát đề.",
+    ].join("\n"));
+
+    const [, , userMessage] = callAIWithRetryMock.mock.calls[0];
+    const sentContext = JSON.parse(userMessage);
+    expect(sentContext).toMatchObject({
+      assignmentTitle: assignment.title,
+      assignmentInstructions: assignment.description,
+      scoringGuidance: [{ name: "Clarity", guidance: "Ideas are understandable." }],
+      maxScore: 5,
+      studentAnswerParagraphs: [
+        { paragraphIndex: 1, text: "First paragraph." },
+        { paragraphIndex: 2, text: "Second paragraph." },
+      ],
+    });
+  });
+
   it("accepts a wrapped response with legacy field aliases and trailing commas", async () => {
     callAIWithRetryMock.mockResolvedValue(
       '```json\n{"result":{"suggestedScore":"4.5/5","feedback":"Clear answer."},}\n```',

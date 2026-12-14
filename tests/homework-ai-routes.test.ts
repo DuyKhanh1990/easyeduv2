@@ -36,7 +36,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   buildOfficialHomeworkComment: vi.fn(() => "Teacher-approved comment"),
   getHomeworkAIModel: vi.fn(() => "test-model"),
   gradeHomeworkText: gradeTextMock,
-  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v3-simple-response",
+  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v4-sectioned-feedback",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
@@ -121,7 +121,7 @@ const submissionContext = {
 const submissionWithoutRubric = { ...submissionContext, rubricId: null, rubricSnapshot: null };
 
 const expectedFingerprint = createHash("sha256").update(JSON.stringify({
-  promptVersion: "text-homework-v3-simple-response",
+  promptVersion: "text-homework-v4-sectioned-feedback",
   assignment: {
     sessionContentId: "assignment-1",
     title: "Homework",
@@ -141,7 +141,7 @@ const review = {
   decisionStatus: "draft",
   provider: "gemini",
   model: "test-model",
-  promptVersion: "text-homework-v3-simple-response",
+  promptVersion: "text-homework-v4-sectioned-feedback",
   assignmentSnapshot: { sessionContentId: "assignment-1", title: "Homework", description: "Write.", dueDate: null },
   rubricSnapshot: rubric,
   aiResult: {
