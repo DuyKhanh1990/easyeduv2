@@ -327,6 +327,7 @@ describe("homework AI grading routes", () => {
       [{ id: "staff-1" }],
       [{ id: "department-assignment-1" }],
       [submissionWithoutRubric],
+      [{ contentType: "homework" }],
       [],
     );
     getModeMock.mockResolvedValue({ gradingProvider: "groq" });
@@ -349,7 +350,6 @@ describe("homework AI grading routes", () => {
       .post("/api/learning-overview/homework-ai/submissions/submission-1/rubric-proposals")
       .send({});
 
-    console.log("rubric-fallback-response", response.status, response.body);
     expect(response.status).toBe(200);
     expect(proposeRubricMock.mock.calls.map(([provider]) => provider)).toEqual(["groq", "gemini"]);
     expect(updateCaptures.at(-1)).toMatchObject({ provider: "gemini", model: "test-model" });
