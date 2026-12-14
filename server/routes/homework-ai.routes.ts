@@ -113,14 +113,16 @@ function reviewFingerprintMatches(
 
 export function safeProviderError(error: unknown): { code: string; message: string } {
   const source = error as any;
+  if (source?.code === "AI_INVALID_RESULT") {
+    return {
+      code: "AI_INVALID_RESULT",
+      message: "AI chưa trả về được gợi ý điểm và nhận xét. Hãy thử lại hoặc dùng nhà cung cấp AI khác.",
+    };
+  }
   if (Array.isArray(source?.homeworkProviderFailures) && source.homeworkProviderFailures.length > 0) {
-    const labels: Record<string, string> = { openai: "ChatGPT", gemini: "Gemini", groq: "Groq" };
-    const summary = source.homeworkProviderFailures
-      .map((failure: any) => `${labels[failure.provider] ?? "AI"}: ${failure.message}`)
-      .join(" ");
     return {
       code: "AI_ALL_PROVIDERS_FAILED",
-      message: `Các nhà cung cấp AI đã cấu hình đều không xử lý được yêu cầu. ${summary}`,
+      message: "AI chưa tạo được gợi ý điểm và nhận xét. Hãy thử lại hoặc kiểm tra cấu hình nhà cung cấp AI.",
     };
   }
   const message = String(source?.message ?? error ?? "").toLowerCase();
@@ -938,7 +940,6 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         return res.status(409).json({ message: "Kết quả AI chưa sẵn sàng hoặc đã được xác nhận." });
       }
 
-      const rubric = homeworkRubricSchema.parse(review.rubricSnapshot);
       const currentRubric = getEffectiveRubric(context);
       const currentText = homeworkHtmlToPlainText(context.answer.submissionContent);
       if (!currentText) {
@@ -955,10 +956,7 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       const confirmation = aiSuggestionConfirmationSchema.parse(req.body ?? {});
       const chosen = review.teacherRevision ?? review.aiResult;
       if (!chosen) return res.status(409).json({ message: "Kết quả AI chưa có điểm để xác nhận." });
-      const revision = validateTeacherRevision(
-        homeworkTeacherRevisionSchema.parse(chosen),
-        rubric,
-      );
+      const revision = homeworkTeacherRevisionSchema.parse(chosen);
       const finalResult: HomeworkAIResult = homeworkAIResultSchema.parse({
         suggestedTotalScore: revision.totalScore,
         maxScore: revision.maxScore,

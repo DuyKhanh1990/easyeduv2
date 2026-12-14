@@ -36,7 +36,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   buildOfficialHomeworkComment: vi.fn(() => "Teacher-approved comment"),
   getHomeworkAIModel: vi.fn(() => "test-model"),
   gradeHomeworkText: gradeTextMock,
-  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v2",
+  HOMEWORK_AI_PROMPT_VERSION: "text-homework-v3-simple-response",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
@@ -121,7 +121,7 @@ const submissionContext = {
 const submissionWithoutRubric = { ...submissionContext, rubricId: null, rubricSnapshot: null };
 
 const expectedFingerprint = createHash("sha256").update(JSON.stringify({
-  promptVersion: "text-homework-v2",
+  promptVersion: "text-homework-v3-simple-response",
   assignment: {
     sessionContentId: "assignment-1",
     title: "Homework",
@@ -141,7 +141,7 @@ const review = {
   decisionStatus: "draft",
   provider: "gemini",
   model: "test-model",
-  promptVersion: "text-homework-v2",
+  promptVersion: "text-homework-v3-simple-response",
   assignmentSnapshot: { sessionContentId: "assignment-1", title: "Homework", description: "Write.", dueDate: null },
   rubricSnapshot: rubric,
   aiResult: {
@@ -207,6 +207,10 @@ describe("homework AI grading routes", () => {
     });
     expect(safeProviderError({ status: 404, message: "model id unavailable" }).code).toBe("AI_PROVIDER_MODEL");
     expect(safeProviderError({ status: 503, message: "upstream unavailable" }).code).toBe("AI_PROVIDER_CONNECTION");
+    expect(safeProviderError({ code: "AI_INVALID_RESULT" })).toMatchObject({
+      code: "AI_INVALID_RESULT",
+      message: "AI chưa trả về được gợi ý điểm và nhận xét. Hãy thử lại hoặc dùng nhà cung cấp AI khác.",
+    });
     expect(safeProviderError({
       homeworkProviderFailures: [
         { provider: "groq", code: "AI_PROVIDER_AUTH", message: "Groq: kiểm tra API key." },

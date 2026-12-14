@@ -74,30 +74,10 @@ describe("homework AI grading helpers", () => {
     expect(callAIWithRetryMock).toHaveBeenCalledOnce();
   });
 
-  it("normalizes the score total and verifies evidence against the actual text", async () => {
+  it("normalizes a compact score and comment response", async () => {
     callAIWithRetryMock.mockResolvedValue(JSON.stringify({
-      suggestedTotalScore: 5,
-      maxScore: 5,
-      criteria: [{
-        criterionId: "clarity",
-        criterionName: "Clarity",
-        score: 4,
-        maxScore: 5,
-        feedback: "The idea is mostly clear.",
-        evidence: [{
-          quote: "I visited the old museum.",
-          paragraphIndex: 99,
-          explanation: "This directly answers the prompt.",
-        }],
-        issues: [{
-          quote: "A quote that is not in the answer.",
-          paragraphIndex: 2,
-          issue: "The detail is unsupported.",
-          deductionReason: "The detail is not present in the response.",
-          suggestedCorrection: "Remove or explain the detail.",
-        }],
-      }],
-      overallFeedback: "A clear response.",
+      score: 4,
+      comment: "Bài viết đáp ứng đề. Câu cuối chưa nêu rõ trải nghiệm; bổ sung một ví dụ cụ thể.",
       strengths: ["Relevant detail."],
       weaknesses: ["One unsupported detail."],
       improvementSuggestions: ["Check each detail against the prompt."],
@@ -111,31 +91,37 @@ describe("homework AI grading helpers", () => {
     );
 
     expect(result.suggestedTotalScore).toBe(4);
-    expect(result.criteria[0].evidence[0]).toMatchObject({
-      paragraphIndex: 2,
-      verified: true,
-    });
-    expect(result.criteria[0].issues[0]).toMatchObject({
-      paragraphIndex: null,
-      verified: false,
+    expect(result.maxScore).toBe(5);
+    expect(result.overallFeedback).toContain("bổ sung một ví dụ");
+    expect(result.criteria).toHaveLength(1);
+    expect(result.criteria[0]).toMatchObject({
+      criterionId: "overall",
+      score: 4,
+      maxScore: 5,
+      evidence: [],
+      issues: [],
     });
     expect(result.strengths).toEqual(["Relevant detail."]);
   });
 
-  it("rejects results that add, omit, or rename rubric criteria", async () => {
-    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
-      suggestedTotalScore: 5,
-      maxScore: 5,
-      criteria: [{
-        criterionId: "new-criterion",
-        criterionName: "New criterion",
-        score: 5,
-        maxScore: 5,
-      }],
-    }));
+  it("accepts a wrapped response with legacy field aliases and trailing commas", async () => {
+    callAIWithRetryMock.mockResolvedValue(
+      '```json\n{"result":{"suggestedScore":"4.5/5","feedback":"Clear answer."},}\n```',
+    );
 
+    const result = await gradeHomeworkText("openai", assignment, rubric, "An answer.");
+    expect(result.suggestedTotalScore).toBe(4.5);
+    expect(result.overallFeedback).toBe("Clear answer.");
+  });
+
+  it("rejects missing feedback and scores outside the configured scale", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({ score: 4 }));
     await expect(gradeHomeworkText("openai", assignment, rubric, "An answer."))
-      .rejects.toThrow(/không khớp rubric/i);
+      .rejects.toMatchObject({ code: "AI_INVALID_RESULT" });
+
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({ score: 6, comment: "Too high." }));
+    await expect(gradeHomeworkText("openai", assignment, rubric, "An answer."))
+      .rejects.toMatchObject({ code: "AI_INVALID_RESULT" });
   });
 
   it("fails explicitly when the provider errors or the answer exceeds the limit", async () => {
