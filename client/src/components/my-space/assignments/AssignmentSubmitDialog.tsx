@@ -397,7 +397,6 @@ export function AssignmentSubmitDialog({
     ? videoReviewForSelected.speechAnalysis.transcription.providersUsed as string[]
     : [];
   const videoSTTFallbackUsed = videoReviewForSelected?.speechAnalysis?.transcription?.fallbackUsed === true;
-  const videoAnalysis = videoReviewForSelected?.aiResult?.videoAnalysis;
 
   if (!open) return null;
 
@@ -710,46 +709,6 @@ export function AssignmentSubmitDialog({
                         </div>
                       )}
 
-                      {videoAnalysis && (
-                        <div className="space-y-2">
-                          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                            <p className="font-semibold">Đây chỉ là đề xuất của AI. Giáo viên cần kiểm tra transcript và video gốc trước khi xác nhận.</p>
-                            <p className="mt-1">Điểm nội dung, ngữ pháp, từ vựng và hoàn thành yêu cầu là các điểm tham khảo riêng trên thang 10; tổng điểm vẫn theo rubric của bài. Không chấm phát âm, trọng âm hoặc ngữ điệu.</p>
-                          </div>
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {videoAnalysis.dimensions.map((dimension) => (
-                              <div key={dimension.id} className="rounded-lg border border-border bg-background p-2.5 text-sm">
-                                <p className="font-semibold text-foreground">{dimension.label}: {dimension.score.toFixed(1)} / 10</p>
-                                <p className="mt-1 text-muted-foreground">{dimension.feedback}</p>
-                                {dimension.evidence.map((evidence, index) => (
-                                  <p key={`evidence-${index}`} className="mt-2 text-xs text-foreground">
-                                    {evidence.verified ? "Bằng chứng" : "Bằng chứng cần kiểm tra"} · đoạn {evidence.paragraphIndex ?? "?"}: “{evidence.quote}”
-                                  </p>
-                                ))}
-                                {dimension.issues.map((issue, index) => (
-                                  <div key={`issue-${index}`} className="mt-2 rounded bg-red-50 p-2 text-xs text-red-900">
-                                    <p className="font-medium">{issue.issue}</p>
-                                    {issue.quote && <p className="mt-1">“{issue.quote}” · đoạn {issue.paragraphIndex ?? "?"}</p>}
-                                    {issue.deductionReason && <p className="mt-1">Lý do trừ điểm: {issue.deductionReason}</p>}
-                                    {issue.suggestedCorrection && <p className="mt-1">Cách sửa: {issue.suggestedCorrection}</p>}
-                                    {!issue.verified && <p className="mt-1 font-medium">Không xác minh được trích dẫn trong transcript.</p>}
-                                  </div>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
-                          {videoAnalysis.warnings.length > 0 && (
-                            <ul className="list-disc space-y-1 pl-5 text-xs text-amber-900">
-                              {videoAnalysis.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-                            </ul>
-                          )}
-                          {videoReviewForSelected?.aiResult && (
-                            <p className="text-xs font-semibold text-foreground">
-                              Điểm tổng AI đề xuất: {videoReviewForSelected.aiResult.suggestedTotalScore} / {videoReviewForSelected.aiResult.maxScore}
-                            </p>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>

@@ -57,4 +57,55 @@ describe("homework AI suggestion fields", () => {
       "<p><strong>Nhận xét chung</strong></p><ul><li>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</li></ul>",
     );
   });
+
+  it("keeps video grading evidence in the comment but omits transcript operation warnings", () => {
+    const result: HomeworkAIResult = {
+      suggestedTotalScore: 3,
+      maxScore: 10,
+      criteria: [{
+        criterionId: "overall",
+        criterionName: "Đánh giá tổng thể",
+        score: 3,
+        maxScore: 10,
+        feedback: "",
+        evidence: [],
+        issues: [],
+      }],
+      overallFeedback: "Nhận xét chung: Bài nói chưa trả lời đúng đề.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+      videoAnalysis: {
+        transcriptAdequate: true,
+        adequacyReason: "",
+        transcriptionConfidence: "unavailable",
+        warnings: ["Dịch vụ Speech-to-Text không cung cấp điểm tin cậy."],
+        dimensions: [
+          {
+            id: "content",
+            label: "Nội dung bài nói",
+            score: 1,
+            maxScore: 10,
+            feedback: "Nội dung lạc đề.",
+            evidence: [{
+              quote: "She has a kite.",
+              paragraphIndex: 1,
+              explanation: "Câu trả lời không theo yêu cầu.",
+              verified: true,
+            }],
+            issues: [],
+          },
+          { id: "grammar", label: "Ngữ pháp", score: 6, maxScore: 10, feedback: "", evidence: [], issues: [] },
+          { id: "vocabulary", label: "Từ vựng", score: 5, maxScore: 10, feedback: "", evidence: [], issues: [] },
+          { id: "task_completion", label: "Hoàn thành yêu cầu", score: 0, maxScore: 10, feedback: "", evidence: [], issues: [] },
+        ],
+      },
+    };
+
+    const comment = buildHomeworkAISuggestion(result).comment;
+    expect(comment).toContain("Nội dung bài nói: 1.0 / 10");
+    expect(comment).toContain("She has a kite.");
+    expect(comment).not.toContain("Lưu ý kiểm tra transcript");
+    expect(comment).not.toContain("không cung cấp điểm tin cậy");
+  });
 });

@@ -110,7 +110,6 @@ export function buildHomeworkAISuggestion(result: HomeworkAIResult): { score: st
       )
     );
     addSection("Lỗi cụ thể và cách sửa", issues);
-    addSection("Lưu ý kiểm tra transcript", result.videoAnalysis.warnings);
   }
 
   const escapeHtml = (value: string) => value

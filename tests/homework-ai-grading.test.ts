@@ -333,6 +333,10 @@ describe("homework AI grading helpers", () => {
       quote: "She has a kite.",
       verified: true,
     });
+    const officialComment = buildOfficialHomeworkComment(result);
+    expect(officialComment).toContain("Nội dung bài nói: 1/10");
+    expect(officialComment).not.toContain("Lưu ý transcript");
+    expect(officialComment).not.toContain("lạc đề; không hoàn thành yêu cầu bài tập");
   });
 
   it("refuses to score when the recognized words are unintelligible", async () => {

@@ -497,7 +497,6 @@ export function buildOfficialHomeworkComment(result: HomeworkAIResult): string {
         if (issue.suggestedCorrection) lines.push(`Cách sửa: ${issue.suggestedCorrection}`);
       }
     }
-    for (const warning of result.videoAnalysis.warnings) lines.push(`Lưu ý transcript: ${warning}`);
   }
   if (result.strengths.length) lines.push(`Điểm mạnh: ${result.strengths.join("; ")}`);
   if (result.weaknesses.length) lines.push(`Điểm cần cải thiện: ${result.weaknesses.join("; ")}`);
