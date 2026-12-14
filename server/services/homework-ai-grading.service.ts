@@ -4,6 +4,7 @@ import {
   homeworkRubricSchema,
   homeworkVideoAnalysisSchema,
   type HomeworkAIResult,
+  type HomeworkAISourceResult,
   type HomeworkVideoAnalysis,
   type HomeworkRubricInput,
 } from "@shared/homework-ai-grading";
@@ -14,6 +15,43 @@ export const HOMEWORK_VIDEO_AI_PROMPT_VERSION = "video-homework-v2-off-topic-sco
 export const HOMEWORK_RUBRIC_PROMPT_VERSION = "rubric-proposal-v1";
 export const MAX_HOMEWORK_TEXT_CHARS = 25_000;
 export const MAX_HOMEWORK_VIDEO_TRANSCRIPT_CHARS = 60_000;
+
+export function aggregateHomeworkAISources(
+  sourceResults: HomeworkAISourceResult[],
+  rubric: HomeworkRubricInput,
+): HomeworkAIResult {
+  if (!sourceResults.length) throw invalidAIGradeError();
+  const scoreOutOfTen = Number((
+    sourceResults.reduce((sum, source) => sum + source.scoreOutOfTen, 0) / sourceResults.length
+  ).toFixed(2));
+  const suggestedTotalScore = Number((scoreOutOfTen / 10 * rubric.maxScore).toFixed(2));
+  let allocated = 0;
+  const criteria = rubric.criteria.map((criterion, index) => {
+    const score = index === rubric.criteria.length - 1
+      ? Number((suggestedTotalScore - allocated).toFixed(2))
+      : Number((suggestedTotalScore * criterion.maxScore / rubric.maxScore).toFixed(2));
+    allocated += score;
+    return {
+      criterionId: criterion.id,
+      criterionName: criterion.name,
+      score,
+      maxScore: criterion.maxScore,
+      feedback: "Điểm được phân bổ theo tỷ trọng rubric từ điểm trung bình các phần bài nộp.",
+      evidence: [],
+      issues: [],
+    };
+  });
+  return homeworkAIResultSchema.parse({
+    suggestedTotalScore,
+    maxScore: rubric.maxScore,
+    criteria,
+    overallFeedback: `Điểm chung là trung bình ${scoreOutOfTen}/10 của ${sourceResults.length} phần bài làm; điểm được quy đổi theo thang ${rubric.maxScore}.`,
+    strengths: [],
+    weaknesses: [],
+    improvementSuggestions: [],
+    sourceResults,
+  });
+}
 
 const proposedRubricDraftSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -455,6 +493,15 @@ export async function gradeHomeworkVideoTranscript(
 }
 
 export function buildOfficialHomeworkComment(result: HomeworkAIResult): string {
+  if (result.sourceResults?.length) {
+    return result.sourceResults.map((source) => {
+      const sourceResult = homeworkAIResultSchema.parse(source.aiResult);
+      return [
+        `${source.label} — ${source.scoreOutOfTen}/10`,
+        buildOfficialHomeworkComment(sourceResult),
+      ].filter(Boolean).join("\n");
+    }).join("\n\n");
+  }
   const lines: string[] = [];
   if (result.overallFeedback.trim()) lines.push(`Nhận xét chung: ${result.overallFeedback.trim()}`);
 

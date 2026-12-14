@@ -86,6 +86,17 @@ export const homeworkVideoAnalysisSchema = z.object({
   }
 });
 
+const homeworkAISourceResultSchema = z.object({
+  sourceKey: z.string().min(1).max(300),
+  sourceType: z.enum(["text", "video"]),
+  label: z.string().min(1).max(300),
+  sourceFingerprint: z.string().length(64),
+  scoreOutOfTen: z.number().finite().min(0).max(10),
+  provider: z.string().max(20).optional(),
+  model: z.string().max(120).optional(),
+  aiResult: z.record(z.string(), z.unknown()),
+});
+
 export const homeworkAIResultSchema = z.object({
   suggestedTotalScore: z.number().finite().min(0).max(1000),
   maxScore: z.number().finite().positive().max(1000),
@@ -95,6 +106,7 @@ export const homeworkAIResultSchema = z.object({
   weaknesses: z.array(z.string().max(1200)).max(20).default([]),
   improvementSuggestions: z.array(z.string().max(1200)).max(20).default([]),
   videoAnalysis: homeworkVideoAnalysisSchema.optional(),
+  sourceResults: z.array(homeworkAISourceResultSchema).min(1).max(21).optional(),
 });
 
 export const homeworkTeacherRevisionSchema = z.object({
@@ -137,6 +149,7 @@ export type HomeworkEvidence = z.infer<typeof homeworkEvidenceSchema>;
 export type HomeworkIssue = z.infer<typeof homeworkIssueSchema>;
 export type HomeworkCriterionResult = z.infer<typeof homeworkCriterionResultSchema>;
 export type HomeworkAIResult = z.infer<typeof homeworkAIResultSchema>;
+export type HomeworkAISourceResult = z.infer<typeof homeworkAISourceResultSchema>;
 export type HomeworkVideoDimension = z.infer<typeof homeworkVideoDimensionSchema>;
 export type HomeworkVideoAnalysis = z.infer<typeof homeworkVideoAnalysisSchema>;
 export type HomeworkTeacherRevision = z.infer<typeof homeworkTeacherRevisionSchema>;

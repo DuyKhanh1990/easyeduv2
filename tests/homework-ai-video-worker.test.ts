@@ -19,6 +19,7 @@ describe("homework video AI worker queue", () => {
 
     expect(claimed).toEqual({ id: "review-1", leaseToken: "lease-1", attempts: 2 });
     expect(sql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(sql).toContain("source_type IN ('video', 'combined')");
     expect(sql).toContain("status = 'processing'");
     expect(sql).toContain("leaseExpiresAt");
     expect(sql).toContain("leaseToken");

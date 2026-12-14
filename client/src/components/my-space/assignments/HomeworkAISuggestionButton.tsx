@@ -15,7 +15,7 @@ export interface HomeworkAIReviewRow {
   id: string;
   status: "queued" | "processing" | "completed" | "failed";
   decisionStatus: "draft" | "applied";
-  sourceType: "text" | "video";
+  sourceType: "text" | "video" | "combined";
   transcript?: string | null;
   speechAnalysis?: Record<string, any> | null;
   aiResult: HomeworkAIResult | null;
@@ -28,8 +28,8 @@ interface Props {
   permissionContext: "my-space" | "education";
   canModify: boolean;
   hasText: boolean;
-  sourceType: "text" | "video" | null;
-  videoUrl?: string;
+  sourceType: "combined";
+  videoUrls: string[];
   trigger: number;
   onActionStateChange: (state: HomeworkAIHeaderActionState) => void;
   onSuggestionReady: (review: HomeworkAIReviewRow, score: string, comment: string) => void;
@@ -48,6 +48,27 @@ async function requestJson<T>(method: string, path: string, body?: unknown): Pro
 }
 
 export function buildHomeworkAISuggestion(result: HomeworkAIResult): { score: string; comment: string } {
+  if (result.sourceResults?.length) {
+    const escapeHeading = (value: string) => value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+    const sections = result.sourceResults.map((source) => {
+      const sourceResult = source.aiResult as unknown as HomeworkAIResult;
+      const sourceComment = buildHomeworkAISuggestion(sourceResult).comment;
+      return [
+        `<p style="color:#17365d"><strong>${escapeHeading(source.label)} — ${source.scoreOutOfTen.toFixed(1)} / 10</strong></p>`,
+        sourceComment,
+      ].join("");
+    });
+    return {
+      score: `${Number(result.suggestedTotalScore.toFixed(2))} / ${Number(result.maxScore.toFixed(2))}`,
+      comment: sections.join(""),
+    };
+  }
+
   const sections: Array<{ heading: string; items: string[] }> = [];
   const headingAliases = new Map([
     ["nhận xét chung", "Nhận xét chung"],
@@ -134,7 +155,7 @@ export function HomeworkAISuggestionButton({
   canModify,
   hasText,
   sourceType,
-  videoUrl,
+  videoUrls,
   trigger,
   onActionStateChange,
   onSuggestionReady,
@@ -152,7 +173,7 @@ export function HomeworkAISuggestionButton({
   const handledReviewId = useRef<string | null>(null);
 
   const reviewQuery = useQuery({
-    queryKey: [prefix, "ai-suggestion", studentSessionContentId, activeReviewId, sourceType, videoUrl],
+    queryKey: [prefix, "ai-suggestion", studentSessionContentId, activeReviewId, sourceType, videoUrls],
     enabled: !!studentSessionContentId,
     queryFn: () => requestJson<HomeworkAIReviewRow | null>(
       "GET",
@@ -175,22 +196,22 @@ export function HomeworkAISuggestionButton({
     setMessage(null);
     hasPreviousAIReview.current = false;
     handledReviewId.current = null;
-  }, [sourceType, videoUrl]);
+  }, [sourceType, videoUrls]);
 
   useEffect(() => {
     const review = reviewQuery.data;
     if (activeReviewId || !review) return;
-    const sourceMatches = review.sourceType === sourceType &&
-      (sourceType !== "video" || review.speechAnalysis?.sourceVideoUrl === videoUrl);
+    const sourceMatches = review.sourceType === sourceType;
     if (!sourceMatches || review.isStale || review.decisionStatus !== "draft") return;
     onReviewUpdate?.(review);
     if (review.status === "queued" || review.status === "processing") setStatus("running");
     if (review.status === "completed") setStatus("completed");
     if (review.status === "failed") {
+      hasPreviousAIReview.current = false;
       setStatus("failed");
       setMessage(review.errorMessage);
     }
-  }, [activeReviewId, onReviewUpdate, reviewQuery.data, sourceType, videoUrl]);
+  }, [activeReviewId, onReviewUpdate, reviewQuery.data, sourceType]);
 
   const startMutation = useMutation({
     mutationFn: () => requestJson<{ id: string }>(
@@ -198,11 +219,12 @@ export function HomeworkAISuggestionButton({
       `${prefix}/submissions/${studentSessionContentId}/reviews`,
       {
         regrade: hasPreviousAIReview.current,
-        sourceType: sourceType ?? "text",
-        ...(sourceType === "video" && videoUrl ? { videoUrl } : {}),
+        sourceType,
+        videoUrls,
       },
     ),
     onSuccess: (review) => {
+      handledReviewId.current = null;
       setMessage(null);
       setStatus("running");
       setActiveReviewId(review.id);
@@ -219,29 +241,19 @@ export function HomeworkAISuggestionButton({
     reviewQuery.data?.status === "completed" &&
     reviewQuery.data.decisionStatus === "draft" &&
     !reviewQuery.data.isStale &&
-    reviewQuery.data.sourceType === sourceType &&
-    (sourceType !== "video" || reviewQuery.data.speechAnalysis?.sourceVideoUrl === videoUrl);
+    reviewQuery.data.sourceType === sourceType;
   const actionState = useMemo<HomeworkAIHeaderActionState>(() => ({
     label: loading
-      ? "Đang chấm AI..."
-      : !sourceType
-        ? "Chọn nội dung"
-        : sourceType === "video"
-          ? status === "failed"
-            ? "Thử lại video AI"
-            : status === "completed"
-              ? cachedReviewMatches && !hasPreviousAIReview.current ? "Xem gợi ý video" : "Chấm lại video"
-              : "AI chấm video"
-        : status === "failed"
-          ? "Thử lại AI"
-          : status === "completed"
-            ? cachedReviewMatches && !hasPreviousAIReview.current ? "Xem gợi ý AI" : "Chấm lại AI"
-            : "AI gợi ý điểm",
-    disabled: !canModify || !sourceType || (sourceType === "video" && !videoUrl) ||
-      (sourceType === "text" && !hasText) || loading,
+      ? "Đang chấm toàn bộ bài..."
+      : status === "failed"
+        ? "Thử lại phần chưa chấm"
+        : status === "completed"
+          ? cachedReviewMatches && !hasPreviousAIReview.current ? "Xem gợi ý AI" : "Chấm lại toàn bộ bài"
+          : "AI chấm toàn bộ bài",
+    disabled: !canModify || (!hasText && videoUrls.length === 0) || loading,
     loading,
     message,
-  }), [cachedReviewMatches, canModify, hasText, loading, message, sourceType, status, videoUrl]);
+  }), [cachedReviewMatches, canModify, hasText, loading, message, sourceType, status, videoUrls]);
 
   useEffect(() => {
     onActionStateChange(actionState);
@@ -250,18 +262,18 @@ export function HomeworkAISuggestionButton({
   useEffect(() => {
     if (!trigger || trigger === handledTrigger.current) return;
     handledTrigger.current = trigger;
-    if (!canModify || !sourceType || (sourceType === "video" && !videoUrl) ||
-      (sourceType === "text" && !hasText) || loading) return;
+    if (!canModify || (!hasText && videoUrls.length === 0) || loading) return;
     setMessage(null);
     setStatus("running");
     startMutation.mutate();
-  }, [canModify, hasText, loading, sourceType, startMutation, trigger, videoUrl]);
+  }, [canModify, hasText, loading, sourceType, startMutation, trigger, videoUrls]);
 
   useEffect(() => {
     const review = reviewQuery.data;
     if (!review || review.id !== activeReviewId || handledReviewId.current === review.id) return;
     if (review.status === "failed" || review.isStale || (review.status === "completed" && !review.aiResult)) {
       handledReviewId.current = review.id;
+      hasPreviousAIReview.current = false;
       setStatus("failed");
       const errorMessage = review.isStale
         ? "Bài nộp đã thay đổi sau lần AI chấm. Hãy chấm lại để lấy gợi ý mới."

@@ -6,6 +6,7 @@ import {
   gradeHomeworkText,
   gradeHomeworkVideoTranscript,
   buildOfficialHomeworkComment,
+  aggregateHomeworkAISources,
   type HomeworkAssignmentContext,
 } from "../server/services/homework-ai-grading.service";
 import {
@@ -55,6 +56,60 @@ describe("homework AI grading helpers", () => {
       ...rubric,
       maxScore: 10,
     })).toThrow();
+  });
+
+  it("averages source scores on ten and converts the mean to the rubric scale", () => {
+    const aggregate = aggregateHomeworkAISources([
+      {
+        sourceKey: "text",
+        sourceType: "text",
+        label: "A — BÀI VIẾT",
+        sourceFingerprint: "a".repeat(64),
+        scoreOutOfTen: 8,
+        aiResult: {} as Record<string, unknown>,
+      },
+      {
+        sourceKey: "video-1",
+        sourceType: "video",
+        label: "B — VIDEO 1",
+        sourceFingerprint: "b".repeat(64),
+        scoreOutOfTen: 6,
+        aiResult: {} as Record<string, unknown>,
+      },
+      {
+        sourceKey: "video-2",
+        sourceType: "video",
+        label: "C — VIDEO 2",
+        sourceFingerprint: "c".repeat(64),
+        scoreOutOfTen: 9,
+        aiResult: {} as Record<string, unknown>,
+      },
+    ], { ...rubric, maxScore: 10, criteria: [{ ...rubric.criteria[0], maxScore: 10 }] });
+
+    expect(aggregate.suggestedTotalScore).toBe(7.67);
+    expect(aggregate.maxScore).toBe(10);
+    expect(aggregate.sourceResults?.map((source) => source.scoreOutOfTen)).toEqual([8, 6, 9]);
+
+    const converted = aggregateHomeworkAISources([
+      {
+        sourceKey: "text",
+        sourceType: "text",
+        label: "A — BÀI VIẾT",
+        sourceFingerprint: "a".repeat(64),
+        scoreOutOfTen: 8,
+        aiResult: {} as Record<string, unknown>,
+      },
+      {
+        sourceKey: "video-1",
+        sourceType: "video",
+        label: "B — VIDEO 1",
+        sourceFingerprint: "b".repeat(64),
+        scoreOutOfTen: 6,
+        aiResult: {} as Record<string, unknown>,
+      },
+    ], rubric);
+    expect(converted.suggestedTotalScore).toBe(3.5);
+    expect(converted.maxScore).toBe(5);
   });
 
   it("proposes a rubric draft but does not mark it approved", async () => {

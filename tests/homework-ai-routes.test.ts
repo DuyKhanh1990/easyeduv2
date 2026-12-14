@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { processReview, registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
+import { processCombinedReview, processReview, registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
 
 const {
   dbMock,
@@ -14,6 +14,8 @@ const {
   getOpenAiKeyMock,
   gradeTextMock,
   gradeVideoMock,
+  aggregateSourcesMock,
+  transcribeVideoMock,
   proposeRubricMock,
 } = vi.hoisted(() => ({
   dbMock: {
@@ -30,6 +32,8 @@ const {
   getOpenAiKeyMock: vi.fn(),
   gradeTextMock: vi.fn(),
   gradeVideoMock: vi.fn(),
+  aggregateSourcesMock: vi.fn(),
+  transcribeVideoMock: vi.fn(),
   proposeRubricMock: vi.fn(),
 }));
 
@@ -52,6 +56,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   getHomeworkAIModel: vi.fn(() => "test-model"),
   gradeHomeworkText: gradeTextMock,
   gradeHomeworkVideoTranscript: gradeVideoMock,
+  aggregateHomeworkAISources: aggregateSourcesMock,
   HOMEWORK_AI_PROMPT_VERSION: "text-homework-v4-sectioned-feedback",
   HOMEWORK_VIDEO_AI_PROMPT_VERSION: "video-homework-v2-off-topic-scoring",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
@@ -61,7 +66,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
 }));
 vi.mock("../server/services/homework-video-transcription.service", () => ({
   HOMEWORK_VIDEO_STT_PROVIDER_ORDER: ["openai", "gemini", "groq"],
-  transcribeHomeworkVideo: vi.fn(),
+  transcribeHomeworkVideo: transcribeVideoMock,
   cleanupStaleHomeworkVideoTempDirs: vi.fn(),
 }));
 vi.mock("../server/services/homework-ai-video.worker", () => ({
@@ -226,6 +231,9 @@ describe("homework AI grading routes", () => {
     getOpenAiKeyMock.mockReset().mockResolvedValue("test-center-openai-key");
     gradeTextMock.mockReset();
     gradeVideoMock.mockReset();
+    aggregateSourcesMock.mockReset();
+    transcribeVideoMock.mockReset();
+    poolMock.query.mockReset().mockResolvedValue({ rowCount: 1, rows: [] });
     proposeRubricMock.mockReset();
   });
 
@@ -366,6 +374,472 @@ describe("homework AI grading routes", () => {
     expect(getOpenAiKeyMock).toHaveBeenCalledWith("gemini");
     expect(getOpenAiKeyMock).toHaveBeenCalledWith("groq");
     expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("queues one combined review for submitted text and every attached video", async () => {
+    const videoOne = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const videoTwo = "https://storage.example.com/uploads/center-a/speaking-2.mov";
+    let insertedReview: any;
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: [videoOne, "https://storage.example.com/uploads/image.png", videoTwo] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [],
+      [],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.insert.mockImplementation(() => ({
+      values: (value: any) => {
+        insertedReview = value;
+        return { returning: async () => [{ id: "combined-review-1" }] };
+      },
+    }));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "combined" });
+
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ id: "combined-review-1", status: "queued", sourceType: "combined" });
+    expect(insertedReview).toMatchObject({
+      sourceType: "combined",
+      promptVersion: "homework-batch-v1",
+      speechAnalysis: {
+        processing: { stage: "queued", attempts: 0 },
+        batchSources: [
+          { sourceKey: "text", label: "A — BÀI VIẾT", sourceType: "text", status: "queued" },
+          { label: "B — VIDEO 1", sourceType: "video", videoUrl: videoOne, status: "queued" },
+          { label: "C — VIDEO 2", sourceType: "video", videoUrl: videoTwo, status: "queued" },
+        ],
+      },
+    });
+  });
+
+  it("queues a video-only combined review without requiring text input", async () => {
+    const videoUrl = "https://storage.example.com/uploads/center-a/response.mov";
+    let insertedReview: any;
+    selectQueue.push(
+      [{ ...submissionContext, submissionContent: "", submissionAttachments: [videoUrl] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [],
+      [],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.insert.mockImplementation(() => ({
+      values: (value: any) => {
+        insertedReview = value;
+        return { returning: async () => [{ id: "video-only-batch" }] };
+      },
+    }));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "combined" });
+
+    expect(response.status).toBe(202);
+    expect(insertedReview.speechAnalysis.batchSources).toMatchObject([
+      { sourceType: "video", label: "A — VIDEO 1", videoUrl, status: "queued" },
+    ]);
+  });
+
+  it("resumes a failed combined review without dropping completed source results", async () => {
+    const videoUrl = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const assignment = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const inputFingerprint = createHash("sha256").update(JSON.stringify({
+      promptVersion: "text-homework-v4-sectioned-feedback+video-homework-v2-off-topic-scoring",
+      sourceType: "combined",
+      assignment,
+      rubric,
+      answer: "<p>My answer.</p>",
+      videoUrls: [videoUrl],
+    })).digest("hex");
+    const failedReview = {
+      ...review,
+      sourceType: "combined",
+      status: "failed",
+      inputFingerprint,
+      aiResult: { sourceResults: [{ sourceKey: "text", scoreOutOfTen: 8 }] },
+      speechAnalysis: {
+        processing: { stage: "failed", attempts: 3 },
+        batchSources: [
+          { sourceKey: "text", sourceType: "text", status: "completed" },
+          { sourceKey: "video-1", sourceType: "video", status: "failed", errorMessage: "temporary error" },
+        ],
+      },
+    };
+    const resumedReview = { ...failedReview, status: "queued" };
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: [videoUrl] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [failedReview],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.update.mockImplementationOnce(() => writeBuilder([resumedReview], updateCaptures));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "combined" });
+
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ id: "review-1", status: "queued", resumed: true });
+    expect(updateCaptures[0]).toMatchObject({
+      status: "queued",
+      speechAnalysis: {
+        batchSources: [
+          { sourceKey: "text", status: "completed" },
+          { sourceKey: "video-1", status: "queued" },
+        ],
+        processing: { attempts: 0, stage: "queued", leaseToken: null },
+      },
+    });
+  });
+
+  it("processes text and videos in one batch and stores per-source draft results", async () => {
+    const videoUrl = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const assignment = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const videoSourceFingerprint = createHash("sha256")
+      .update(`submission-1:${videoUrl}`)
+      .digest("hex");
+    const batchSources = [
+      {
+        sourceKey: "text",
+        sourceType: "text",
+        label: "A — BÀI VIẾT",
+        sourceFingerprint: "a".repeat(64),
+        status: "queued",
+      },
+      {
+        sourceKey: "video-1",
+        sourceType: "video",
+        label: "B — VIDEO 1",
+        sourceFingerprint: videoSourceFingerprint,
+        inputFingerprint: "b".repeat(64),
+        videoUrl,
+        videoName: "speaking-1.mp4",
+        status: "queued",
+        transcript: "",
+        transcription: null,
+      },
+    ];
+    selectQueue.push([{ ...submissionContext, submissionAttachments: [videoUrl] }], []);
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    getOpenAiKeyMock.mockResolvedValue("center-configured-key");
+    const textResult = {
+      suggestedTotalScore: 8,
+      maxScore: 10,
+      criteria: [{ criterionId: "clarity", criterionName: "Clarity", score: 8, maxScore: 10, feedback: "Clear.", evidence: [], issues: [] }],
+      overallFeedback: "Nhận xét chung: Bài viết rõ ràng.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+    };
+    const videoResult = {
+      suggestedTotalScore: 6,
+      maxScore: 10,
+      criteria: [{ criterionId: "clarity", criterionName: "Clarity", score: 6, maxScore: 10, feedback: "Some details need work.", evidence: [], issues: [] }],
+      overallFeedback: "Nhận xét chung: Bài nói cần bổ sung nội dung.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+      videoAnalysis: {
+        transcriptAdequate: true,
+        adequacyReason: "",
+        warnings: [],
+        dimensions: [
+          { id: "content", label: "Nội dung bài nói", score: 6, maxScore: 10, feedback: "Đủ rõ.", evidence: [], issues: [] },
+          { id: "grammar", label: "Ngữ pháp", score: 6, maxScore: 10, feedback: "Có lỗi nhỏ.", evidence: [], issues: [] },
+          { id: "vocabulary", label: "Từ vựng", score: 6, maxScore: 10, feedback: "Từ vựng phù hợp.", evidence: [], issues: [] },
+          { id: "task_completion", label: "Hoàn thành yêu cầu", score: 6, maxScore: 10, feedback: "Đủ ý chính.", evidence: [], issues: [] },
+        ],
+      },
+    };
+    gradeTextMock.mockResolvedValue(textResult);
+    gradeVideoMock.mockResolvedValue(videoResult);
+    const segments = [{
+      index: 0,
+      startSeconds: 0,
+      endSeconds: 3,
+      text: "A clear spoken answer.",
+      provider: "openai",
+      model: "whisper",
+    }];
+    transcribeVideoMock.mockImplementation(async ({ onSegment }: any) => {
+      await onSegment(segments);
+      return {
+        transcript: "A clear spoken answer.",
+        segments,
+        warnings: [],
+        fallbackUsed: false,
+        durationSeconds: 3,
+        model: "whisper",
+      };
+    });
+    aggregateSourcesMock.mockImplementation((sources: any[], effectiveRubric: any) => ({
+      suggestedTotalScore: 7,
+      maxScore: effectiveRubric.maxScore,
+      criteria: [{
+        criterionId: effectiveRubric.criteria[0].id,
+        criterionName: effectiveRubric.criteria[0].name,
+        score: 7,
+        maxScore: effectiveRubric.criteria[0].maxScore,
+        feedback: "Combined.",
+        evidence: [],
+        issues: [],
+      }],
+      overallFeedback: "Combined source average.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+      sourceResults: sources,
+    }));
+
+    await processCombinedReview({
+      id: "combined-review-1",
+      studentSessionContentId: "submission-1",
+      status: "processing",
+      provider: "gemini",
+      inputFingerprint: createHash("sha256").update(JSON.stringify({
+        promptVersion: "text-homework-v4-sectioned-feedback+video-homework-v2-off-topic-scoring",
+        sourceType: "combined",
+        assignment,
+        rubric,
+        answer: "<p>My answer.</p>",
+        videoUrls: [videoUrl],
+      })).digest("hex"),
+      assignmentSnapshot: assignment,
+      rubricSnapshot: rubric,
+      aiResult: null,
+      speechAnalysis: {
+        processing: { stage: "claimed", leaseToken: "lease-1" },
+        batchSources,
+      },
+    }, "lease-1");
+
+    expect(gradeTextMock).toHaveBeenCalledOnce();
+    expect(transcribeVideoMock).toHaveBeenCalledOnce();
+    expect(gradeVideoMock).toHaveBeenCalledOnce();
+    const completionCall = poolMock.query.mock.calls.at(-1);
+    expect(completionCall?.[0]).toContain("status = 'completed'");
+    const savedResult = JSON.parse(completionCall?.[1]?.[2] as string);
+    expect(savedResult.sourceResults).toHaveLength(2);
+    expect(savedResult.sourceResults.map((source: any) => source.scoreOutOfTen)).toEqual([8, 6]);
+  });
+
+  it("processes a text-only combined review without requesting speech-to-text", async () => {
+    selectQueue.push([{ ...submissionContext, submissionAttachments: [] }]);
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    gradeTextMock.mockResolvedValue({
+      suggestedTotalScore: 8,
+      maxScore: 10,
+      criteria: [{ criterionId: "clarity", criterionName: "Clarity", score: 8, maxScore: 10, feedback: "Clear.", evidence: [], issues: [] }],
+      overallFeedback: "Nhận xét chung: Rõ ràng.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+    });
+    aggregateSourcesMock.mockImplementation((sources: any[], effectiveRubric: any) => ({
+      suggestedTotalScore: 8,
+      maxScore: effectiveRubric.maxScore,
+      criteria: [{
+        criterionId: effectiveRubric.criteria[0].id,
+        criterionName: effectiveRubric.criteria[0].name,
+        score: 8,
+        maxScore: effectiveRubric.criteria[0].maxScore,
+        feedback: "Combined.",
+        evidence: [],
+        issues: [],
+      }],
+      overallFeedback: "Text only.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+      sourceResults: sources,
+    }));
+    const assignment = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const fingerprint = createHash("sha256").update(JSON.stringify({
+      promptVersion: "text-homework-v4-sectioned-feedback+video-homework-v2-off-topic-scoring",
+      sourceType: "combined",
+      assignment,
+      rubric,
+      answer: "<p>My answer.</p>",
+      videoUrls: [],
+    })).digest("hex");
+
+    await processCombinedReview({
+      id: "text-only-batch",
+      studentSessionContentId: "submission-1",
+      status: "processing",
+      provider: "gemini",
+      inputFingerprint: fingerprint,
+      assignmentSnapshot: assignment,
+      rubricSnapshot: rubric,
+      aiResult: null,
+      speechAnalysis: {
+        processing: { stage: "claimed", leaseToken: "lease-text" },
+        batchSources: [{
+          sourceKey: "text",
+          sourceType: "text",
+          label: "A — BÀI VIẾT",
+          sourceFingerprint: "a".repeat(64),
+          status: "queued",
+        }],
+      },
+    }, "lease-text");
+
+    expect(gradeTextMock).toHaveBeenCalledOnce();
+    expect(transcribeVideoMock).not.toHaveBeenCalled();
+  });
+
+  it("resumes a worker retry from saved source grades and transcript without repeating paid calls", async () => {
+    const videoUrl = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const assignment = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const videoSourceFingerprint = createHash("sha256")
+      .update(`submission-1:${videoUrl}`)
+      .digest("hex");
+    const savedTextResult = {
+      suggestedTotalScore: 8,
+      maxScore: 10,
+      criteria: [{ criterionId: "clarity", criterionName: "Clarity", score: 8, maxScore: 10, feedback: "Clear.", evidence: [], issues: [] }],
+      overallFeedback: "Nhận xét chung: Bài viết rõ ràng.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+    };
+    const savedSegments = [{
+      index: 0,
+      startSeconds: 0,
+      endSeconds: 3,
+      text: "A clear spoken answer.",
+      provider: "openai",
+      model: "whisper",
+    }];
+    selectQueue.push([{ ...submissionContext, submissionAttachments: [videoUrl] }]);
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    gradeTextMock.mockResolvedValue(savedTextResult);
+    gradeVideoMock.mockResolvedValue({
+      ...savedTextResult,
+      suggestedTotalScore: 6,
+      videoAnalysis: {
+        transcriptAdequate: true,
+        adequacyReason: "",
+        warnings: [],
+        dimensions: [
+          { id: "content", label: "Nội dung bài nói", score: 6, maxScore: 10, feedback: "", evidence: [], issues: [] },
+          { id: "grammar", label: "Ngữ pháp", score: 6, maxScore: 10, feedback: "", evidence: [], issues: [] },
+          { id: "vocabulary", label: "Từ vựng", score: 6, maxScore: 10, feedback: "", evidence: [], issues: [] },
+          { id: "task_completion", label: "Hoàn thành yêu cầu", score: 6, maxScore: 10, feedback: "", evidence: [], issues: [] },
+        ],
+      },
+    });
+    aggregateSourcesMock.mockImplementation((sources: any[], effectiveRubric: any) => ({
+      suggestedTotalScore: 7,
+      maxScore: effectiveRubric.maxScore,
+      criteria: [{
+        criterionId: effectiveRubric.criteria[0].id,
+        criterionName: effectiveRubric.criteria[0].name,
+        score: 7,
+        maxScore: effectiveRubric.criteria[0].maxScore,
+        feedback: "Combined.",
+        evidence: [],
+        issues: [],
+      }],
+      overallFeedback: "Combined source average.",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+      sourceResults: sources,
+    }));
+
+    await processCombinedReview({
+      id: "combined-review-2",
+      studentSessionContentId: "submission-1",
+      status: "processing",
+      provider: "gemini",
+      inputFingerprint: createHash("sha256").update(JSON.stringify({
+        promptVersion: "text-homework-v4-sectioned-feedback+video-homework-v2-off-topic-scoring",
+        sourceType: "combined",
+        assignment,
+        rubric,
+        answer: "<p>My answer.</p>",
+        videoUrls: [videoUrl],
+      })).digest("hex"),
+      assignmentSnapshot: assignment,
+      rubricSnapshot: rubric,
+      aiResult: {
+        sourceResults: [{
+          sourceKey: "text",
+          sourceType: "text",
+          label: "A — BÀI VIẾT",
+          sourceFingerprint: "a".repeat(64),
+          scoreOutOfTen: 8,
+          aiResult: savedTextResult,
+        }],
+      },
+      speechAnalysis: {
+        processing: { stage: "claimed", leaseToken: "lease-2" },
+        batchSources: [
+          {
+            sourceKey: "text",
+            sourceType: "text",
+            label: "A — BÀI VIẾT",
+            sourceFingerprint: "a".repeat(64),
+            status: "completed",
+          },
+          {
+            sourceKey: "video-1",
+            sourceType: "video",
+            label: "B — VIDEO 1",
+            sourceFingerprint: videoSourceFingerprint,
+            videoUrl,
+            videoName: "speaking-1.mp4",
+            status: "failed",
+            transcript: "A clear spoken answer.",
+            transcription: {
+              sourceFingerprint: videoSourceFingerprint,
+              status: "completed",
+              providersUsed: ["openai"],
+              segments: savedSegments,
+              warnings: [],
+            },
+          },
+        ],
+      },
+    }, "lease-2");
+
+    expect(gradeTextMock).not.toHaveBeenCalled();
+    expect(transcribeVideoMock).not.toHaveBeenCalled();
+    expect(gradeVideoMock).toHaveBeenCalledOnce();
   });
 
   it("rejects video grading only when no Speech-to-Text provider is configured", async () => {
@@ -772,6 +1246,83 @@ describe("homework AI grading routes", () => {
       "Teacher checked video transcript.",
       "teacher-user",
     );
+  });
+
+  it("confirms the combined score and keeps source-level AI results in the audit snapshot", async () => {
+    const videoUrl = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const assignment = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const combinedFingerprint = createHash("sha256").update(JSON.stringify({
+      promptVersion: "text-homework-v4-sectioned-feedback+video-homework-v2-off-topic-scoring",
+      sourceType: "combined",
+      assignment,
+      rubric,
+      answer: "<p>My answer.</p>",
+      videoUrls: [videoUrl],
+    })).digest("hex");
+    const combinedReview = {
+      ...review,
+      sourceType: "combined",
+      inputFingerprint: combinedFingerprint,
+      assignmentSnapshot: assignment,
+      aiResult: {
+        ...review.aiResult,
+        sourceResults: [
+          {
+            sourceKey: "text",
+            sourceType: "text",
+            label: "A — BÀI VIẾT",
+            sourceFingerprint: "a".repeat(64),
+            scoreOutOfTen: 8,
+            aiResult: review.aiResult,
+          },
+          {
+            sourceKey: "video-1",
+            sourceType: "video",
+            label: "B — VIDEO 1",
+            sourceFingerprint: "b".repeat(64),
+            scoreOutOfTen: 6,
+            aiResult: review.aiResult,
+          },
+        ],
+      },
+    };
+    const contextWithVideo = { ...submissionContext, submissionAttachments: [videoUrl] };
+    selectQueue.push(
+      [combinedReview],
+      [contextWithVideo],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [combinedReview],
+      [{
+        id: "submission-1",
+        submissionContent: "<p>My answer.</p>",
+        score: null,
+        gradingComment: null,
+        gradedByUserId: null,
+      }],
+    );
+    const transaction = {
+      select: vi.fn().mockImplementation(() => selectBuilder(selectQueue.shift() ?? [])),
+      update: vi.fn().mockImplementation(() => writeBuilder([], updateCaptures)),
+    };
+    dbMock.transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) => callback(transaction));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/reviews/review-1/confirm")
+      .send({ score: "7 / 10", gradingComment: "A — BÀI VIẾT... B — VIDEO 1..." });
+
+    expect(response.status).toBe(200);
+    expect(updateCaptures[0]).toMatchObject({
+      score: "7 / 10",
+      gradingComment: "A — BÀI VIẾT... B — VIDEO 1...",
+    });
+    expect(updateCaptures[1].appliedSnapshot.sourceResults).toHaveLength(2);
+    expect(updateCaptures[1].aiResult).toBeUndefined();
   });
 
   it("rejects confirmation when the student has changed the submitted text", async () => {

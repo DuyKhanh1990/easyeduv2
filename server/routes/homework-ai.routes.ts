@@ -19,6 +19,7 @@ import {
   homeworkRubricSchema,
   homeworkTeacherRevisionSchema,
   type HomeworkAIResult,
+  type HomeworkAISourceResult,
   type HomeworkRubricInput,
   type HomeworkTeacherRevision,
   type HomeworkVideoAnalysis,
@@ -29,6 +30,7 @@ import { hasMySpaceAssignmentsWritePermission } from "../lib/my-space-assignment
 import { sendHomeworkScoreNotification } from "../lib/attendance-notification";
 import {
   buildOfficialHomeworkComment,
+  aggregateHomeworkAISources,
   getHomeworkAIModel,
   gradeHomeworkText,
   gradeHomeworkVideoTranscript,
@@ -81,8 +83,9 @@ async function getConfiguredHomeworkVideoSTTProviders(): Promise<HomeworkVideoST
 const rubricIdSchema = z.object({ rubricId: z.string().uuid() });
 const reviewStartSchema = z.object({
   regrade: z.boolean().optional().default(false),
-  sourceType: z.enum(["text", "video"]).optional().default("text"),
+  sourceType: z.enum(["text", "video", "combined"]).optional().default("text"),
   videoUrl: z.string().url().max(2048).optional(),
+  videoUrls: z.array(z.string().url().max(2048)).max(20).optional(),
 });
 const proposalApprovalSchema = z.object({ saveAsTemplate: z.boolean().optional().default(false) });
 const aiSuggestionConfirmationSchema = z.object({
@@ -125,6 +128,58 @@ function calculateVideoInputFingerprint(
     rubric,
     videoUrl,
   })).digest("hex");
+}
+
+function calculateCombinedInputFingerprint(
+  assignment: HomeworkAssignmentContext,
+  rubric: HomeworkRubricInput,
+  answer: string,
+  videoUrls: string[],
+): string {
+  return createHash("sha256").update(JSON.stringify({
+    promptVersion: `${HOMEWORK_AI_PROMPT_VERSION}+${HOMEWORK_VIDEO_AI_PROMPT_VERSION}`,
+    sourceType: "combined",
+    assignment,
+    rubric,
+    answer,
+    videoUrls,
+  })).digest("hex");
+}
+
+function buildCombinedSourceManifest(
+  context: SubmissionContext,
+  rubric: HomeworkRubricInput,
+): Array<Record<string, any>> {
+  const sources: Array<Record<string, any>> = [];
+  if (homeworkHtmlToPlainText(context.answer.submissionContent ?? "").trim()) {
+    sources.push({
+      sourceKey: "text",
+      sourceType: "text",
+      label: "A — BÀI VIẾT",
+      sourceFingerprint: calculateInputFingerprint(
+        context.assignment,
+        rubric,
+        context.answer.submissionContent,
+      ),
+      status: "queued",
+    });
+  }
+  const videos = [...new Set(context.submissionAttachments.filter(isHomeworkVideoAttachment))];
+  videos.forEach((videoUrl, index) => {
+    sources.push({
+      sourceKey: `video-${index + 1}-${createHash("sha256").update(videoUrl).digest("hex").slice(0, 12)}`,
+      sourceType: "video",
+      label: `${String.fromCharCode(65 + sources.length)} — VIDEO ${index + 1}`,
+      sourceFingerprint: calculateVideoSourceFingerprint(context.answer.studentSessionContentId, videoUrl),
+      inputFingerprint: calculateVideoInputFingerprint(context.assignment, rubric, videoUrl),
+      videoUrl,
+      videoName: getHomeworkVideoName(videoUrl),
+      status: "queued",
+      transcript: "",
+      transcription: null,
+    });
+  });
+  return sources;
 }
 
 function calculateVideoSourceFingerprint(studentSessionContentId: string, videoUrl: string): string {
@@ -575,11 +630,329 @@ function getTranscriptionProviderSummary(segments: HomeworkVideoAudioSegment[]) 
   };
 }
 
+async function persistOwnedCombinedBatchSources(
+  reviewId: string,
+  leaseToken: string,
+  sources: Array<Record<string, any>>,
+): Promise<void> {
+  const result = await pool.query(
+    `UPDATE homework_ai_reviews
+     SET speech_analysis = jsonb_set(
+           COALESCE(speech_analysis, '{}'::jsonb),
+           '{batchSources}',
+           $3::jsonb,
+           true
+         ),
+         updated_at = NOW()
+     WHERE id = $1
+       AND status = 'processing'
+       AND speech_analysis #>> '{processing,leaseToken}' = $2`,
+    [reviewId, leaseToken, JSON.stringify(sources)],
+  );
+  if (result.rowCount !== 1) throw new HomeworkVideoLeaseLostError();
+}
+
+async function persistOwnedCombinedResults(
+  reviewId: string,
+  leaseToken: string,
+  sources: HomeworkAISourceResult[],
+): Promise<void> {
+  const result = await pool.query(
+    `UPDATE homework_ai_reviews
+     SET ai_result = jsonb_set(
+           COALESCE(ai_result, '{}'::jsonb),
+           '{sourceResults}',
+           $3::jsonb,
+           true
+         ),
+         updated_at = NOW()
+     WHERE id = $1
+       AND status = 'processing'
+       AND speech_analysis #>> '{processing,leaseToken}' = $2`,
+    [reviewId, leaseToken, JSON.stringify(sources)],
+  );
+  if (result.rowCount !== 1) throw new HomeworkVideoLeaseLostError();
+}
+
+async function findReusableVideoTranscription(
+  studentSessionContentId: string,
+  sourceFingerprint: string,
+): Promise<{ transcript: string; transcription: Record<string, any> } | null> {
+  const reviews = await db.select({
+    sourceType: homeworkAiReviews.sourceType,
+    transcript: homeworkAiReviews.transcript,
+    speechAnalysis: homeworkAiReviews.speechAnalysis,
+  }).from(homeworkAiReviews).where(and(
+    eq(homeworkAiReviews.studentSessionContentId, studentSessionContentId),
+    inArray(homeworkAiReviews.sourceType, ["video", "combined"]),
+    inArray(homeworkAiReviews.status, ["completed", "failed"]),
+  )).orderBy(desc(homeworkAiReviews.createdAt)).limit(50);
+
+  for (const review of reviews) {
+    const analysis = review.speechAnalysis as Record<string, any> | null;
+    if (review.sourceType === "video") {
+      const transcription = analysis?.transcription as Record<string, any> | undefined;
+      if (
+        transcription?.sourceFingerprint === sourceFingerprint &&
+        transcription.status === "completed" &&
+        Array.isArray(transcription.segments) &&
+        transcription.segments.length
+      ) {
+        return { transcript: review.transcript ?? "", transcription };
+      }
+    }
+    const batchSources = Array.isArray(analysis?.batchSources) ? analysis.batchSources : [];
+    const source = batchSources.find((item: any) =>
+      item?.sourceFingerprint === sourceFingerprint &&
+      item?.transcription?.status === "completed" &&
+      Array.isArray(item.transcription.segments) &&
+      item.transcription.segments.length,
+    );
+    if (source) {
+      return { transcript: source.transcript ?? "", transcription: source.transcription };
+    }
+  }
+  return null;
+}
+
+export async function processCombinedReview(review: any, leaseToken: string): Promise<void> {
+  const context = await getSubmissionContext(review.studentSessionContentId);
+  if (!context || context.answer.status !== "submitted") {
+    throw new Error("Bài nộp không còn ở trạng thái đã nộp.");
+  }
+  const assignment = review.assignmentSnapshot as HomeworkAssignmentContext;
+  const rubric = rubricFromModelSchema.parse(review.rubricSnapshot);
+  const videoUrls = [...new Set(context.submissionAttachments.filter(isHomeworkVideoAttachment))];
+  if (review.inputFingerprint !== calculateCombinedInputFingerprint(
+    context.assignment,
+    rubric,
+    context.answer.submissionContent,
+    videoUrls,
+  )) {
+    const error = new Error("Bài nộp, đề bài hoặc rubric đã thay đổi. Hãy tạo yêu cầu AI mới.");
+    (error as any).code = "HOMEWORK_VIDEO_INPUT_CHANGED";
+    throw error;
+  }
+
+  const speechAnalysis = (review.speechAnalysis && typeof review.speechAnalysis === "object")
+    ? review.speechAnalysis as Record<string, any>
+    : {};
+  const batchSources = Array.isArray(speechAnalysis.batchSources)
+    ? speechAnalysis.batchSources as Array<Record<string, any>>
+    : [];
+  if (!batchSources.length) throw new Error("Không tìm thấy các phần bài nộp cần chấm.");
+  const providers = await getConfiguredProviders(review.provider);
+  if (!providers.length) throw new Error("Chưa có nhà cung cấp AI nào được cấu hình.");
+  const sourceResults = Array.isArray(review.aiResult?.sourceResults)
+    ? [...review.aiResult.sourceResults] as HomeworkAISourceResult[]
+    : [];
+
+  for (const source of batchSources) {
+    const savedResult = sourceResults.find((item) =>
+      item.sourceKey === source.sourceKey &&
+      item.sourceFingerprint === source.sourceFingerprint,
+    );
+    if (savedResult) {
+      source.status = "completed";
+      continue;
+    }
+
+    source.status = "processing";
+    source.errorMessage = undefined;
+    await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+    await updateOwnedVideoStage(review.id, leaseToken, `${source.sourceKey}:processing`);
+
+    try {
+      let sourceResult: HomeworkAIResult;
+      let gradingProvider: string = review.provider;
+      if (source.sourceType === "text") {
+        const output = await runWithProviderFallback(providers, (candidate) =>
+          gradeHomeworkText(candidate, assignment, rubric, context.answer.submissionContent),
+        );
+        gradingProvider = output.provider;
+        sourceResult = output.result;
+      } else {
+        const videoUrl = typeof source.videoUrl === "string" ? source.videoUrl : "";
+        if (!videoUrl || !context.submissionAttachments.includes(videoUrl)) {
+          const error = new Error("Video này không còn trong bài nộp.");
+          (error as any).code = "HOMEWORK_VIDEO_NOT_FOUND";
+          throw error;
+        }
+        let transcript = typeof source.transcript === "string" ? source.transcript : "";
+        let transcription = source.transcription as Record<string, any> | undefined;
+        let segments = Array.isArray(transcription?.segments)
+          ? transcription.segments as HomeworkVideoAudioSegment[]
+          : [];
+        const hasReusableTranscript = transcription?.status === "completed" &&
+          transcription.sourceFingerprint === source.sourceFingerprint &&
+          segments.length > 0;
+        if (!hasReusableTranscript) {
+          const reusable = await findReusableVideoTranscription(
+            review.studentSessionContentId,
+            source.sourceFingerprint,
+          );
+          if (reusable) {
+            transcript = reusable.transcript;
+            transcription = { ...reusable.transcription };
+            segments = transcription.segments as HomeworkVideoAudioSegment[];
+            source.transcript = transcript;
+            source.transcription = transcription;
+            await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+          } else {
+            const speechProviders = await getConfiguredHomeworkVideoSTTProviders();
+            if (!speechProviders.length) {
+              const error = new Error("Chưa có API Key OpenAI, Gemini hoặc Groq đang hoạt động cho Speech-to-Text.");
+              (error as any).code = "AI_STT_NOT_CONFIGURED";
+              throw error;
+            }
+            await updateOwnedVideoStage(review.id, leaseToken, `${source.sourceKey}:transcribing`);
+            const transcribed = await transcribeHomeworkVideo({
+              videoUrl,
+              providers: speechProviders,
+              existingSegments: segments,
+              existingProvider: transcription?.provider,
+              onSegment: async (nextSegments) => {
+                const summary = getTranscriptionProviderSummary(nextSegments);
+                source.transcript = nextSegments.map((segment) => segment.text).filter(Boolean).join("\n\n");
+                source.transcription = {
+                  sourceFingerprint: source.sourceFingerprint,
+                  ...summary,
+                  status: "processing",
+                  durationSeconds: nextSegments.at(-1)?.endSeconds ?? null,
+                  segments: nextSegments,
+                  warnings: [],
+                };
+                await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+              },
+            });
+            transcript = transcribed.transcript;
+            segments = transcribed.segments;
+            source.transcript = transcript;
+            source.transcription = {
+              sourceFingerprint: source.sourceFingerprint,
+              ...getTranscriptionProviderSummary(segments),
+              model: transcribed.model,
+              status: "completed",
+              fallbackUsed: transcribed.fallbackUsed,
+              durationSeconds: transcribed.durationSeconds,
+              segments,
+              warnings: transcribed.warnings,
+            };
+            transcription = source.transcription;
+            await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+          }
+        } else {
+          transcript = transcript || segments.map((segment) => segment.text).filter(Boolean).join("\n\n");
+        }
+
+        const transcriptParagraphs = segments
+          .filter((segment) => segment.text.trim())
+          .map((segment) => ({ paragraphIndex: segment.index + 1, text: segment.text }));
+        if (!transcriptParagraphs.length) {
+          const error = new Error("Transcript không có đủ nội dung để làm căn cứ chấm.");
+          (error as any).code = "AI_TRANSCRIPT_UNCLEAR";
+          throw error;
+        }
+        await updateOwnedVideoStage(review.id, leaseToken, `${source.sourceKey}:grading`);
+        const output = await runWithProviderFallback(providers, (candidate) =>
+          gradeHomeworkVideoTranscript(candidate, assignment, rubric, transcriptParagraphs),
+        );
+        gradingProvider = output.provider;
+        if (!output.result.videoAnalysis) {
+          const error = new Error("AI chưa trả về đủ các điểm thành phần cho bài nói.");
+          (error as any).code = "AI_INVALID_RESULT";
+          throw error;
+        }
+        sourceResult = homeworkAIResultSchema.parse({
+          ...output.result,
+          videoAnalysis: getVideoAnalysisWarnings(
+            output.result.videoAnalysis,
+            Array.isArray(transcription?.warnings) ? transcription.warnings : [],
+          ),
+        });
+      }
+
+      const sourceRecord: HomeworkAISourceResult = {
+        sourceKey: source.sourceKey,
+        sourceType: source.sourceType,
+        label: source.label,
+        sourceFingerprint: source.sourceFingerprint,
+        scoreOutOfTen: Number((sourceResult.suggestedTotalScore / sourceResult.maxScore * 10).toFixed(2)),
+        provider: gradingProvider,
+        model: getHomeworkAIModel(gradingProvider),
+        aiResult: sourceResult as unknown as Record<string, unknown>,
+      };
+      sourceResults.push(sourceRecord);
+      await persistOwnedCombinedResults(review.id, leaseToken, sourceResults);
+      source.status = "completed";
+      source.errorMessage = undefined;
+      await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+    } catch (error) {
+      const safeError = safeProviderError(error);
+      source.status = "failed";
+      source.errorMessage = safeError.message;
+      await persistOwnedCombinedBatchSources(review.id, leaseToken, batchSources);
+      throw error;
+    }
+  }
+
+  const orderedResults = batchSources
+    .map((source) => sourceResults.find((item) => item.sourceKey === source.sourceKey))
+    .filter((item): item is HomeworkAISourceResult => !!item);
+  const combinedResult = aggregateHomeworkAISources(orderedResults, rubric);
+  const teacherRevision = {
+    totalScore: combinedResult.suggestedTotalScore,
+    maxScore: combinedResult.maxScore,
+    criteria: combinedResult.criteria,
+    overallFeedback: combinedResult.overallFeedback,
+    strengths: combinedResult.strengths,
+    weaknesses: combinedResult.weaknesses,
+    improvementSuggestions: combinedResult.improvementSuggestions,
+  };
+  const completedSpeechAnalysis = {
+    ...speechAnalysis,
+    batchSources,
+    processing: {
+      ...(speechAnalysis.processing ?? {}),
+      stage: "completed",
+      leaseToken: null,
+      leaseExpiresAt: null,
+      nextAttemptAt: null,
+    },
+  };
+  const completion = await pool.query(
+    `UPDATE homework_ai_reviews
+     SET status = 'completed',
+         ai_result = $3::jsonb,
+         teacher_revision = $4::jsonb,
+         speech_analysis = $5::jsonb,
+         completed_at = NOW(),
+         updated_at = NOW(),
+         error_code = NULL,
+         error_message = NULL
+     WHERE id = $1
+       AND status = 'processing'
+       AND speech_analysis #>> '{processing,leaseToken}' = $2`,
+    [
+      review.id,
+      leaseToken,
+      JSON.stringify(combinedResult),
+      JSON.stringify(teacherRevision),
+      JSON.stringify(completedSpeechAnalysis),
+    ],
+  );
+  if (completion.rowCount !== 1) throw new HomeworkVideoLeaseLostError();
+}
+
 async function processVideoReview(reviewId: string, leaseToken: string): Promise<void> {
   const [review] = await db.select().from(homeworkAiReviews)
     .where(eq(homeworkAiReviews.id, reviewId))
     .limit(1);
-  if (!review || review.sourceType !== "video" || review.status !== "processing") return;
+  if (!review || !["video", "combined"].includes(review.sourceType) || review.status !== "processing") return;
+  if (review.sourceType === "combined") {
+    await processCombinedReview(review, leaseToken);
+    return;
+  }
   const speechAnalysis = (review.speechAnalysis && typeof review.speechAnalysis === "object")
     ? review.speechAnalysis as Record<string, any>
     : {};
@@ -1184,6 +1557,14 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
               currentRubric,
               sourceVideoUrl,
             );
+        } else if (review.sourceType === "combined") {
+          const currentVideos = [...new Set(context.submissionAttachments.filter(isHomeworkVideoAttachment))];
+          isStale = review.inputFingerprint !== calculateCombinedInputFingerprint(
+            context.assignment,
+            currentRubric,
+            context.answer.submissionContent,
+            currentVideos,
+          );
         } else {
           const currentText = homeworkHtmlToPlainText(context.answer.submissionContent ?? "");
           if (!currentText) return res.json(null);
@@ -1206,9 +1587,9 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
   app.post(`${prefix}/submissions/:studentSessionContentId/reviews`, async (req, res) => {
     try {
       const request = reviewStartSchema.parse(req.body ?? {});
-      const context = request.sourceType === "video"
-        ? await requireHomeworkAssignment(req.params.studentSessionContentId, res)
-        : await requireHomeworkSubmission(req.params.studentSessionContentId, res);
+      const context = request.sourceType === "text"
+        ? await requireHomeworkSubmission(req.params.studentSessionContentId, res)
+        : await requireHomeworkAssignment(req.params.studentSessionContentId, res);
       if (!context) return;
       const selectedVideoUrl = request.sourceType === "video" ? request.videoUrl : undefined;
       if (request.sourceType === "video") {
@@ -1218,6 +1599,21 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         if (!context.submissionAttachments.includes(selectedVideoUrl)) {
           return res.status(400).json({ message: "Video được chọn không thuộc bài nộp này." });
         }
+      }
+      const sourceText = homeworkHtmlToPlainText(context.answer.submissionContent ?? "");
+      const combinedVideos = request.sourceType === "combined"
+        ? [...new Set(context.submissionAttachments.filter(isHomeworkVideoAttachment))]
+        : [];
+      if (request.sourceType === "combined" && !sourceText.trim() && combinedVideos.length === 0) {
+        return res.status(400).json({ message: "Bài nộp chưa có nội dung Text hoặc video để chấm." });
+      }
+      if (request.sourceType === "combined" && combinedVideos.length > 20) {
+        return res.status(400).json({ message: "Một lượt chấm gộp hỗ trợ tối đa 20 video." });
+      }
+      if (request.sourceType === "combined" && sourceText.length > MAX_HOMEWORK_TEXT_CHARS) {
+        return res.status(413).json({
+          message: `Nội dung bài viết vượt giới hạn ${MAX_HOMEWORK_TEXT_CHARS.toLocaleString("vi-VN")} ký tự; AI không chấm một phần nội dung.`,
+        });
       }
       const action: WriteAction = context.answer.score != null || !!context.answer.gradingComment?.trim()
         ? "edit"
@@ -1229,10 +1625,20 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       const providers = await getConfiguredProviders();
       if (!providers.length) return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
       const provider = providers[0];
+      const combinedManifest = sourceType === "combined"
+        ? buildCombinedSourceManifest(context, rubric)
+        : [];
 
       const inputFingerprint = sourceType === "video"
         ? calculateVideoInputFingerprint(context.assignment, rubric, selectedVideoUrl!)
-        : calculateInputFingerprint(context.assignment, rubric, context.answer.submissionContent);
+        : sourceType === "combined"
+          ? calculateCombinedInputFingerprint(
+            context.assignment,
+            rubric,
+            context.answer.submissionContent,
+            combinedVideos,
+          )
+          : calculateInputFingerprint(context.assignment, rubric, context.answer.submissionContent);
       const [latest] = await db.select().from(homeworkAiReviews)
         .where(eq(homeworkAiReviews.studentSessionContentId, context.answer.studentSessionContentId))
         .orderBy(desc(homeworkAiReviews.createdAt))
@@ -1254,12 +1660,56 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         return res.json({ ...latest, reused: true });
       }
 
+      if (
+        sourceType === "combined" &&
+        !regrade &&
+        latest?.sourceType === "combined" &&
+        latest.status === "failed" &&
+        latest.decisionStatus === "draft" &&
+        latest.inputFingerprint === inputFingerprint
+      ) {
+        const speechAnalysis = (latest.speechAnalysis && typeof latest.speechAnalysis === "object")
+          ? latest.speechAnalysis as Record<string, any>
+          : {};
+        const batchSources = Array.isArray(speechAnalysis.batchSources)
+          ? speechAnalysis.batchSources.map((source: Record<string, any>) => ({
+            ...source,
+            status: source.status === "completed" ? "completed" : "queued",
+            errorMessage: undefined,
+          }))
+          : combinedManifest;
+        const resumed = await db.update(homeworkAiReviews).set({
+          status: "queued",
+          errorCode: null,
+          errorMessage: null,
+          completedAt: null,
+          updatedAt: new Date(),
+          speechAnalysis: {
+            ...speechAnalysis,
+            batchSources,
+            processing: {
+              ...(speechAnalysis.processing ?? {}),
+              stage: "queued",
+              attempts: 0,
+              leaseToken: null,
+              leaseExpiresAt: null,
+              nextAttemptAt: null,
+            },
+          },
+        }).where(and(
+          eq(homeworkAiReviews.id, latest.id),
+          eq(homeworkAiReviews.status, "failed"),
+          eq(homeworkAiReviews.decisionStatus, "draft"),
+        )).returning();
+        if (resumed[0]) {
+          return res.status(202).json({ ...resumed[0], reused: true, resumed: true });
+        }
+      }
+
       const activeReview = await getActiveReview(context.answer.studentSessionContentId);
       if (activeReview) {
         if (activeReview.sourceType !== sourceType || activeReview.inputFingerprint !== inputFingerprint) {
-          if (sourceType === "video" || activeReview.sourceType === "video") {
-            return res.status(409).json({ message: "Một yêu cầu AI khác đang chạy cho bài nộp này. Hãy chờ hoàn tất rồi chọn lại nguồn chấm." });
-          }
+          return res.status(409).json({ message: "Một yêu cầu AI khác đang chạy cho bài nộp này. Hãy chờ hoàn tất rồi thử lại." });
         }
         return res.status(202).json({ ...activeReview, reused: true });
       }
@@ -1306,6 +1756,11 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
               warnings: [],
             },
         }
+        : sourceType === "combined"
+          ? {
+            processing: { stage: "queued", attempts: 0 },
+            batchSources: combinedManifest,
+          }
         : undefined;
 
       let reviewId: string;
@@ -1317,13 +1772,13 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
           ...(sourceType === "video" ? {
             transcript: reusableTranscript?.transcript,
             speechAnalysis: initialSpeechAnalysis,
-          } : {}),
+          } : sourceType === "combined" ? { speechAnalysis: initialSpeechAnalysis } : {}),
           inputFingerprint,
           status: "queued",
           decisionStatus: "draft",
           provider,
           model: getHomeworkAIModel(provider),
-          promptVersion: sourceType === "video" ? HOMEWORK_VIDEO_AI_PROMPT_VERSION : HOMEWORK_AI_PROMPT_VERSION,
+          promptVersion: sourceType === "video" ? HOMEWORK_VIDEO_AI_PROMPT_VERSION : sourceType === "combined" ? "homework-batch-v1" : HOMEWORK_AI_PROMPT_VERSION,
           assignmentSnapshot: context.assignment,
           rubricSnapshot: rubric,
           previousOfficialSnapshot: {
@@ -1418,7 +1873,14 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
             currentRubric,
             reviewVideoUrl,
           )
-        : homeworkHtmlToPlainText(context.answer.submissionContent).length > 0 &&
+        : review.sourceType === "combined"
+          ? review.inputFingerprint === calculateCombinedInputFingerprint(
+            context.assignment,
+            currentRubric,
+            context.answer.submissionContent,
+            [...new Set(context.submissionAttachments.filter(isHomeworkVideoAttachment))],
+          )
+          : homeworkHtmlToPlainText(context.answer.submissionContent).length > 0 &&
           reviewFingerprintMatches(
             review,
             context.assignment,
@@ -1442,6 +1904,9 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         improvementSuggestions: revision.improvementSuggestions,
         ...(review.sourceType === "video" && (review.aiResult as any)?.videoAnalysis
           ? { videoAnalysis: (review.aiResult as any).videoAnalysis }
+          : {}),
+        ...(review.sourceType === "combined" && (review.aiResult as any)?.sourceResults
+          ? { sourceResults: (review.aiResult as any).sourceResults }
           : {}),
       });
       const officialScore = confirmation.score ?? `${scoreText(revision.totalScore)} / ${scoreText(revision.maxScore)}`;

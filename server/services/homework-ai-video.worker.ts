@@ -34,7 +34,7 @@ export async function claimNextHomeworkAIVideoReview(
     `WITH next_review AS (
        SELECT id
        FROM homework_ai_reviews
-       WHERE source_type = 'video'
+        WHERE source_type IN ('video', 'combined')
          AND decision_status = 'draft'
          AND (
            (

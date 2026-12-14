@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { FileViewer } from "@/components/ui/file-viewer";
 import { FileAttachmentInput, type AttachedFile } from "@/components/ui/file-attachment-input";
 import { useCanDownloadFiles } from "@/hooks/use-can-download-files";
@@ -126,15 +126,15 @@ export function AssignmentSubmitDialog({
       return { ...item, name, url };
     })
   );
-  const submissionVideoOptions = attachments
-    .filter((attachment) => getCategory(attachment.name) === "video");
+  const submissionVideoOptions = useMemo(
+    () => attachments.filter((attachment) => getCategory(attachment.name) === "video"),
+    [attachments],
+  );
   const rowHasTextForAI = !!row.submissionContent?.replace(/<[^>]*>/g, " ").trim();
-  const defaultHomeworkAISource = rowHasTextForAI
-    ? "text"
-    : submissionVideoOptions.length === 1
-      ? `video:${submissionVideoOptions[0].url}`
-      : "";
-  const [selectedHomeworkAISource, setSelectedHomeworkAISource] = useState(defaultHomeworkAISource);
+  const submissionVideoUrls = useMemo(
+    () => submissionVideoOptions.map((video) => video.url),
+    [submissionVideoOptions],
+  );
   const [homeworkAIReview, setHomeworkAIReview] = useState<HomeworkAIReviewRow | null>(null);
   const [pendingAIReviewId, setPendingAIReviewId] = useState<string | null>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -155,10 +155,11 @@ export function AssignmentSubmitDialog({
     message: null,
   });
   useEffect(() => {
-    setSelectedHomeworkAISource(defaultHomeworkAISource);
     setHomeworkAIReview(null);
     setPendingAIReviewId(null);
-  }, [defaultHomeworkAISource, row.studentSessionContentId]);
+    setGradeScore(row.score ?? "");
+    setGradeComment(row.comment ?? "");
+  }, [row.studentSessionContentId, row.score, row.comment]);
   const handleHomeworkAIActionStateChange = useCallback((next: HomeworkAIHeaderActionState) => {
     setHomeworkAIActionState((current) =>
       current.label === next.label &&
@@ -176,17 +177,29 @@ export function AssignmentSubmitDialog({
     setGradeComment(comment);
   }, []);
   const handleHomeworkAIReviewUpdate = useCallback((review: HomeworkAIReviewRow | null) => {
-    if (review?.sourceType === "video" || review?.status === "failed") setHomeworkAIReview(review);
+    if (review?.sourceType === "combined" || review?.status === "failed") setHomeworkAIReview(review);
   }, []);
-  const selectedHomeworkAIVideoUrl = selectedHomeworkAISource.startsWith("video:")
-    ? selectedHomeworkAISource.slice("video:".length)
-    : undefined;
-  const selectedHomeworkAIVideo = submissionVideoOptions.find((video) => video.url === selectedHomeworkAIVideoUrl);
-  const selectedHomeworkAISourceType = selectedHomeworkAISource === "text"
-    ? "text"
-    : selectedHomeworkAIVideoUrl
-      ? "video"
-      : null;
+  const homeworkAIBatchSources = Array.isArray(homeworkAIReview?.speechAnalysis?.batchSources)
+    ? homeworkAIReview.speechAnalysis.batchSources as Array<{
+      sourceKey: string;
+      sourceType: "text" | "video";
+      label: string;
+      status: "queued" | "processing" | "completed" | "failed";
+      videoUrl?: string;
+      transcript?: string;
+      transcription?: {
+        providersUsed?: string[];
+        fallbackUsed?: boolean;
+        segments?: Array<{ index: number; startSeconds: number; endSeconds: number; text: string }>;
+      };
+      errorMessage?: string;
+    }>
+    : [];
+  const homeworkAIVideoSources = submissionVideoOptions.map((video) => ({
+    video,
+    progress: homeworkAIBatchSources.find((source) => source.sourceType === "video" && source.videoUrl === video.url),
+  }));
+  const homeworkAITextProgress = homeworkAIBatchSources.find((source) => source.sourceType === "text");
 
   const isAlreadySubmitted = row.submissionStatus === "submitted";
   const isPastDue = !!(row.dueDate && new Date() > new Date(row.dueDate) && row.itemType === "BTVN");
@@ -363,41 +376,10 @@ export function AssignmentSubmitDialog({
     });
   };
 
-  const handleHomeworkAISourceChange = (nextSource: string) => {
-    if (homeworkAIActionState.loading) return;
-    if (pendingAIReviewId) {
-      const shouldDiscard = window.confirm("Đổi nguồn sẽ bỏ gợi ý AI chưa xác nhận và khôi phục điểm, nhận xét chính thức hiện tại. Tiếp tục?");
-      if (!shouldDiscard) return;
-      setPendingAIReviewId(null);
-      setGradeScore(row.score ?? "");
-      setGradeComment(row.comment ?? "");
-    }
-    setHomeworkAIReview(null);
-    setSelectedHomeworkAISource(nextSource);
-  };
-
   const isPending = isUploading || submitHomework.isPending;
   const submissionHasContent = submissionText.replace(/<[^>]*>/g, "").trim().length > 0;
   const canSubmit = !isPending && (submissionHasContent || attachments.length > 0);
   const canGrade = canModifyGrade && !gradeHomework.isPending && (!!gradeScore.trim() || !!gradeComment);
-  const videoReviewForSelected = selectedHomeworkAIVideoUrl &&
-    homeworkAIReview?.sourceType === "video" &&
-    homeworkAIReview.speechAnalysis?.sourceVideoUrl === selectedHomeworkAIVideoUrl
-      ? homeworkAIReview
-      : null;
-  const videoTranscriptSegments = Array.isArray(videoReviewForSelected?.speechAnalysis?.transcription?.segments)
-    ? videoReviewForSelected.speechAnalysis?.transcription?.segments as Array<{
-      index: number;
-      startSeconds: number;
-      endSeconds: number;
-      text: string;
-    }>
-    : [];
-  const videoSTTProviders = Array.isArray(videoReviewForSelected?.speechAnalysis?.transcription?.providersUsed)
-    ? videoReviewForSelected.speechAnalysis.transcription.providersUsed as string[]
-    : [];
-  const videoSTTFallbackUsed = videoReviewForSelected?.speechAnalysis?.transcription?.fallbackUsed === true;
-
   if (!open) return null;
 
   return (
@@ -520,11 +502,7 @@ export function AssignmentSubmitDialog({
                   type="button"
                   onClick={() => setHomeworkAIActionTrigger((current) => current + 1)}
                   disabled={homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade}
-                  title={selectedHomeworkAISourceType === "video"
-                    ? "AI nhận diện nội dung lời nói từ video đã chọn."
-                    : selectedHomeworkAISourceType === "text"
-                      ? undefined
-                      : "Chọn nội dung Text hoặc chọn một video cụ thể để chấm."}
+                  title="AI chấm bài viết và toàn bộ video đã nộp."
                   className={cn(
                     "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-all",
                     homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade
@@ -609,108 +587,107 @@ export function AssignmentSubmitDialog({
               {row.itemType === "BTVN" && isAlreadySubmitted &&
                 (!!row.submissionContent?.trim() || submissionVideoOptions.length > 0) && (
                 <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/30 p-3 dark:border-indigo-900 dark:bg-indigo-950/10">
-                  {submissionVideoOptions.length > 0 && (
-                    <div>
-                      <label className="mb-1.5 block text-sm font-medium text-foreground">
-                        Nguồn bài làm cho AI
-                      </label>
-                      <select
-                        value={selectedHomeworkAISource}
-                        onChange={(event) => handleHomeworkAISourceChange(event.target.value)}
-                        disabled={homeworkAIActionState.loading}
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60"
-                        data-testid="select-homework-ai-source"
-                      >
-                        {!rowHasTextForAI && submissionVideoOptions.length !== 1 && (
-                          <option value="">Chọn video cần chấm</option>
-                        )}
-                        {rowHasTextForAI && <option value="text">Nội dung Text</option>}
-                        {submissionVideoOptions.map((video) => (
-                          <option key={video.url} value={`video:${video.url}`}>Video: {video.name}</option>
-                        ))}
-                      </select>
-                    </div>
+                  <p className="text-sm text-foreground">
+                    AI sẽ chấm {rowHasTextForAI ? "bài viết" : ""}
+                    {rowHasTextForAI && submissionVideoOptions.length ? " và " : ""}
+                    {submissionVideoOptions.length ? `tất cả ${submissionVideoOptions.length} video đã nộp` : ""}
+                    {!rowHasTextForAI && submissionVideoOptions.length === 0 ? "bài làm" : ""}.
+                  </p>
+                  {homeworkAIReview?.sourceType === "combined" && (
+                    <p className="text-xs text-muted-foreground">
+                      {homeworkAIReview.status === "queued" || homeworkAIReview.status === "processing"
+                        ? "Đang xử lý lần lượt từng phần bài nộp."
+                        : homeworkAIReview.status === "failed"
+                          ? "Một phần chưa chấm xong. Có thể thử lại; phần đã hoàn tất sẽ được giữ lại."
+                          : "Đã chấm xong các phần; kiểm tra kết quả trước khi xác nhận."}
+                    </p>
                   )}
-
-                  {selectedHomeworkAIVideo && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-medium text-foreground">Video gốc: {selectedHomeworkAIVideo.name}</p>
-                      <video
-                        controls
-                        playsInline
-                        preload="metadata"
-                        src={selectedHomeworkAIVideo.playbackUrl || selectedHomeworkAIVideo.url}
-                        poster={selectedHomeworkAIVideo.posterUrl || undefined}
-                        className="max-h-72 w-full rounded-lg bg-black"
-                        data-testid="video-homework-ai-source"
-                      />
-                      <a
-                        href={selectedHomeworkAIVideo.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs text-primary underline underline-offset-2"
-                      >
-                        Mở file video gốc
-                      </a>
-                    </div>
-                  )}
-
-                  {selectedHomeworkAIVideo && (
-                    <div className="space-y-3 border-t border-indigo-200 pt-3 dark:border-indigo-900">
+                  {rowHasTextForAI && (
+                    <div className="space-y-2 rounded-md border border-border bg-background px-3 py-2 text-sm">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-foreground">Trạng thái xử lý video</p>
-                        <span className={cn(
-                          "rounded-full px-2.5 py-1 text-xs font-medium",
-                          videoReviewForSelected?.status === "failed"
-                            ? "bg-red-100 text-red-700"
-                            : videoReviewForSelected?.status === "completed"
-                              ? "bg-green-100 text-green-700"
-                              : videoReviewForSelected?.status === "queued" || videoReviewForSelected?.status === "processing"
-                                ? "bg-blue-100 text-blue-700"
-                                : "bg-muted text-muted-foreground",
-                        )}>
-                          {videoReviewForSelected?.status === "failed"
-                            ? "Lỗi"
-                            : videoReviewForSelected?.status === "completed"
-                              ? "Đã chấm AI — chờ giáo viên xác nhận"
-                              : videoReviewForSelected?.status === "queued" || videoReviewForSelected?.status === "processing"
-                                ? "Đang xử lý"
-                                : "Chưa chấm AI"}
+                        <span className="font-medium text-foreground">A — Bài viết</span>
+                        <span className="text-xs text-muted-foreground">
+                          {homeworkAITextProgress?.status === "completed"
+                            ? "Đã chấm"
+                            : homeworkAITextProgress?.status === "failed"
+                              ? "Lỗi"
+                              : homeworkAITextProgress?.status === "processing"
+                                ? "Đang chấm"
+                                : homeworkAIReview?.status === "queued" || homeworkAIReview?.status === "processing"
+                                  ? "Chờ xử lý"
+                                  : "Sẵn sàng"}
                         </span>
                       </div>
-
-                      {videoReviewForSelected?.errorMessage && (
-                        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
-                          {videoReviewForSelected.errorMessage}
-                        </div>
+                      {homeworkAITextProgress?.errorMessage && (
+                        <p className="text-xs text-red-700" role="alert">{homeworkAITextProgress.errorMessage}</p>
                       )}
-
-                      {videoReviewForSelected?.transcript && (
-                        <div>
-                          <p className="mb-1.5 text-sm font-semibold text-foreground">Transcript AI nhận diện</p>
-                          {videoSTTProviders.length > 0 && (
-                            <p className="mb-2 text-xs text-muted-foreground" data-testid="text-homework-video-stt-providers">
-                              Nhận diện bằng: {videoSTTProviders.map((provider) => provider === "openai" ? "OpenAI" : provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider).join(", ")}
-                              {videoSTTFallbackUsed ? " (đã dùng nhà cung cấp dự phòng)" : ""}
-                            </p>
-                          )}
-                          <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border bg-background p-3 text-sm">
-                            {videoTranscriptSegments.length > 0
-                              ? videoTranscriptSegments.map((segment) => (
-                                <div key={segment.index} className="border-b border-border/70 pb-2 last:border-0 last:pb-0">
-                                  <p className="mb-1 text-xs font-medium text-muted-foreground">
-                                    Đoạn {segment.index + 1} · {Math.floor(segment.startSeconds / 60)}:{String(Math.floor(segment.startSeconds % 60)).padStart(2, "0")}
-                                  </p>
-                                  <p className="whitespace-pre-wrap text-foreground">{segment.text || "(Không nhận diện được lời nói ở đoạn này)"}</p>
-                                </div>
-                              ))
-                              : <p className="whitespace-pre-wrap text-foreground">{videoReviewForSelected.transcript}</p>}
-                          </div>
-                        </div>
-                      )}
-
                     </div>
                   )}
+                  {homeworkAIVideoSources.map(({ video, progress }, index) => {
+                    const status = progress?.status === "completed"
+                      ? "completed"
+                      : homeworkAIReview?.status === "failed"
+                        ? "failed"
+                        : progress?.status ?? (homeworkAIReview ? "queued" : "idle");
+                    const segments = progress?.transcription?.segments ?? [];
+                    const providers = progress?.transcription?.providersUsed ?? [];
+                    return (
+                      <div key={video.url} className="space-y-2 border-t border-indigo-200 pt-3 dark:border-indigo-900">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-sm font-semibold text-foreground">Video {index + 1}: {video.name}</p>
+                          <span className={cn(
+                            "rounded-full px-2.5 py-1 text-xs font-medium",
+                            status === "failed"
+                              ? "bg-red-100 text-red-700"
+                              : status === "completed"
+                                ? "bg-green-100 text-green-700"
+                              : status === "queued" || status === "processing"
+                                  ? "bg-blue-100 text-blue-700"
+                                  : "bg-muted text-muted-foreground",
+                          )}>
+                            {status === "failed" ? "Lỗi" : status === "completed" ? "Đã chấm" : status === "processing" ? "Đang xử lý" : status === "idle" ? "Sẵn sàng" : status === "queued" ? "Chờ xử lý" : "Đang xử lý"}
+                          </span>
+                        </div>
+                        <video
+                          controls
+                          playsInline
+                          preload="metadata"
+                          src={video.playbackUrl || video.url}
+                          poster={video.posterUrl || undefined}
+                          className="max-h-72 w-full rounded-lg bg-black"
+                          data-testid={`video-homework-ai-source-${index + 1}`}
+                        />
+                        {progress?.errorMessage && (
+                          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+                            {progress.errorMessage}
+                          </div>
+                        )}
+                        {progress?.transcript && (
+                          <div>
+                            <p className="mb-1.5 text-sm font-semibold text-foreground">Transcript AI nhận diện</p>
+                            {providers.length > 0 && (
+                              <p className="mb-2 text-xs text-muted-foreground">
+                                Nhận diện bằng: {providers.map((provider) => provider === "openai" ? "OpenAI" : provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider).join(", ")}
+                                {progress.transcription?.fallbackUsed ? " (đã dùng nhà cung cấp dự phòng)" : ""}
+                              </p>
+                            )}
+                            <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border bg-background p-3 text-sm">
+                              {segments.length > 0
+                                ? segments.map((segment) => (
+                                  <div key={segment.index} className="border-b border-border/70 pb-2 last:border-0 last:pb-0">
+                                    <p className="mb-1 text-xs font-medium text-muted-foreground">
+                                      Đoạn {segment.index + 1} · {Math.floor(segment.startSeconds / 60)}:{String(Math.floor(segment.startSeconds % 60)).padStart(2, "0")}
+                                    </p>
+                                    <p className="whitespace-pre-wrap text-foreground">{segment.text || "(Không nhận diện được lời nói ở đoạn này)"}</p>
+                                  </div>
+                                ))
+                                : <p className="whitespace-pre-wrap text-foreground">{progress.transcript}</p>}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -770,8 +747,8 @@ export function AssignmentSubmitDialog({
                   permissionContext={permissionContext}
                   canModify={canModifyGrade}
                   hasText={rowHasTextForAI}
-                  sourceType={selectedHomeworkAISourceType}
-                  videoUrl={selectedHomeworkAIVideoUrl}
+                  sourceType="combined"
+                  videoUrls={submissionVideoUrls}
                   trigger={homeworkAIActionTrigger}
                   onActionStateChange={handleHomeworkAIActionStateChange}
                   onSuggestionReady={handleAISuggestionReady}
