@@ -4,22 +4,36 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { processReview, registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
 
-const { dbMock, permissionMock, notificationMock, getModeMock, getProvidersMock, gradeTextMock, proposeRubricMock } = vi.hoisted(() => ({
+const {
+  dbMock,
+  poolMock,
+  permissionMock,
+  notificationMock,
+  getModeMock,
+  getProvidersMock,
+  getOpenAiKeyMock,
+  gradeTextMock,
+  gradeVideoMock,
+  proposeRubricMock,
+} = vi.hoisted(() => ({
   dbMock: {
     select: vi.fn(),
     insert: vi.fn(),
     update: vi.fn(),
     transaction: vi.fn(),
   },
+  poolMock: { query: vi.fn() },
   permissionMock: vi.fn(),
   notificationMock: vi.fn(),
   getModeMock: vi.fn(),
   getProvidersMock: vi.fn(),
+  getOpenAiKeyMock: vi.fn(),
   gradeTextMock: vi.fn(),
+  gradeVideoMock: vi.fn(),
   proposeRubricMock: vi.fn(),
 }));
 
-vi.mock("../server/db", () => ({ db: dbMock }));
+vi.mock("../server/db", () => ({ db: dbMock, pool: poolMock }));
 vi.mock("../server/lib/my-space-assignments-permissions", () => ({
   hasMySpaceAssignmentsWritePermission: permissionMock,
 }));
@@ -28,6 +42,7 @@ vi.mock("../server/lib/attendance-notification", () => ({
 }));
 vi.mock("../server/routes/ai-settings.routes", () => ({
   getGradingMode: getModeMock,
+  getDecryptedApiKey: getOpenAiKeyMock,
 }));
 vi.mock("../server/routes/ai.routes", () => ({
   getAvailableProviders: getProvidersMock,
@@ -36,11 +51,20 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   buildOfficialHomeworkComment: vi.fn(() => "Teacher-approved comment"),
   getHomeworkAIModel: vi.fn(() => "test-model"),
   gradeHomeworkText: gradeTextMock,
+  gradeHomeworkVideoTranscript: gradeVideoMock,
   HOMEWORK_AI_PROMPT_VERSION: "text-homework-v4-sectioned-feedback",
+  HOMEWORK_VIDEO_AI_PROMPT_VERSION: "video-homework-v1-transcript-content",
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
   proposeHomeworkRubric: proposeRubricMock,
+}));
+vi.mock("../server/services/homework-video-transcription.service", () => ({
+  transcribeHomeworkVideo: vi.fn(),
+  cleanupStaleHomeworkVideoTempDirs: vi.fn(),
+}));
+vi.mock("../server/services/homework-ai-video.worker", () => ({
+  startHomeworkAIVideoWorker: vi.fn(),
 }));
 
 const rubric = {
@@ -102,6 +126,7 @@ const submissionContext = {
   studentSessionContentId: "submission-1",
   submissionStatus: "submitted",
   submissionContent: "<p>My answer.</p>",
+  submissionAttachments: [],
   score: null,
   gradingComment: null,
   customTitle: null,
@@ -136,6 +161,7 @@ const review = {
   id: "review-1",
   studentSessionContentId: "submission-1",
   sessionContentId: "assignment-1",
+  sourceType: "text",
   inputFingerprint: expectedFingerprint,
   status: "completed",
   decisionStatus: "draft",
@@ -196,7 +222,9 @@ describe("homework AI grading routes", () => {
     notificationMock.mockReset().mockResolvedValue(undefined);
     getModeMock.mockReset().mockResolvedValue({ gradingProvider: null });
     getProvidersMock.mockReset().mockResolvedValue([]);
+    getOpenAiKeyMock.mockReset().mockResolvedValue("test-center-openai-key");
     gradeTextMock.mockReset();
+    gradeVideoMock.mockReset();
     proposeRubricMock.mockReset();
   });
 
@@ -290,6 +318,129 @@ describe("homework AI grading routes", () => {
       criteria: [{ id: "overall", maxScore: 10 }],
     });
     expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("queues only the selected video and leaves all grading to the background worker", async () => {
+    const selectedVideo = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    let insertedReview: any;
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: [
+        selectedVideo,
+        "https://storage.example.com/uploads/center-a/speaking-2.mov",
+      ] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [],
+      [],
+      [],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.insert.mockImplementation(() => ({
+      values: (value: any) => {
+        insertedReview = value;
+        return { returning: async () => [{ id: "video-review-1" }] };
+      },
+    }));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "video", videoUrl: selectedVideo });
+
+    expect(response.status).toBe(202);
+    expect(insertedReview).toMatchObject({
+      sourceType: "video",
+      status: "queued",
+      promptVersion: "video-homework-v1-transcript-content",
+      speechAnalysis: {
+        sourceVideoUrl: selectedVideo,
+        processing: { stage: "queued", attempts: 0 },
+      },
+    });
+    expect(getOpenAiKeyMock).toHaveBeenCalledWith("openai");
+    expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("reuses a saved transcript when the teacher requests another video grading pass", async () => {
+    const selectedVideo = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const sourceFingerprint = createHash("sha256")
+      .update(`submission-1:${selectedVideo}`)
+      .digest("hex");
+    const savedTranscript = {
+      sourceFingerprint,
+      provider: "openai",
+      model: "gpt-transcribe",
+      status: "completed",
+      durationSeconds: 12,
+      segments: [{ index: 0, startSeconds: 0, endSeconds: 12, text: "I visited my grandmother." }],
+      warnings: ["Review transcript against the original video."],
+    };
+    let insertedReview: any;
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: [selectedVideo] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [{ ...review, sourceType: "video", status: "completed", inputFingerprint: "previous-video-review" }],
+      [],
+      [{ transcript: "I visited my grandmother.", speechAnalysis: { transcription: savedTranscript } }],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
+    dbMock.insert.mockImplementation(() => ({
+      values: (value: any) => {
+        insertedReview = value;
+        return { returning: async () => [{ id: "video-review-2" }] };
+      },
+    }));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "video", videoUrl: selectedVideo, regrade: true });
+
+    expect(response.status).toBe(202);
+    expect(insertedReview.transcript).toBe("I visited my grandmother.");
+    expect(insertedReview.speechAnalysis.transcription).toMatchObject({
+      sourceFingerprint,
+      model: "gpt-transcribe",
+      status: "completed",
+    });
+    expect(insertedReview.speechAnalysis.sourceVideoUrl).toBe(selectedVideo);
+  });
+
+  it("rejects a video URL that is not one of this submission's attachments", async () => {
+    selectQueue.push(
+      [submissionContext],
+      [{ contentType: "homework" }],
+    );
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "video", videoUrl: "https://attacker.example/video.mp4" });
+
+    expect(response.status).toBe(400);
+    expect(dbMock.insert).not.toHaveBeenCalled();
+    expect(getOpenAiKeyMock).not.toHaveBeenCalled();
+  });
+
+  it("requires the existing My Space grading permission before using OpenAI", async () => {
+    const selectedVideo = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    permissionMock.mockResolvedValue(false);
+    selectQueue.push(
+      [{ ...submissionContext, submissionAttachments: [selectedVideo] }],
+      [{ contentType: "homework" }],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+    );
+
+    const response = await request(makeApp())
+      .post("/api/my-space/homework-ai/submissions/submission-1/reviews")
+      .send({ sourceType: "video", videoUrl: selectedVideo });
+
+    expect(response.status).toBe(403);
+    expect(getOpenAiKeyMock).not.toHaveBeenCalled();
+    expect(dbMock.insert).not.toHaveBeenCalled();
   });
 
   it("returns a matching completed review without creating duplicate AI work", async () => {
@@ -510,6 +661,87 @@ describe("homework AI grading routes", () => {
       "submission-1",
       "7 / 10",
       "Teacher edited comment",
+      "teacher-user",
+    );
+  });
+
+  it("confirms a video suggestion only into the official grade and retains its video analysis", async () => {
+    const selectedVideo = "https://storage.example.com/uploads/center-a/speaking-1.mp4";
+    const assignmentSnapshot = {
+      sessionContentId: "assignment-1",
+      title: "Homework",
+      description: "Write a short paragraph.",
+      dueDate: null,
+    };
+    const videoFingerprint = createHash("sha256").update(JSON.stringify({
+      promptVersion: "video-homework-v1-transcript-content",
+      sourceType: "video",
+      assignment: assignmentSnapshot,
+      rubric,
+      videoUrl: selectedVideo,
+    })).digest("hex");
+    const videoAnalysis = {
+      transcriptAdequate: true,
+      adequacyReason: "Transcript đủ rõ.",
+      transcriptionConfidence: "unavailable",
+      warnings: ["Đối chiếu transcript với video gốc."],
+      dimensions: [
+        { id: "content", label: "Nội dung bài nói", score: 7, maxScore: 10, feedback: "Đủ ý.", evidence: [], issues: [] },
+        { id: "grammar", label: "Ngữ pháp", score: 6, maxScore: 10, feedback: "Có lỗi.", evidence: [], issues: [] },
+        { id: "vocabulary", label: "Từ vựng", score: 7, maxScore: 10, feedback: "Phù hợp.", evidence: [], issues: [] },
+        { id: "task_completion", label: "Hoàn thành yêu cầu", score: 5, maxScore: 10, feedback: "Thiếu phần kết.", evidence: [], issues: [] },
+      ],
+    };
+    const videoReview = {
+      ...review,
+      sourceType: "video",
+      inputFingerprint: videoFingerprint,
+      assignmentSnapshot,
+      speechAnalysis: { sourceVideoUrl: selectedVideo },
+      aiResult: { ...review.aiResult, videoAnalysis },
+      teacherRevision: review.teacherRevision,
+    };
+    const contextWithVideo = { ...submissionContext, submissionAttachments: [selectedVideo] };
+    selectQueue.push(
+      [videoReview],
+      [contextWithVideo],
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [videoReview],
+      [{
+        id: "submission-1",
+        submissionContent: submissionContext.submissionContent,
+        score: null,
+        gradingComment: null,
+        gradedByUserId: null,
+      }],
+    );
+    const transaction = {
+      select: vi.fn().mockImplementation(() => selectBuilder(selectQueue.shift() ?? [])),
+      update: vi.fn().mockImplementation(() => writeBuilder([], updateCaptures)),
+    };
+    dbMock.transaction.mockImplementation(async (callback: (tx: any) => Promise<unknown>) => callback(transaction));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/reviews/review-1/confirm")
+      .send({ score: "6 / 10", gradingComment: "Teacher checked video transcript." });
+
+    expect(response.status).toBe(200);
+    expect(updateCaptures[0]).toMatchObject({
+      score: "6 / 10",
+      gradingComment: "Teacher checked video transcript.",
+    });
+    expect(updateCaptures[1].aiResult).toBeUndefined();
+    expect(updateCaptures[1].appliedSnapshot.videoAnalysis).toMatchObject({
+      transcriptAdequate: true,
+      dimensions: expect.arrayContaining([
+        expect.objectContaining({ id: "task_completion", score: 5 }),
+      ]),
+    });
+    expect(notificationMock).toHaveBeenCalledWith(
+      "submission-1",
+      "6 / 10",
+      "Teacher checked video transcript.",
       "teacher-user",
     );
   });

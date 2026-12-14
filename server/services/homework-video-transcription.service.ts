@@ -3,8 +3,8 @@ import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import OpenAI, { toFile } from "openai";
 import { downloadPortalUploadToDisk } from "../lib/s3";
-import { speechToTextWithCenterKey } from "../replit_integrations/audio/client";
 
 const execFileAsync = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
@@ -38,6 +38,17 @@ export interface HomeworkVideoTranscription {
   durationSeconds: number;
   model: string;
   warnings: string[];
+}
+
+export interface HomeworkVideoTranscriptionDependencies {
+  createTempDir: () => Promise<string>;
+  download: (videoUrl: string, destination: string, maxBytes: number) => Promise<void>;
+  probe: (filePath: string) => Promise<VideoProbe>;
+  findSilenceBoundaries: (filePath: string) => Promise<number[]>;
+  extractAudioChunk: (sourcePath: string, outputPath: string, range: AudioRange) => Promise<void>;
+  readChunk: (filePath: string) => Promise<Buffer>;
+  transcribeChunk: (audioBuffer: Buffer, apiKey: string) => Promise<{ text: string; model: string }>;
+  removeTempDir: (dirPath: string) => Promise<void>;
 }
 
 function codedError(code: string, message: string): Error {
@@ -175,9 +186,40 @@ async function extractAudioChunk(
   }
 }
 
-function formatTimestamp(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+async function transcribeAudioChunk(audioBuffer: Buffer, apiKey: string): Promise<{ text: string; model: string }> {
+  const client = new OpenAI({ apiKey, maxRetries: 0 });
+  const file = await toFile(audioBuffer, "homework-audio.mp3");
+  const response = await client.audio.transcriptions.create({
+    file,
+    model: "gpt-transcribe",
+    response_format: "json",
+  });
+  return { text: response.text, model: "gpt-transcribe" };
+}
+
+const defaultTranscriptionDependencies: HomeworkVideoTranscriptionDependencies = {
+  createTempDir: () => fs.mkdtemp(path.join(os.tmpdir(), "homework-video-ai-")),
+  download: downloadPortalUploadToDisk,
+  probe: probeVideo,
+  findSilenceBoundaries,
+  extractAudioChunk,
+  readChunk: (filePath) => fs.readFile(filePath),
+  transcribeChunk: transcribeAudioChunk,
+  removeTempDir: (dirPath) => fs.rm(dirPath, { recursive: true, force: true }),
+};
+
+export function getHomeworkVideoTranscriptWarnings(
+  segments: HomeworkVideoAudioSegment[],
+): string[] {
+  const warnings = [
+    "Dịch vụ Speech-to-Text không cung cấp điểm tin cậy; giáo viên cần đối chiếu transcript với video gốc trước khi xác nhận.",
+    "Transcript không phân biệt chắc chắn người nói. Nếu video có nhiều người, giáo viên cần kiểm tra đúng phần lời của học viên.",
+    "Giai đoạn này chỉ đánh giá nội dung transcript; không chấm phát âm, trọng âm hoặc ngữ điệu.",
+  ];
+  if (segments.some((segment) => !segment.text.trim())) {
+    warnings.push("Có đoạn âm thanh không nhận diện được lời nói; hãy kiểm tra các mốc thời gian tương ứng trong video.");
+  }
+  return warnings;
 }
 
 export async function transcribeHomeworkVideo(input: {
@@ -185,20 +227,27 @@ export async function transcribeHomeworkVideo(input: {
   openAiApiKey: string;
   existingSegments?: HomeworkVideoAudioSegment[];
   onSegment?: (segments: HomeworkVideoAudioSegment[]) => Promise<void>;
-}): Promise<HomeworkVideoTranscription> {
+}, dependencies: Partial<HomeworkVideoTranscriptionDependencies> = {}): Promise<HomeworkVideoTranscription> {
+  const deps = { ...defaultTranscriptionDependencies, ...dependencies };
   if (!input.openAiApiKey.trim()) {
     return videoProcessingError("AI_OPENAI_KEY_REQUIRED", "Trung tâm chưa cấu hình API Key OpenAI cho Speech-to-Text.");
   }
 
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "homework-video-ai-"));
+  const tempDir = await deps.createTempDir();
   const sourcePath = path.join(tempDir, "source-video");
   try {
-    await downloadPortalUploadToDisk(input.videoUrl, sourcePath, MAX_HOMEWORK_VIDEO_BYTES);
-    const probe = await probeVideo(sourcePath);
+    await deps.download(input.videoUrl, sourcePath, MAX_HOMEWORK_VIDEO_BYTES);
+    const probe = await deps.probe(sourcePath);
+    if (probe.durationSeconds > MAX_HOMEWORK_VIDEO_DURATION_SECONDS) {
+      return videoProcessingError(
+        "HOMEWORK_VIDEO_TOO_LONG",
+        `Video dài hơn giới hạn ${MAX_HOMEWORK_VIDEO_DURATION_SECONDS / 60} phút.`,
+      );
+    }
     if (!probe.hasAudio) {
       return videoProcessingError("HOMEWORK_VIDEO_NO_AUDIO", "Video không có luồng âm thanh.");
     }
-    const silenceEnds = await findSilenceBoundaries(sourcePath);
+    const silenceEnds = await deps.findSilenceBoundaries(sourcePath);
     const ranges = buildHomeworkVideoAudioRanges(probe.durationSeconds, silenceEnds);
     if (!ranges.length) {
       return videoProcessingError("HOMEWORK_VIDEO_UNREADABLE", "Không tạo được các đoạn âm thanh cần nhận diện.");
@@ -210,15 +259,14 @@ export async function transcribeHomeworkVideo(input: {
       const cached = input.existingSegments?.find((segment) =>
         segment.index === range.index &&
         Math.abs(segment.startSeconds - range.startSeconds) < 0.5 &&
-        Math.abs(segment.endSeconds - range.endSeconds) < 0.5 &&
-        segment.text.trim()
+        Math.abs(segment.endSeconds - range.endSeconds) < 0.5
       );
       let text = cached?.text ?? "";
       if (!cached) {
         const chunkPath = path.join(tempDir, `audio-${String(range.index).padStart(3, "0")}.mp3`);
-        await extractAudioChunk(sourcePath, chunkPath, range);
-        const chunkBuffer = await fs.readFile(chunkPath);
-        const transcription = await speechToTextWithCenterKey(chunkBuffer, input.openAiApiKey);
+        await deps.extractAudioChunk(sourcePath, chunkPath, range);
+        const chunkBuffer = await deps.readChunk(chunkPath);
+        const transcription = await deps.transcribeChunk(chunkBuffer, input.openAiApiKey);
         text = transcription.text.trim();
         model = transcription.model;
       }
@@ -238,23 +286,15 @@ export async function transcribeHomeworkVideo(input: {
         "AI không nhận diện được lời nói trong video. Hãy kiểm tra âm thanh/video trước khi chấm.",
       );
     }
-    const warnings = [
-      "Dịch vụ Speech-to-Text không cung cấp điểm tin cậy; giáo viên cần đối chiếu transcript với video gốc trước khi xác nhận.",
-      "Transcript không phân biệt chắc chắn người nói. Nếu video có nhiều người, giáo viên cần kiểm tra đúng phần lời của học viên.",
-      "Giai đoạn này chỉ đánh giá nội dung transcript; không chấm phát âm, trọng âm hoặc ngữ điệu.",
-    ];
-    if (segments.some((segment) => !segment.text.trim())) {
-      warnings.push("Có đoạn âm thanh không nhận diện được lời nói; hãy kiểm tra các mốc thời gian tương ứng trong video.");
-    }
     return {
       transcript,
       segments,
       durationSeconds: probe.durationSeconds,
       model,
-      warnings,
+      warnings: getHomeworkVideoTranscriptWarnings(segments),
     };
   } finally {
-    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    await deps.removeTempDir(tempDir).catch(() => undefined);
   }
 }
 

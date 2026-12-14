@@ -126,9 +126,10 @@ export function AssignmentSubmitDialog({
       return { ...item, name, url };
     })
   );
-  const submissionVideoOptions = (row.submissionAttachments ?? [])
+  const submissionVideoOptions = attachments
     .filter((attachment) => getCategory(attachment.name) === "video");
-  const defaultHomeworkAISource = row.submissionContent?.trim()
+  const rowHasTextForAI = !!row.submissionContent?.replace(/<[^>]*>/g, " ").trim();
+  const defaultHomeworkAISource = rowHasTextForAI
     ? "text"
     : submissionVideoOptions.length === 1
       ? `video:${submissionVideoOptions[0].url}`
@@ -617,10 +618,10 @@ export function AssignmentSubmitDialog({
                         className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60"
                         data-testid="select-homework-ai-source"
                       >
-                        {!row.submissionContent?.trim() && submissionVideoOptions.length !== 1 && (
+                        {!rowHasTextForAI && submissionVideoOptions.length !== 1 && (
                           <option value="">Chọn video cần chấm</option>
                         )}
-                        {row.submissionContent?.trim() && <option value="text">Nội dung Text</option>}
+                        {rowHasTextForAI && <option value="text">Nội dung Text</option>}
                         {submissionVideoOptions.map((video) => (
                           <option key={video.url} value={`video:${video.url}`}>Video: {video.name}</option>
                         ))}
@@ -635,7 +636,8 @@ export function AssignmentSubmitDialog({
                         controls
                         playsInline
                         preload="metadata"
-                        src={selectedHomeworkAIVideo.url}
+                        src={selectedHomeworkAIVideo.playbackUrl || selectedHomeworkAIVideo.url}
+                        poster={selectedHomeworkAIVideo.posterUrl || undefined}
                         className="max-h-72 w-full rounded-lg bg-black"
                         data-testid="video-homework-ai-source"
                       />
@@ -798,7 +800,7 @@ export function AssignmentSubmitDialog({
                   studentSessionContentId={row.studentSessionContentId}
                   permissionContext={permissionContext}
                   canModify={canModifyGrade}
-                  hasText={!!row.submissionContent?.trim()}
+                  hasText={rowHasTextForAI}
                   sourceType={selectedHomeworkAISourceType}
                   videoUrl={selectedHomeworkAIVideoUrl}
                   trigger={homeworkAIActionTrigger}

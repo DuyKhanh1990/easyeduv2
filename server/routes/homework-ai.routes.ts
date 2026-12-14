@@ -210,6 +210,9 @@ async function runWithProviderFallback<T>(
     try {
       return { provider, result: await run(provider) };
     } catch (error) {
+      if (["AI_TRANSCRIPT_UNCLEAR", "AI_TRANSCRIPT_TOO_LONG"].includes(String((error as any)?.code ?? ""))) {
+        throw error;
+      }
       failures.push({ provider, ...safeProviderError(error) });
     }
   }
@@ -735,6 +738,9 @@ function formatHomeworkVideoWorkerError(error: unknown): { code: string; message
   if (code === "AI_TRANSCRIPT_UNCLEAR") {
     return { code, message: source?.message || "Transcript chưa đủ rõ để chấm. Giáo viên cần kiểm tra video.", retryable: false };
   }
+  if (code === "AI_TRANSCRIPT_TOO_LONG") {
+    return { code, message: source?.message || "Transcript quá dài để chấm an toàn.", retryable: false };
+  }
   if (code.startsWith("HOMEWORK_VIDEO_") || code === "AI_OPENAI_KEY_REQUIRED" || code === "AI_PROVIDER_NOT_CONFIGURED") {
     return { code, message: source?.message || "Không thể xử lý video.", retryable: false };
   }
@@ -1184,6 +1190,7 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       if (
         !regrade &&
         latest?.status === "completed" &&
+        latest.decisionStatus === "draft" &&
         latest.sourceType === sourceType &&
         (latest.inputFingerprint === inputFingerprint ||
           (sourceType === "text" &&
@@ -1221,11 +1228,11 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
           sql`${homeworkAiReviews.speechAnalysis} #>> '{transcription,sourceFingerprint}' = ${videoSourceFingerprint}`,
         )).orderBy(desc(homeworkAiReviews.createdAt)).limit(1)
         : [];
-      const reusableTranscript = reusableTranscription?.transcript?.trim()
+      const reusableAnalysis = reusableTranscription?.speechAnalysis as Record<string, any> | null;
+      const reusableSpeech = reusableAnalysis?.transcription as Record<string, any> | undefined;
+      const reusableTranscript = Array.isArray(reusableSpeech?.segments) && reusableSpeech.segments.length
         ? reusableTranscription
         : null;
-      const reusableAnalysis = reusableTranscript?.speechAnalysis as Record<string, any> | null;
-      const reusableSpeech = reusableAnalysis?.transcription as Record<string, any> | undefined;
       const initialSpeechAnalysis = sourceType === "video"
         ? {
           sourceVideoUrl: selectedVideoUrl,

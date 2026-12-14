@@ -72,11 +72,12 @@ export const homeworkVideoAnalysisSchema = z.object({
   adequacyReason: z.string().max(1200).default(""),
   transcriptionConfidence: z.literal("unavailable").default("unavailable"),
   warnings: z.array(z.string().max(500)).max(20).default([]),
-  dimensions: z.array(homeworkVideoDimensionSchema).length(4),
+  dimensions: z.array(homeworkVideoDimensionSchema).max(4).default([]),
 }).superRefine((analysis, ctx) => {
   const ids = analysis.dimensions.map((dimension) => dimension.id);
   const required = ["content", "grammar", "vocabulary", "task_completion"];
-  if (new Set(ids).size !== required.length || required.some((id) => !ids.includes(id as typeof ids[number]))) {
+  if (analysis.transcriptAdequate &&
+    (new Set(ids).size !== required.length || required.some((id) => !ids.includes(id as typeof ids[number])))) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["dimensions"],

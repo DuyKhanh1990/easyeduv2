@@ -18,12 +18,19 @@ interface WorkerOptions {
   formatError: (error: unknown) => { code: string; message: string; retryable: boolean };
 }
 
+type QueryRunner = (
+  query: string,
+  values?: unknown[],
+) => Promise<{ rows: any[]; rowCount?: number | null }>;
+
 let workerStarted = false;
 let workerBusy = false;
 
-async function claimNextVideoReview(): Promise<ClaimedVideoReview | null> {
+export async function claimNextHomeworkAIVideoReview(
+  queryRunner: QueryRunner = (query, values) => pool.query(query, values),
+): Promise<ClaimedVideoReview | null> {
   const leaseToken = randomUUID();
-  const result = await pool.query<ClaimedVideoReview>(
+  const result = await queryRunner(
     `WITH next_review AS (
        SELECT id
        FROM homework_ai_reviews
@@ -57,7 +64,7 @@ async function claimNextVideoReview(): Promise<ClaimedVideoReview | null> {
              'processing',
              COALESCE(review.speech_analysis->'processing', '{}'::jsonb) ||
                jsonb_build_object(
-                 'leaseToken', $1,
+                 'leaseToken', $1::text,
                  'leaseExpiresAt', NOW() + ($3::int * INTERVAL '1 millisecond'),
                  'nextAttemptAt', NULL,
                  'attempts', COALESCE(NULLIF(review.speech_analysis #>> '{processing,attempts}', '')::int, 0) + 1,
@@ -74,7 +81,7 @@ async function claimNextVideoReview(): Promise<ClaimedVideoReview | null> {
        (review.speech_analysis #>> '{processing,attempts}')::int AS attempts`,
     [leaseToken, MAX_ATTEMPTS, LEASE_DURATION_MS],
   );
-  return result.rows[0] ?? null;
+  return result.rows[0] as ClaimedVideoReview | undefined ?? null;
 }
 
 async function heartbeatVideoReview(reviewId: string, leaseToken: string): Promise<boolean> {
@@ -99,15 +106,16 @@ async function heartbeatVideoReview(reviewId: string, leaseToken: string): Promi
   return result.rowCount === 1;
 }
 
-async function finishFailedVideoReview(
+export async function finishFailedHomeworkAIVideoReview(
   job: ClaimedVideoReview,
   error: unknown,
   formatError: WorkerOptions["formatError"],
+  queryRunner: QueryRunner = (query, values) => pool.query(query, values),
 ): Promise<void> {
   const formatted = formatError(error);
   const canRetry = formatted.retryable && job.attempts < MAX_ATTEMPTS;
   const retryDelayMs = job.attempts === 1 ? 30_000 : 120_000;
-  const result = await pool.query(
+  const result = await queryRunner(
     `UPDATE homework_ai_reviews
      SET status = $3,
          speech_analysis = jsonb_set(
@@ -115,7 +123,7 @@ async function finishFailedVideoReview(
            '{processing}',
            COALESCE(speech_analysis->'processing', '{}'::jsonb) ||
              jsonb_build_object(
-               'stage', $4,
+               'stage', $4::text,
                'leaseToken', NULL,
                'leaseExpiresAt', NULL,
                'nextAttemptAt', CASE WHEN $5::boolean THEN NOW() + ($6::int * INTERVAL '1 millisecond') ELSE NULL END,
@@ -167,7 +175,7 @@ async function runClaimedJob(job: ClaimedVideoReview, options: WorkerOptions): P
     }
   } catch (error) {
     if (leaseLost) return;
-    await finishFailedVideoReview(job, error, options.formatError);
+    await finishFailedHomeworkAIVideoReview(job, error, options.formatError);
   } finally {
     clearInterval(heartbeat);
   }
@@ -177,11 +185,11 @@ async function poll(options: WorkerOptions): Promise<void> {
   if (workerBusy) return;
   workerBusy = true;
   try {
-    const job = await claimNextVideoReview();
-    if (job?.attempts > MAX_ATTEMPTS) {
+    const job = await claimNextHomeworkAIVideoReview();
+    if (job && job.attempts > MAX_ATTEMPTS) {
       const exhausted = new Error("Worker đã khởi động lại quá nhiều lần trong khi xử lý video.");
       (exhausted as any).code = "WORKER_RESTART_EXHAUSTED";
-      await finishFailedVideoReview(job, exhausted, options.formatError);
+      await finishFailedHomeworkAIVideoReview(job, exhausted, options.formatError);
     } else if (job) {
       await runClaimedJob(job, options);
     }

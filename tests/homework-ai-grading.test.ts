@@ -4,6 +4,7 @@ import {
   homeworkHtmlToPlainText,
   proposeHomeworkRubric,
   gradeHomeworkText,
+  gradeHomeworkVideoTranscript,
   buildOfficialHomeworkComment,
   type HomeworkAssignmentContext,
 } from "../server/services/homework-ai-grading.service";
@@ -247,5 +248,61 @@ describe("homework AI grading helpers", () => {
     expect(comment).toContain("Verified quote.");
     expect(comment).toContain("Trích dẫn do AI đề xuất chưa xác thực được");
     expect(comment).not.toContain("Đoạn null");
+  });
+
+  it("grades a video transcript with four separate scores and verifies quotes against the transcript", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
+      score: 4,
+      comment: "Bài nói có ý chính nhưng còn thiếu một yêu cầu.",
+      videoAnalysis: {
+        transcriptAdequate: true,
+        adequacyReason: "Transcript có đủ nội dung để đánh giá.",
+        warnings: [],
+        dimensions: [
+          {
+            id: "content",
+            label: "Nội dung bài nói",
+            score: 7,
+            feedback: "Nêu được ý chính.",
+            evidence: [{ quote: "I visited my grandmother.", paragraphIndex: 1, explanation: "Câu nêu sự kiện cụ thể." }],
+            issues: [{ quote: "I visited my grandmother.", paragraphIndex: 1, issue: "Thiếu chi tiết", deductionReason: "Ý còn ngắn", suggestedCorrection: "Thêm một chi tiết", verified: false }],
+          },
+          { id: "grammar", label: "Ngữ pháp", score: 6, feedback: "Có một lỗi thì.", evidence: [], issues: [] },
+          { id: "vocabulary", label: "Từ vựng", score: 7, feedback: "Từ vựng phù hợp.", evidence: [], issues: [] },
+          { id: "task_completion", label: "Hoàn thành yêu cầu", score: 5, feedback: "Thiếu phần kết.", evidence: [], issues: [] },
+        ],
+      },
+    }));
+
+    const result = await gradeHomeworkVideoTranscript("gemini", assignment, rubric, [
+      { paragraphIndex: 1, text: "I visited my grandmother." },
+    ]);
+
+    expect(result.suggestedTotalScore).toBe(4);
+    expect(result.videoAnalysis?.dimensions.map((dimension) => dimension.id)).toEqual([
+      "content", "grammar", "vocabulary", "task_completion",
+    ]);
+    expect(result.videoAnalysis?.dimensions[0].evidence[0]).toMatchObject({
+      verified: true,
+      paragraphIndex: 1,
+    });
+    expect(result.videoAnalysis?.dimensions[0].issues[0].verified).toBe(true);
+    expect(result.videoAnalysis?.transcriptionConfidence).toBe("unavailable");
+  });
+
+  it("refuses to score an insufficient transcript", async () => {
+    callAIWithRetryMock.mockResolvedValue(JSON.stringify({
+      comment: "Transcript quá ngắn.",
+      videoAnalysis: {
+        transcriptAdequate: false,
+        adequacyReason: "Chỉ nhận diện được một từ.",
+        warnings: [],
+        dimensions: [],
+      },
+    }));
+
+    await expect(gradeHomeworkVideoTranscript("gemini", assignment, rubric, [
+      { paragraphIndex: 1, text: "Yes." },
+    ])).rejects.toMatchObject({ code: "AI_TRANSCRIPT_UNCLEAR" });
   });
 });

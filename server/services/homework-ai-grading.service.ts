@@ -13,6 +13,7 @@ export const HOMEWORK_AI_PROMPT_VERSION = "text-homework-v4-sectioned-feedback";
 export const HOMEWORK_VIDEO_AI_PROMPT_VERSION = "video-homework-v1-transcript-content";
 export const HOMEWORK_RUBRIC_PROMPT_VERSION = "rubric-proposal-v1";
 export const MAX_HOMEWORK_TEXT_CHARS = 25_000;
+export const MAX_HOMEWORK_VIDEO_TRANSCRIPT_CHARS = 60_000;
 
 const proposedRubricDraftSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -377,8 +378,10 @@ export async function gradeHomeworkVideoTranscript(
     .filter((paragraph) => paragraph.text);
   const transcript = paragraphs.map((paragraph) => paragraph.text).join("\n\n");
   if (!transcript) throw new Error("Transcript không có nội dung để chấm.");
-  if (transcript.length > MAX_HOMEWORK_TEXT_CHARS) {
-    throw new Error(`Transcript vượt giới hạn ${MAX_HOMEWORK_TEXT_CHARS.toLocaleString("vi-VN")} ký tự.`);
+  if (transcript.length > MAX_HOMEWORK_VIDEO_TRANSCRIPT_CHARS) {
+    const error = new Error(`Transcript vượt giới hạn ${MAX_HOMEWORK_VIDEO_TRANSCRIPT_CHARS.toLocaleString("vi-VN")} ký tự để đánh giá an toàn.`);
+    (error as any).code = "AI_TRANSCRIPT_TOO_LONG";
+    throw error;
   }
 
   const systemPrompt = [
@@ -469,6 +472,28 @@ export function buildOfficialHomeworkComment(result: HomeworkAIResult): string {
       if (issue.deductionReason) lines.push(`Lý do trừ điểm: ${issue.deductionReason}`);
       if (issue.suggestedCorrection) lines.push(`Cách sửa: ${issue.suggestedCorrection}`);
     }
+  }
+  if (result.videoAnalysis) {
+    lines.push("Điểm thành phần bài nói (tham khảo, mỗi điểm trên thang 10):");
+    for (const dimension of result.videoAnalysis.dimensions) {
+      lines.push(`${dimension.label}: ${dimension.score}/10`);
+      if (dimension.feedback.trim()) lines.push(`Nhận xét: ${dimension.feedback.trim()}`);
+      for (const evidence of dimension.evidence) {
+        if (evidence.verified && evidence.quote) {
+          lines.push(`Bằng chứng, đoạn ${evidence.paragraphIndex ?? "?"}: “${evidence.quote}” — ${evidence.explanation}`);
+        } else if (evidence.quote) {
+          lines.push(`Bằng chứng cần giáo viên kiểm tra: “${evidence.quote}”`);
+        }
+      }
+      for (const issue of dimension.issues) {
+        lines.push(`Lỗi cụ thể${issue.paragraphIndex ? `, đoạn ${issue.paragraphIndex}` : ""}: ${issue.issue}`);
+        if (issue.verified && issue.quote) lines.push(`Trích dẫn: “${issue.quote}”`);
+        else if (issue.quote) lines.push("Trích dẫn do AI đề xuất chưa xác thực được trong transcript.");
+        if (issue.deductionReason) lines.push(`Lý do trừ điểm: ${issue.deductionReason}`);
+        if (issue.suggestedCorrection) lines.push(`Cách sửa: ${issue.suggestedCorrection}`);
+      }
+    }
+    for (const warning of result.videoAnalysis.warnings) lines.push(`Lưu ý transcript: ${warning}`);
   }
   if (result.strengths.length) lines.push(`Điểm mạnh: ${result.strengths.join("; ")}`);
   if (result.weaknesses.length) lines.push(`Điểm cần cải thiện: ${result.weaknesses.join("; ")}`);
