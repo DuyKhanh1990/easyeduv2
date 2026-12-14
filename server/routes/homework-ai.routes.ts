@@ -23,7 +23,7 @@ import {
   type HomeworkTeacherRevision,
 } from "@shared/homework-ai-grading";
 import { getGradingMode } from "./ai-settings.routes";
-import { getAvailableProvider } from "./ai.routes";
+import { getAvailableProviders } from "./ai.routes";
 import { hasMySpaceAssignmentsWritePermission } from "../lib/my-space-assignments-permissions";
 import { sendHomeworkScoreNotification } from "../lib/attendance-notification";
 import {
@@ -69,6 +69,19 @@ function scoreText(score: number): string {
 }
 
 function calculateInputFingerprint(
+  assignment: HomeworkAssignmentContext,
+  rubric: HomeworkRubricInput,
+  answer: string,
+): string {
+  return createHash("sha256").update(JSON.stringify({
+    promptVersion: HOMEWORK_AI_PROMPT_VERSION,
+    assignment,
+    rubric,
+    answer,
+  })).digest("hex");
+}
+
+function calculateLegacyInputFingerprint(
   provider: string,
   assignment: HomeworkAssignmentContext,
   rubric: HomeworkRubricInput,
@@ -83,8 +96,28 @@ function calculateInputFingerprint(
   })).digest("hex");
 }
 
+function reviewFingerprintMatches(
+  review: { inputFingerprint: string; provider: string },
+  assignment: HomeworkAssignmentContext,
+  rubric: HomeworkRubricInput,
+  answer: string,
+): boolean {
+  return review.inputFingerprint === calculateInputFingerprint(assignment, rubric, answer) ||
+    review.inputFingerprint === calculateLegacyInputFingerprint(review.provider, assignment, rubric, answer);
+}
+
 export function safeProviderError(error: unknown): { code: string; message: string } {
   const source = error as any;
+  if (Array.isArray(source?.homeworkProviderFailures) && source.homeworkProviderFailures.length > 0) {
+    const labels: Record<string, string> = { openai: "ChatGPT", gemini: "Gemini", groq: "Groq" };
+    const summary = source.homeworkProviderFailures
+      .map((failure: any) => `${labels[failure.provider] ?? "AI"}: ${failure.message}`)
+      .join(" ");
+    return {
+      code: "AI_ALL_PROVIDERS_FAILED",
+      message: `Các nhà cung cấp AI đã cấu hình đều không xử lý được yêu cầu. ${summary}`,
+    };
+  }
   const message = String(source?.message ?? error ?? "").toLowerCase();
   const status = Number(source?.status ?? source?.statusCode ?? source?.response?.status);
   const providerCode = String(source?.code ?? "").toLowerCase();
@@ -116,6 +149,35 @@ export function safeProviderError(error: unknown): { code: string; message: stri
     return { code: "AI_INVALID_RESULT", message: "AI trả về kết quả không đúng cấu trúc. Vui lòng chấm lại." };
   }
   return { code: "AI_PROVIDER_ERROR", message: "Không thể kết nối hoặc xử lý với nhà cung cấp AI. Vui lòng thử lại." };
+}
+
+async function getConfiguredProviders(preferredProvider?: string | null): Promise<string[]> {
+  const [{ gradingProvider }, availableProviders] = await Promise.all([
+    getGradingMode(),
+    getAvailableProviders(),
+  ]);
+  const preferred = preferredProvider || gradingProvider;
+  const ordered = preferred && availableProviders.includes(preferred)
+    ? [preferred, ...availableProviders.filter((provider) => provider !== preferred)]
+    : availableProviders;
+  return [...new Set(ordered)];
+}
+
+async function runWithProviderFallback<T>(
+  providers: string[],
+  run: (provider: string) => Promise<T>,
+): Promise<{ provider: string; result: T }> {
+  const failures: Array<{ provider: string; code: string; message: string }> = [];
+  for (const provider of providers) {
+    try {
+      return { provider, result: await run(provider) };
+    } catch (error) {
+      failures.push({ provider, ...safeProviderError(error) });
+    }
+  }
+  const failure = new Error("Không có nhà cung cấp AI nào xử lý được yêu cầu.");
+  (failure as any).homeworkProviderFailures = failures;
+  throw failure;
 }
 
 async function authorizeStaff(
@@ -256,11 +318,6 @@ async function requireHomeworkSubmission(
   return context;
 }
 
-async function getConfiguredProvider(): Promise<string | null> {
-  const { gradingProvider } = await getGradingMode();
-  return gradingProvider || await getAvailableProvider();
-}
-
 async function getActiveReview(studentSessionContentId: string) {
   const [row] = await db
     .select()
@@ -287,7 +344,7 @@ async function getActiveReview(studentSessionContentId: string) {
   return row ?? null;
 }
 
-async function processReview(reviewId: string): Promise<void> {
+export async function processReview(reviewId: string): Promise<void> {
   try {
     const [review] = await db
       .select()
@@ -305,15 +362,16 @@ async function processReview(reviewId: string): Promise<void> {
     }
     const assignment = review.assignmentSnapshot as HomeworkAssignmentContext;
     const rubric = rubricFromModelSchema.parse(review.rubricSnapshot);
-    const result = await gradeHomeworkText(
-      review.provider,
-      assignment,
-      rubric,
-      context.answer.submissionContent,
+    const providers = await getConfiguredProviders(review.provider);
+    if (!providers.length) throw new Error("Chưa có nhà cung cấp AI nào được cấu hình.");
+    const { provider, result } = await runWithProviderFallback(providers, (candidate) =>
+      gradeHomeworkText(candidate, assignment, rubric, context.answer.submissionContent),
     );
     await db.update(homeworkAiReviews)
       .set({
         status: "completed",
+        provider,
+        model: getHomeworkAIModel(provider),
         aiResult: result,
         teacherRevision: {
           totalScore: result.suggestedTotalScore,
@@ -332,7 +390,7 @@ async function processReview(reviewId: string): Promise<void> {
       .where(eq(homeworkAiReviews.id, reviewId));
   } catch (error) {
     const safeError = safeProviderError(error);
-    console.error(`[Homework AI] Review ${reviewId} failed:`, (error as any)?.message ?? error);
+    console.error(`[Homework AI] Review ${reviewId} failed:`, safeError.code);
     await db.update(homeworkAiReviews)
       .set({
         status: "failed",
@@ -532,10 +590,11 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         .limit(1);
       if (existingProposal[0]) return res.json(existingProposal[0]);
 
-      const provider = await getConfiguredProvider();
-      if (!provider) {
+      const providers = await getConfiguredProviders();
+      if (!providers.length) {
         return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
       }
+      const provider = providers[0];
       let proposalId: string;
       try {
         const [created] = await db.insert(homeworkRubricProposals).values({
@@ -562,10 +621,15 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       }
 
       try {
-        const proposedRubric = await proposeHomeworkRubric(provider, context.assignment);
+        const { provider: providerUsed, result: proposedRubric } = await runWithProviderFallback(
+          providers,
+          (candidate) => proposeHomeworkRubric(candidate, context.assignment),
+        );
         const [updated] = await db.update(homeworkRubricProposals).set({
           proposedRubric,
           status: "proposed",
+          provider: providerUsed,
+          model: getHomeworkAIModel(providerUsed),
           updatedAt: new Date(),
         }).where(eq(homeworkRubricProposals.id, proposalId)).returning();
         return res.json(updated);
@@ -704,12 +768,12 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         if (!currentText || !context.rubricSnapshot) return res.json(null);
         const currentRubric = homeworkRubricSchema.safeParse(context.rubricSnapshot);
         if (!currentRubric.success) return res.json({ ...review, isStale: true });
-        const isStale = calculateInputFingerprint(
-          review.provider,
+        const isStale = !reviewFingerprintMatches(
+          review,
           context.assignment,
           currentRubric.data,
           context.answer.submissionContent,
-        ) !== review.inputFingerprint;
+        );
         return res.json({ ...review, isStale });
       }
       res.json(review ?? null);
@@ -733,11 +797,11 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
         return res.status(409).json({ message: "Bài tập chưa có rubric đã được giáo viên xác nhận." });
       }
       const rubric = homeworkRubricSchema.parse(context.rubricSnapshot);
-      const provider = await getConfiguredProvider();
-      if (!provider) return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
+      const providers = await getConfiguredProviders();
+      if (!providers.length) return res.status(503).json({ message: "Chưa cấu hình nhà cung cấp AI trong Cài đặt AI." });
+      const provider = providers[0];
 
       const inputFingerprint = calculateInputFingerprint(
-        provider,
         context.assignment,
         rubric,
         context.answer.submissionContent,
@@ -749,7 +813,13 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       if (
         !regrade &&
         latest?.status === "completed" &&
-        latest.inputFingerprint === inputFingerprint
+        (latest.inputFingerprint === inputFingerprint ||
+          latest.inputFingerprint === calculateLegacyInputFingerprint(
+            latest.provider,
+            context.assignment,
+            rubric,
+            context.answer.submissionContent,
+          ))
       ) {
         return res.json({ ...latest, reused: true });
       }
@@ -851,13 +921,12 @@ function registerForSurface(app: Express, prefix: string, surface: Surface) {
       if (!currentRubric.success || !currentText) {
         return res.status(409).json({ message: "Bài nộp hoặc rubric đã thay đổi. Hãy chấm lại trước khi xác nhận." });
       }
-      const currentFingerprint = calculateInputFingerprint(
-        review.provider,
+      if (!reviewFingerprintMatches(
+        review,
         context.assignment,
         currentRubric.data,
         context.answer.submissionContent,
-      );
-      if (currentFingerprint !== review.inputFingerprint) {
+      )) {
         return res.status(409).json({ message: "Bài nộp, đề bài hoặc rubric đã thay đổi. Hãy chấm lại trước khi xác nhận." });
       }
       const chosen = review.teacherRevision ?? review.aiResult;

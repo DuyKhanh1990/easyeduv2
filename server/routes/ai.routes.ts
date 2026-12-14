@@ -1940,16 +1940,27 @@ export async function callAI(provider: string, systemPrompt: string, userMessage
   throw new Error(`AI provider không được hỗ trợ: ${provider}`);
 }
 
+export async function getAvailableProviders(): Promise<string[]> {
+  const [customOpenAI, customGemini, customGroq] = await Promise.all([
+    getDecryptedApiKey("openai"),
+    getDecryptedApiKey("gemini"),
+    getDecryptedApiKey("groq"),
+  ]);
+  const providers: string[] = [];
+  if (customOpenAI) providers.push("openai");
+  if (customGemini) providers.push("gemini");
+  if (customGroq) providers.push("groq");
+  if (process.env.AI_INTEGRATIONS_OPENAI_API_KEY && !providers.includes("openai")) {
+    providers.push("openai");
+  }
+  if (process.env.AI_INTEGRATIONS_GEMINI_BASE_URL && !providers.includes("gemini")) {
+    providers.push("gemini");
+  }
+  return providers;
+}
+
 export async function getAvailableProvider(): Promise<string | null> {
-  const customOpenAI = await getDecryptedApiKey("openai");
-  if (customOpenAI) return "openai";
-  const customGemini = await getDecryptedApiKey("gemini");
-  if (customGemini) return "gemini";
-  const customGroq = await getDecryptedApiKey("groq");
-  if (customGroq) return "groq";
-  if (process.env.AI_INTEGRATIONS_OPENAI_API_KEY) return "openai";
-  if (process.env.AI_INTEGRATIONS_GEMINI_BASE_URL) return "gemini";
-  return null;
+  return (await getAvailableProviders())[0] ?? null;
 }
 
 // ─── Concurrency limiter (global across all submissions) ─────────────────────

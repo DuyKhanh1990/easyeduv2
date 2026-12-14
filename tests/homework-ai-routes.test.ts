@@ -2,9 +2,9 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
+import { processReview, registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
 
-const { dbMock, permissionMock, notificationMock, getModeMock, getProviderMock, gradeTextMock } = vi.hoisted(() => ({
+const { dbMock, permissionMock, notificationMock, getModeMock, getProvidersMock, gradeTextMock, proposeRubricMock } = vi.hoisted(() => ({
   dbMock: {
     select: vi.fn(),
     insert: vi.fn(),
@@ -14,8 +14,9 @@ const { dbMock, permissionMock, notificationMock, getModeMock, getProviderMock, 
   permissionMock: vi.fn(),
   notificationMock: vi.fn(),
   getModeMock: vi.fn(),
-  getProviderMock: vi.fn(),
+  getProvidersMock: vi.fn(),
   gradeTextMock: vi.fn(),
+  proposeRubricMock: vi.fn(),
 }));
 
 vi.mock("../server/db", () => ({ db: dbMock }));
@@ -29,7 +30,7 @@ vi.mock("../server/routes/ai-settings.routes", () => ({
   getGradingMode: getModeMock,
 }));
 vi.mock("../server/routes/ai.routes", () => ({
-  getAvailableProvider: getProviderMock,
+  getAvailableProviders: getProvidersMock,
 }));
 vi.mock("../server/services/homework-ai-grading.service", () => ({
   buildOfficialHomeworkComment: vi.fn(() => "Teacher-approved comment"),
@@ -39,7 +40,7 @@ vi.mock("../server/services/homework-ai-grading.service", () => ({
   HOMEWORK_RUBRIC_PROMPT_VERSION: "rubric-proposal-v1",
   homeworkHtmlToPlainText: (value: string) => value.replace(/<[^>]*>/g, " ").trim(),
   MAX_HOMEWORK_TEXT_CHARS: 25_000,
-  proposeHomeworkRubric: vi.fn(),
+  proposeHomeworkRubric: proposeRubricMock,
 }));
 
 const rubric = {
@@ -116,10 +117,10 @@ const submissionContext = {
   programTitle: null,
   programContent: null,
 };
+const submissionWithoutRubric = { ...submissionContext, rubricId: null, rubricSnapshot: null };
 
 const expectedFingerprint = createHash("sha256").update(JSON.stringify({
   promptVersion: "text-homework-v1",
-  provider: "gemini",
   assignment: {
     sessionContentId: "assignment-1",
     title: "Homework",
@@ -193,8 +194,9 @@ describe("homework AI grading routes", () => {
     permissionMock.mockReset().mockResolvedValue(true);
     notificationMock.mockReset().mockResolvedValue(undefined);
     getModeMock.mockReset().mockResolvedValue({ gradingProvider: null });
-    getProviderMock.mockReset().mockResolvedValue(null);
+    getProvidersMock.mockReset().mockResolvedValue([]);
     gradeTextMock.mockReset();
+    proposeRubricMock.mockReset();
   });
 
   it("reports safe, actionable provider failure categories without exposing raw errors", () => {
@@ -204,6 +206,12 @@ describe("homework AI grading routes", () => {
     });
     expect(safeProviderError({ status: 404, message: "model id unavailable" }).code).toBe("AI_PROVIDER_MODEL");
     expect(safeProviderError({ status: 503, message: "upstream unavailable" }).code).toBe("AI_PROVIDER_CONNECTION");
+    expect(safeProviderError({
+      homeworkProviderFailures: [
+        { provider: "groq", code: "AI_PROVIDER_AUTH", message: "Groq: kiểm tra API key." },
+        { provider: "gemini", code: "AI_PROVIDER_CONNECTION", message: "Gemini: kết nối thất bại." },
+      ],
+    })).toMatchObject({ code: "AI_ALL_PROVIDERS_FAILED" });
   });
 
   it("requires staff authentication and rejects student accounts", async () => {
@@ -235,7 +243,7 @@ describe("homework AI grading routes", () => {
       [{ id: "department-assignment-1" }],
     );
     getModeMock.mockResolvedValue({ gradingProvider: null });
-    getProviderMock.mockResolvedValue(null);
+    getProvidersMock.mockResolvedValue([]);
 
     const response = await request(makeApp())
       .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
@@ -256,6 +264,7 @@ describe("homework AI grading routes", () => {
       [review],
     );
     getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
 
     const response = await request(makeApp())
       .post("/api/learning-overview/homework-ai/submissions/submission-1/reviews")
@@ -277,6 +286,7 @@ describe("homework AI grading routes", () => {
       [],
     );
     getModeMock.mockResolvedValue({ gradingProvider: "gemini" });
+    getProvidersMock.mockResolvedValue(["gemini"]);
     dbMock.insert.mockImplementation(() => ({
       values: () => ({
         returning: async () => [{ id: "review-2" }],
@@ -291,6 +301,58 @@ describe("homework AI grading routes", () => {
     expect(response.body).toMatchObject({ id: "review-2", status: "queued" });
     expect(dbMock.insert).toHaveBeenCalledOnce();
     expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("falls back to another configured provider and records the provider that succeeds", async () => {
+    const queuedReview = { ...review, status: "queued", provider: "groq", aiResult: null };
+    selectQueue.push([queuedReview], [submissionContext]);
+    getModeMock.mockResolvedValue({ gradingProvider: "groq" });
+    getProvidersMock.mockResolvedValue(["openai", "gemini", "groq"]);
+    gradeTextMock
+      .mockRejectedValueOnce({ status: 401, message: "Unauthorized" })
+      .mockResolvedValueOnce(review.aiResult);
+
+    await processReview("review-1");
+
+    expect(gradeTextMock.mock.calls.map(([provider]) => provider)).toEqual(["groq", "openai"]);
+    expect(updateCaptures[1]).toMatchObject({
+      status: "completed",
+      provider: "openai",
+      model: "test-model",
+    });
+  });
+
+  it("falls back for AI rubric proposals and records the successful provider", async () => {
+    selectQueue.push(
+      [{ id: "staff-1" }],
+      [{ id: "department-assignment-1" }],
+      [submissionWithoutRubric],
+      [],
+    );
+    getModeMock.mockResolvedValue({ gradingProvider: "groq" });
+    getProvidersMock.mockResolvedValue(["gemini", "groq"]);
+    proposeRubricMock
+      .mockRejectedValueOnce({ status: 401, message: "Unauthorized" })
+      .mockResolvedValueOnce(rubric);
+    dbMock.insert.mockImplementation(() => ({
+      values: () => ({ returning: async () => [{ id: "proposal-1" }] }),
+    }));
+    dbMock.update.mockImplementation(() => writeBuilder([{
+      id: "proposal-1",
+      status: "proposed",
+      provider: "gemini",
+      model: "test-model",
+      proposedRubric: rubric,
+    }], updateCaptures));
+
+    const response = await request(makeApp())
+      .post("/api/learning-overview/homework-ai/submissions/submission-1/rubric-proposals")
+      .send({});
+
+    console.log("rubric-fallback-response", response.status, response.body);
+    expect(response.status).toBe(200);
+    expect(proposeRubricMock.mock.calls.map(([provider]) => provider)).toEqual(["groq", "gemini"]);
+    expect(updateCaptures.at(-1)).toMatchObject({ provider: "gemini", model: "test-model" });
   });
 
   it("saves a teacher revision separately without updating the official submission", async () => {
