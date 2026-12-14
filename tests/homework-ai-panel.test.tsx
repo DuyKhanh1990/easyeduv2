@@ -15,7 +15,10 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("@/lib/queryClient", () => ({ getAuthHeaders: () => ({}) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
-import { HomeworkAIReviewPanel } from "../client/src/components/my-space/assignments/HomeworkAIReviewPanel";
+import {
+  getHomeworkAIHeaderActionState,
+  HomeworkAIReviewPanel,
+} from "../client/src/components/my-space/assignments/HomeworkAIReviewPanel";
 
 const rubric = {
   title: "Writing",
@@ -95,6 +98,8 @@ describe("homework AI review panel", () => {
       canModify: true,
       hasText: true,
       hasOfficialGrade: false,
+      headerActionTrigger: 0,
+      onHeaderActionStateChange: vi.fn(),
       onConfirmed: vi.fn(),
     }));
 
@@ -105,7 +110,7 @@ describe("homework AI review panel", () => {
     expect(html).toContain("Lý do trừ điểm");
     expect(html).toContain("Điểm mạnh");
     expect(html).toContain("Điểm cần cải thiện");
-    expect(html).toContain("Chấm lại AI");
+    expect(html).not.toContain("button-homework-ai-grade");
   });
 
   it("disables text grading for an attachment-only submission", () => {
@@ -116,10 +121,35 @@ describe("homework AI review panel", () => {
       canModify: true,
       hasText: false,
       hasOfficialGrade: false,
+      headerActionTrigger: 0,
+      onHeaderActionStateChange: vi.fn(),
       onConfirmed: vi.fn(),
     }));
 
     expect(html).toContain("AI chưa chấm file hoặc video.");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="button-homework-ai-grade"/);
+    expect(getHomeworkAIHeaderActionState({
+      isLoading: false,
+      canModify: true,
+      hasText: false,
+      busy: false,
+      reviewRunning: false,
+      proposalRunning: false,
+      hasRubric: false,
+    }).disabled).toBe(true);
+  });
+
+  it("uses the header action for rubric proposal, approval, grading, and regrading states", () => {
+    const base = {
+      isLoading: false,
+      canModify: true,
+      hasText: true,
+      busy: false,
+      reviewRunning: false,
+      proposalRunning: false,
+    };
+    expect(getHomeworkAIHeaderActionState({ ...base, hasRubric: false }).label).toBe("Đề xuất rubric");
+    expect(getHomeworkAIHeaderActionState({ ...base, hasRubric: false, proposalStatus: "proposed" }).label).toBe("Xem rubric");
+    expect(getHomeworkAIHeaderActionState({ ...base, hasRubric: true }).label).toBe("AI chấm bài");
+    expect(getHomeworkAIHeaderActionState({ ...base, hasRubric: true, reviewStatus: "completed" }).label).toBe("Chấm lại AI");
   });
 });

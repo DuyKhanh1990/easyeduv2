@@ -2,7 +2,7 @@ import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { registerHomeworkAIRoutes } from "../server/routes/homework-ai.routes";
+import { registerHomeworkAIRoutes, safeProviderError } from "../server/routes/homework-ai.routes";
 
 const { dbMock, permissionMock, notificationMock, getModeMock, getProviderMock, gradeTextMock } = vi.hoisted(() => ({
   dbMock: {
@@ -195,6 +195,15 @@ describe("homework AI grading routes", () => {
     getModeMock.mockReset().mockResolvedValue({ gradingProvider: null });
     getProviderMock.mockReset().mockResolvedValue(null);
     gradeTextMock.mockReset();
+  });
+
+  it("reports safe, actionable provider failure categories without exposing raw errors", () => {
+    expect(safeProviderError({ status: 401, message: "Authorization failed: secret-value" })).toMatchObject({
+      code: "AI_PROVIDER_AUTH",
+      message: "Nhà cung cấp AI từ chối xác thực. Hãy kiểm tra API key trong Cài đặt AI.",
+    });
+    expect(safeProviderError({ status: 404, message: "model id unavailable" }).code).toBe("AI_PROVIDER_MODEL");
+    expect(safeProviderError({ status: 503, message: "upstream unavailable" }).code).toBe("AI_PROVIDER_CONNECTION");
   });
 
   it("requires staff authentication and rejects student accounts", async () => {

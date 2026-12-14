@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronDown, ChevronUp, Loader2, Plus, RefreshCw, Sparkles, Save, WandSparkles } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronUp, Loader2, Plus, Sparkles, Save } from "lucide-react";
 import type {
   HomeworkAIResult,
   HomeworkRubricInput,
@@ -19,7 +19,45 @@ interface Props {
   canModify: boolean;
   hasText: boolean;
   hasOfficialGrade: boolean;
+  headerActionTrigger: number;
+  onHeaderActionStateChange: (state: HomeworkAIHeaderActionState) => void;
   onConfirmed: (score: string, comment: string) => void;
+}
+
+export interface HomeworkAIHeaderActionState {
+  label: string;
+  disabled: boolean;
+  loading: boolean;
+}
+
+export function getHomeworkAIHeaderActionState(input: {
+  isLoading: boolean;
+  canModify: boolean;
+  hasText: boolean;
+  busy: boolean;
+  reviewRunning: boolean;
+  proposalRunning: boolean;
+  hasRubric: boolean;
+  proposalStatus?: ProposalRow["status"];
+  reviewStatus?: ReviewRow["status"];
+}): HomeworkAIHeaderActionState {
+  const waitingForRubricApproval = !input.hasRubric && input.proposalStatus === "proposed";
+  let label = "AI chấm bài";
+  if (input.isLoading) label = "Đang tải AI...";
+  else if (input.reviewRunning) label = "Đang chấm...";
+  else if (input.proposalRunning) label = "Đang tạo rubric...";
+  else if (waitingForRubricApproval) label = "Xem rubric";
+  else if (!input.hasRubric && input.proposalStatus === "failed") label = "Thử lại AI";
+  else if (input.hasRubric && input.reviewStatus === "completed") label = "Chấm lại AI";
+  else if (input.hasRubric && input.reviewStatus === "failed") label = "Thử lại AI";
+  else if (!input.hasRubric) label = "Đề xuất rubric";
+
+  return {
+    label,
+    disabled: input.isLoading || !input.canModify || !input.hasText ||
+      input.busy || input.reviewRunning || input.proposalRunning,
+    loading: input.isLoading || input.reviewRunning || input.proposalRunning || input.busy,
+  };
 }
 
 type TemplateRow = {
@@ -90,6 +128,8 @@ export function HomeworkAIReviewPanel({
   canModify,
   hasText,
   hasOfficialGrade,
+  headerActionTrigger,
+  onHeaderActionStateChange,
   onConfirmed,
 }: Props) {
   const { toast } = useToast();
@@ -104,6 +144,8 @@ export function HomeworkAIReviewPanel({
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [revision, setRevision] = useState<HomeworkTeacherRevision | null>(null);
   const [showResultDetails, setShowResultDetails] = useState(true);
+  const panelRef = useRef<HTMLElement>(null);
+  const handledHeaderActionRef = useRef(0);
 
   const rubricQuery = useQuery({
     queryKey: rubricQueryKey,
@@ -334,10 +376,68 @@ export function HomeworkAIReviewPanel({
     saveCurrentRubricMutation.isPending ||
     startReviewMutation.isPending || saveRevisionMutation.isPending || confirmMutation.isPending;
   const reviewRunning = latestReview?.status === "queued" || latestReview?.status === "processing";
-  const canRunAI = !!currentRubric && canModify && hasText && !reviewRunning;
+  const isLoading = rubricQuery.isLoading || templatesQuery.isLoading || reviewQuery.isLoading;
+  const proposalRunning = proposalMutation.isPending || latestProposal?.status === "generating";
+  const headerActionState = useMemo(() => getHomeworkAIHeaderActionState({
+    isLoading,
+    canModify,
+    hasText,
+    busy,
+    reviewRunning: reviewRunning || startReviewMutation.isPending,
+    proposalRunning,
+    hasRubric: !!currentRubric,
+    proposalStatus: latestProposal?.status,
+    reviewStatus: latestReview?.status,
+  }), [
+    busy,
+    canModify,
+    currentRubric,
+    hasText,
+    isLoading,
+    latestProposal?.status,
+    latestReview?.status,
+    proposalRunning,
+    reviewRunning,
+    startReviewMutation.isPending,
+  ]);
+
+  useEffect(() => {
+    onHeaderActionStateChange(headerActionState);
+  }, [headerActionState, onHeaderActionStateChange]);
+
+  useEffect(() => {
+    if (!headerActionTrigger || headerActionTrigger === handledHeaderActionRef.current) return;
+    handledHeaderActionRef.current = headerActionTrigger;
+    panelRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+    if (!canModify || !hasText || headerActionState.disabled) return;
+    if (currentRubric) {
+      startReviewMutation.mutate(!!latestReview);
+      return;
+    }
+    if (latestProposal?.status === "proposed") {
+      toast({
+        title: "Rubric đang chờ giáo viên duyệt",
+        description: "Hãy rà soát và xác nhận rubric trước khi AI chấm bài.",
+      });
+      return;
+    }
+    if (latestProposal?.status !== "generating") proposalMutation.mutate();
+  }, [
+    canModify,
+    currentRubric,
+    headerActionState.disabled,
+    headerActionTrigger,
+    hasText,
+    latestProposal?.status,
+    latestReview,
+    proposalMutation,
+    startReviewMutation,
+    toast,
+  ]);
 
   return (
-    <section className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-4" data-testid="homework-ai-review-panel">
+    <section ref={panelRef} className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-4" data-testid="homework-ai-review-panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -348,26 +448,6 @@ export function HomeworkAIReviewPanel({
             Chỉ chấm nội dung Text. Video và Speech-to-Text chưa được xử lý.
           </p>
         </div>
-        {currentRubric ? (
-          <button
-            type="button"
-            disabled={!canRunAI || busy}
-            onClick={() => startReviewMutation.mutate(!!latestReview)}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-            data-testid="button-homework-ai-grade"
-          >
-            {reviewRunning || startReviewMutation.isPending
-              ? <Loader2 className="h-4 w-4 animate-spin" />
-              : latestReview?.status === "completed"
-                ? <RefreshCw className="h-4 w-4" />
-                : <WandSparkles className="h-4 w-4" />}
-            {reviewRunning || startReviewMutation.isPending
-              ? "Đang chấm..."
-              : latestReview?.status === "completed"
-                ? "Chấm lại AI"
-                : "AI chấm bài"}
-          </button>
-        ) : null}
       </div>
 
       {!canModify && (

@@ -1,11 +1,11 @@
-import { useState, useRef } from "react";
+import { useCallback, useState, useRef } from "react";
 import { FileViewer } from "@/components/ui/file-viewer";
 import { FileAttachmentInput, type AttachedFile } from "@/components/ui/file-attachment-input";
 import { useCanDownloadFiles } from "@/hooks/use-can-download-files";
 import {
   X, Send, FileText, Eye, CheckCircle2, Loader2,
   Image, FileSpreadsheet, FileVideo, FileAudio, FileType2, File, Star, Play,
-  ImageIcon, Link as LinkIcon,
+  ImageIcon, Link as LinkIcon, Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AssignmentAttachment, AssignmentRow } from "@/types/my-assignments";
@@ -15,7 +15,7 @@ import { useMutation } from "@tanstack/react-query";
 import { RichEditor } from "@/components/ui/rich-editor";
 import { RichContentRenderer } from "@/components/ui/rich-content-renderer";
 import { useLanguage } from "@/hooks/use-language";
-import { HomeworkAIReviewPanel } from "./HomeworkAIReviewPanel";
+import { HomeworkAIReviewPanel, type HomeworkAIHeaderActionState } from "./HomeworkAIReviewPanel";
 import {
   ASSIGNMENT_UPLOAD_MAX_BATCH_BYTES,
   ASSIGNMENT_UPLOAD_MAX_FILE_BYTES,
@@ -132,6 +132,21 @@ export function AssignmentSubmitDialog({
 
   const [gradeScore, setGradeScore] = useState(row.score ?? "");
   const [gradeComment, setGradeComment] = useState(row.comment ?? "");
+  const [homeworkAIActionTrigger, setHomeworkAIActionTrigger] = useState(0);
+  const [homeworkAIActionState, setHomeworkAIActionState] = useState<HomeworkAIHeaderActionState>({
+    label: "Đang tải AI...",
+    disabled: true,
+    loading: true,
+  });
+  const handleHomeworkAIActionStateChange = useCallback((next: HomeworkAIHeaderActionState) => {
+    setHomeworkAIActionState((current) =>
+      current.label === next.label &&
+      current.disabled === next.disabled &&
+      current.loading === next.loading
+        ? current
+        : next,
+    );
+  }, []);
 
   const isAlreadySubmitted = row.submissionStatus === "submitted";
   const isPastDue = !!(row.dueDate && new Date() > new Date(row.dueDate) && row.itemType === "BTVN");
@@ -404,22 +419,45 @@ export function AssignmentSubmitDialog({
             </p>
           </div>
 
-          {/* Grade button for staff */}
+          {/* Staff actions */}
           {isStaff && row.studentSessionContentId && (
-            <button
-              onClick={handleGrade}
-              disabled={!canGrade}
-              className={cn(
-                "flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all",
-                canGrade
-                  ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm hover:shadow"
-                  : "bg-muted text-muted-foreground cursor-not-allowed"
+            <div className="flex shrink-0 items-center gap-2">
+              {row.itemType === "BTVN" && isAlreadySubmitted && (
+                <button
+                  type="button"
+                  onClick={() => setHomeworkAIActionTrigger((current) => current + 1)}
+                  disabled={homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade}
+                  title={!row.submissionContent?.trim() ? "AI chỉ chấm nội dung Text, chưa chấm file hoặc video." : undefined}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-all",
+                    homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade
+                      ? "cursor-not-allowed border-indigo-200 bg-indigo-50/60 text-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/20"
+                      : "border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70",
+                  )}
+                  data-testid="button-homework-ai-grade"
+                  aria-live="polite"
+                >
+                  {homeworkAIActionState.loading
+                    ? <Loader2 className="h-4 w-4 animate-spin" />
+                    : <Sparkles className="h-4 w-4" />}
+                  {homeworkAIActionState.label}
+                </button>
               )}
-              data-testid="button-grade-homework"
-            >
-              {gradeHomework.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
-              {gradeHomework.isPending ? t("mySpace.assignments.saving") : t("mySpace.assignments.grade")}
-            </button>
+              <button
+                onClick={handleGrade}
+                disabled={!canGrade}
+                className={cn(
+                  "flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-all",
+                  canGrade
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm hover:shadow"
+                    : "bg-muted text-muted-foreground cursor-not-allowed"
+                )}
+                data-testid="button-grade-homework"
+              >
+                {gradeHomework.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-3.5 h-3.5" />}
+                {gradeHomework.isPending ? t("mySpace.assignments.saving") : t("mySpace.assignments.grade")}
+              </button>
+            </div>
           )}
 
           {/* Submit button for students */}
@@ -512,6 +550,8 @@ export function AssignmentSubmitDialog({
                   canModify={canModifyGrade}
                   hasText={!!row.submissionContent?.trim()}
                   hasOfficialGrade={!!gradeScore.trim() || !!gradeComment.trim()}
+                  headerActionTrigger={homeworkAIActionTrigger}
+                  onHeaderActionStateChange={handleHomeworkAIActionStateChange}
                   onConfirmed={(score, comment) => {
                     setGradeScore(score);
                     setGradeComment(comment);

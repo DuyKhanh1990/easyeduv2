@@ -83,13 +83,34 @@ function calculateInputFingerprint(
   })).digest("hex");
 }
 
-function safeProviderError(error: unknown): { code: string; message: string } {
-  const message = String((error as any)?.message ?? error ?? "").toLowerCase();
+export function safeProviderError(error: unknown): { code: string; message: string } {
+  const source = error as any;
+  const message = String(source?.message ?? error ?? "").toLowerCase();
+  const status = Number(source?.status ?? source?.statusCode ?? source?.response?.status);
+  const providerCode = String(source?.code ?? "").toLowerCase();
+  if (status === 401 || status === 403 || /invalid_api_key|authentication_error|unauthorized/.test(providerCode)) {
+    return {
+      code: "AI_PROVIDER_AUTH",
+      message: "Nhà cung cấp AI từ chối xác thực. Hãy kiểm tra API key trong Cài đặt AI.",
+    };
+  }
+  if (status === 404 || /model_not_found|model_decommissioned/.test(providerCode) || message.includes("model not found")) {
+    return {
+      code: "AI_PROVIDER_MODEL",
+      message: "Nhà cung cấp AI không tìm thấy model đang cấu hình. Hãy kiểm tra model/provider trong Cài đặt AI.",
+    };
+  }
   if (message.includes("timed out")) {
     return { code: "AI_TIMEOUT", message: "AI xử lý quá thời gian. Giáo viên có thể thử chấm lại." };
   }
-  if (message.includes("429") || message.includes("quota") || message.includes("rate limit")) {
+  if (status === 429 || message.includes("429") || message.includes("quota") || message.includes("rate limit")) {
     return { code: "AI_RATE_LIMIT", message: "Nhà cung cấp AI đang quá tải hoặc hết hạn mức. Vui lòng thử lại sau." };
+  }
+  if (
+    ["econnreset", "etimedout", "enotfound", "econnrefused", "fetch_error"].includes(providerCode) ||
+    [408, 502, 503, 504].includes(status)
+  ) {
+    return { code: "AI_PROVIDER_CONNECTION", message: "Không kết nối được với nhà cung cấp AI. Hãy kiểm tra kết nối hoặc thử lại sau." };
   }
   if (message.includes("json") || message.includes("criteria") || message.includes("rubric")) {
     return { code: "AI_INVALID_RESULT", message: "AI trả về kết quả không đúng cấu trúc. Vui lòng chấm lại." };
