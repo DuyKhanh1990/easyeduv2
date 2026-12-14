@@ -1,0 +1,110 @@
+import { z } from "zod";
+
+export const homeworkRubricCriterionSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().min(1).max(160),
+  description: z.string().max(1200).default(""),
+  maxScore: z.number().finite().positive().max(1000),
+});
+
+export const homeworkRubricSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).default(""),
+  maxScore: z.number().finite().positive().max(1000),
+  criteria: z.array(homeworkRubricCriterionSchema).min(1).max(20),
+}).superRefine((rubric, ctx) => {
+  const sum = rubric.criteria.reduce((total, criterion) => total + criterion.maxScore, 0);
+  if (Math.abs(sum - rubric.maxScore) > 0.01) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["maxScore"],
+      message: "Tổng điểm tối đa của các tiêu chí phải bằng thang điểm của rubric.",
+    });
+  }
+  const ids = rubric.criteria.map((criterion) => criterion.id);
+  if (new Set(ids).size !== ids.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["criteria"],
+      message: "Mã tiêu chí không được trùng.",
+    });
+  }
+});
+
+export const homeworkEvidenceSchema = z.object({
+  quote: z.string().max(1000).default(""),
+  paragraphIndex: z.number().int().positive().nullable().default(null),
+  explanation: z.string().max(1200).default(""),
+  verified: z.boolean().default(false),
+});
+
+export const homeworkIssueSchema = z.object({
+  quote: z.string().max(1000).default(""),
+  paragraphIndex: z.number().int().positive().nullable().default(null),
+  issue: z.string().min(1).max(1200),
+  deductionReason: z.string().max(1200).default(""),
+  suggestedCorrection: z.string().max(1200).default(""),
+  verified: z.boolean().default(false),
+});
+
+export const homeworkCriterionResultSchema = z.object({
+  criterionId: z.string().min(1).max(100),
+  criterionName: z.string().min(1).max(160),
+  score: z.number().finite().min(0).max(1000),
+  maxScore: z.number().finite().positive().max(1000),
+  feedback: z.string().max(2000).default(""),
+  evidence: z.array(homeworkEvidenceSchema).max(20).default([]),
+  issues: z.array(homeworkIssueSchema).max(30).default([]),
+});
+
+export const homeworkAIResultSchema = z.object({
+  suggestedTotalScore: z.number().finite().min(0).max(1000),
+  maxScore: z.number().finite().positive().max(1000),
+  criteria: z.array(homeworkCriterionResultSchema).min(1).max(20),
+  overallFeedback: z.string().max(4000).default(""),
+  strengths: z.array(z.string().max(1200)).max(20).default([]),
+  weaknesses: z.array(z.string().max(1200)).max(20).default([]),
+  improvementSuggestions: z.array(z.string().max(1200)).max(20).default([]),
+});
+
+export const homeworkTeacherRevisionSchema = z.object({
+  totalScore: z.number().finite().min(0).max(1000),
+  maxScore: z.number().finite().positive().max(1000),
+  criteria: z.array(homeworkCriterionResultSchema).min(1).max(20),
+  overallFeedback: z.string().max(4000).default(""),
+  strengths: z.array(z.string().max(1200)).max(20).default([]),
+  weaknesses: z.array(z.string().max(1200)).max(20).default([]),
+  improvementSuggestions: z.array(z.string().max(1200)).max(20).default([]),
+}).superRefine((result, ctx) => {
+  if (result.totalScore > result.maxScore) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["totalScore"],
+      message: "Điểm tổng không được vượt quá điểm tối đa.",
+    });
+  }
+  const criteriaTotal = result.criteria.reduce((total, criterion) => total + criterion.score, 0);
+  const criteriaMax = result.criteria.reduce((total, criterion) => total + criterion.maxScore, 0);
+  if (Math.abs(criteriaTotal - result.totalScore) > 0.02) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["totalScore"],
+      message: "Điểm tổng phải bằng tổng điểm các tiêu chí.",
+    });
+  }
+  if (Math.abs(criteriaMax - result.maxScore) > 0.02) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["maxScore"],
+      message: "Tổng điểm tối đa tiêu chí không khớp thang điểm.",
+    });
+  }
+});
+
+export type HomeworkRubricCriterion = z.infer<typeof homeworkRubricCriterionSchema>;
+export type HomeworkRubricInput = z.infer<typeof homeworkRubricSchema>;
+export type HomeworkEvidence = z.infer<typeof homeworkEvidenceSchema>;
+export type HomeworkIssue = z.infer<typeof homeworkIssueSchema>;
+export type HomeworkCriterionResult = z.infer<typeof homeworkCriterionResultSchema>;
+export type HomeworkAIResult = z.infer<typeof homeworkAIResultSchema>;
+export type HomeworkTeacherRevision = z.infer<typeof homeworkTeacherRevisionSchema>;

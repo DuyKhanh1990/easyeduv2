@@ -1434,6 +1434,24 @@ export type StudentResponse = Student & {
 // ==========================================
 // SESSION CONTENTS (Common session content)
 // ==========================================
+export const homeworkRubrics = pgTable("homework_rubrics", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: varchar("title", { length: 200 }).notNull(),
+  description: text("description"),
+  criteria: jsonb("criteria").notNull().default(sql`'[]'::jsonb`),
+  maxScore: numeric("max_score", { precision: 8, scale: 2 }).notNull(),
+  version: integer("version").notNull().default(1),
+  status: varchar("status", { length: 20 }).notNull().default("active"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  archivedAt: timestamp("archived_at"),
+}, (table) => ({
+  statusTitleIdx: index("homework_rubrics_status_title_idx").on(table.status, table.title),
+  createdAtIdx: index("homework_rubrics_created_at_idx").on(table.createdAt),
+}));
+
 export const sessionContents = pgTable("session_contents", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   classSessionId: uuid("class_session_id").notNull().references(() => classSessions.id, { onDelete: "cascade" }),
@@ -1443,6 +1461,9 @@ export const sessionContents = pgTable("session_contents", {
   resourceUrl: text("resource_url"),
   displayOrder: integer("display_order").default(0),
   dueDate: timestamp("due_date"),
+  gradingRubricId: uuid("grading_rubric_id").references(() => homeworkRubrics.id, { onDelete: "set null" }),
+  gradingRubricSnapshot: jsonb("grading_rubric_snapshot"),
+  gradingMaxScore: numeric("grading_max_score", { precision: 8, scale: 2 }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -1463,6 +1484,66 @@ export const studentSessionContents = pgTable("student_session_contents", {
   gradedByUserId: uuid("graded_by_user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+export const homeworkRubricProposals = pgTable("homework_rubric_proposals", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  sessionContentId: uuid("session_content_id").notNull().references(() => sessionContents.id, { onDelete: "cascade" }),
+  proposedRubric: jsonb("proposed_rubric").notNull(),
+  teacherRevision: jsonb("teacher_revision"),
+  approvedRubricSnapshot: jsonb("approved_rubric_snapshot"),
+  status: varchar("status", { length: 20 }).notNull().default("generating"),
+  provider: varchar("provider", { length: 20 }).notNull(),
+  model: varchar("model", { length: 120 }),
+  promptVersion: varchar("prompt_version", { length: 50 }).notNull(),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  approvedByUserId: uuid("approved_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  savedRubricId: uuid("saved_rubric_id").references(() => homeworkRubrics.id, { onDelete: "set null" }),
+  errorCode: varchar("error_code", { length: 50 }),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  approvedAt: timestamp("approved_at"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  sessionContentCreatedIdx: index("homework_rubric_proposals_session_content_created_idx").on(table.sessionContentId, table.createdAt),
+  oneOpenProposalPerAssignmentIdx: uniqueIndex("homework_rubric_proposals_one_open_per_assignment_uidx")
+    .on(table.sessionContentId)
+    .where(sql`${table.status} IN ('generating', 'proposed')`),
+}));
+
+export const homeworkAiReviews = pgTable("homework_ai_reviews", {
+  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+  studentSessionContentId: uuid("student_session_content_id").notNull().references(() => studentSessionContents.id, { onDelete: "cascade" }),
+  sessionContentId: uuid("session_content_id").notNull().references(() => sessionContents.id, { onDelete: "cascade" }),
+  sourceType: varchar("source_type", { length: 20 }).notNull().default("text"),
+  transcript: text("transcript"),
+  speechAnalysis: jsonb("speech_analysis"),
+  inputFingerprint: varchar("input_fingerprint", { length: 64 }).notNull(),
+  status: varchar("status", { length: 20 }).notNull().default("processing"),
+  decisionStatus: varchar("decision_status", { length: 20 }).notNull().default("draft"),
+  provider: varchar("provider", { length: 20 }).notNull(),
+  model: varchar("model", { length: 120 }),
+  promptVersion: varchar("prompt_version", { length: 50 }).notNull(),
+  assignmentSnapshot: jsonb("assignment_snapshot").notNull(),
+  rubricSnapshot: jsonb("rubric_snapshot").notNull(),
+  aiResult: jsonb("ai_result"),
+  teacherRevision: jsonb("teacher_revision"),
+  appliedSnapshot: jsonb("applied_snapshot"),
+  previousOfficialSnapshot: jsonb("previous_official_snapshot"),
+  errorCode: varchar("error_code", { length: 50 }),
+  errorMessage: text("error_message"),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  appliedByUserId: uuid("applied_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  completedAt: timestamp("completed_at"),
+  appliedAt: timestamp("applied_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  submissionCreatedIdx: index("homework_ai_reviews_submission_created_idx").on(table.studentSessionContentId, table.createdAt),
+  oneActiveReviewPerSubmissionIdx: uniqueIndex("homework_ai_reviews_one_active_per_submission_uidx")
+    .on(table.studentSessionContentId)
+    .where(sql`${table.status} IN ('queued', 'processing')`),
+}));
 
 // Original MKV attachments stay untouched; this table tracks the optional
 // iOS-friendly MP4/poster derivatives generated for My Space assignments.

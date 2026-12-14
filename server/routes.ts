@@ -38,6 +38,7 @@ import { registerExamSubmissionRoutes } from "./routes/exam-submission.routes";
 import { registerAssessmentHistoryRoutes } from "./routes/assessment-history.routes";
 import { registerAIRoutes } from "./routes/ai.routes";
 import { registerAISettingsRoutes } from "./routes/ai-settings.routes";
+import { registerHomeworkAIRoutes } from "./routes/homework-ai.routes";
 import { registerPaymentGatewayRoutes } from "./routes/payment-gateways.routes";
 import { registerOmicallRoutes } from "./routes/omicall.routes";
 import { registerVoip24hRoutes } from "./routes/voip24h.routes";
@@ -486,6 +487,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   registerAssessmentHistoryRoutes(app);
   registerAIRoutes(app);
   registerAISettingsRoutes(app);
+  registerHomeworkAIRoutes(app);
   registerPaymentGatewayRoutes(app);
   registerOmicallRoutes(app);
   registerVoip24hRoutes(app);

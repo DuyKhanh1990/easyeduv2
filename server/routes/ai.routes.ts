@@ -1878,7 +1878,7 @@ async function callAIWithDocument(
   return typeof content === "string" ? content : "";
 }
 
-async function callAI(provider: string, systemPrompt: string, userMessage: string): Promise<string> {
+export async function callAI(provider: string, systemPrompt: string, userMessage: string): Promise<string> {
   const customApiKey = await getDecryptedApiKey(provider);
   const useCustomKey = !!customApiKey;
 
@@ -1940,7 +1940,7 @@ async function callAI(provider: string, systemPrompt: string, userMessage: strin
   throw new Error(`AI provider không được hỗ trợ: ${provider}`);
 }
 
-async function getAvailableProvider(): Promise<string | null> {
+export async function getAvailableProvider(): Promise<string | null> {
   const customOpenAI = await getDecryptedApiKey("openai");
   if (customOpenAI) return "openai";
   const customGemini = await getDecryptedApiKey("gemini");
@@ -2043,7 +2043,7 @@ function isDailyQuotaExhausted(err: unknown): boolean {
   );
 }
 
-async function callAIWithRetry(
+export async function callAIWithRetry(
   provider: string,
   systemPrompt: string,
   userMessage: string,

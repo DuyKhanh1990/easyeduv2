@@ -15,6 +15,7 @@ import { useMutation } from "@tanstack/react-query";
 import { RichEditor } from "@/components/ui/rich-editor";
 import { RichContentRenderer } from "@/components/ui/rich-content-renderer";
 import { useLanguage } from "@/hooks/use-language";
+import { HomeworkAIReviewPanel } from "./HomeworkAIReviewPanel";
 import {
   ASSIGNMENT_UPLOAD_MAX_BATCH_BYTES,
   ASSIGNMENT_UPLOAD_MAX_FILE_BYTES,
@@ -503,6 +504,21 @@ export function AssignmentSubmitDialog({
                   </p>
                 )}
               </div>
+
+              {row.itemType === "BTVN" && isAlreadySubmitted && row.studentSessionContentId && (
+                <HomeworkAIReviewPanel
+                  studentSessionContentId={row.studentSessionContentId}
+                  permissionContext={permissionContext}
+                  canModify={canModifyGrade}
+                  hasText={!!row.submissionContent?.trim()}
+                  hasOfficialGrade={!!gradeScore.trim() || !!gradeComment.trim()}
+                  onConfirmed={(score, comment) => {
+                    setGradeScore(score);
+                    setGradeComment(comment);
+                    onGraded?.();
+                  }}
+                />
+              )}
             </div>
           </div>
         ) : isPastDue ? (
