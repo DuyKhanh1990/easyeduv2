@@ -5,9 +5,21 @@ import { useCanDownloadFiles } from "@/hooks/use-can-download-files";
 import {
   X, Send, FileText, Eye, CheckCircle2, Loader2, AlertCircle,
   Image, FileSpreadsheet, FileVideo, FileAudio, FileType2, File, Star, Play,
-  ImageIcon, Link as LinkIcon, Sparkles,
+  ImageIcon, Link as LinkIcon, Sparkles, ChevronDown, CircleAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { AssignmentAttachment, AssignmentRow } from "@/types/my-assignments";
 import { apiRequest, queryClient, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -498,25 +510,67 @@ export function AssignmentSubmitDialog({
           {isStaff && row.studentSessionContentId && (
             <div className="flex shrink-0 items-center gap-2">
               {row.itemType === "BTVN" && isAlreadySubmitted && (
-                <button
-                  type="button"
-                  onClick={() => setHomeworkAIActionTrigger((current) => current + 1)}
-                  disabled={homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade}
-                  title="AI chấm bài viết và toàn bộ video đã nộp."
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-all",
-                    homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade
-                      ? "cursor-not-allowed border-indigo-200 bg-indigo-50/60 text-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/20"
-                      : "border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70",
-                  )}
-                  data-testid="button-homework-ai-grade"
-                  aria-live="polite"
-                >
-                  {homeworkAIActionState.loading
-                    ? <Loader2 className="h-4 w-4 animate-spin" />
-                    : <Sparkles className="h-4 w-4" />}
-                  {homeworkAIActionState.label}
-                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold transition-all",
+                        homeworkAIActionState.disabled || gradeHomework.isPending || !canModifyGrade
+                          ? "cursor-not-allowed border-indigo-200 bg-indigo-50/60 text-indigo-400 dark:border-indigo-900 dark:bg-indigo-950/20"
+                          : "border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70",
+                      )}
+                      data-testid="button-homework-ai-grade"
+                      aria-label="Chấm bài AI, mở lựa chọn chế độ chấm"
+                      aria-live="polite"
+                    >
+                      {homeworkAIActionState.loading
+                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                        : <Sparkles className="h-4 w-4" />}
+                      {homeworkAIActionState.loading ? "Đang xử lý..." : "Chấm bài AI"}
+                      <ChevronDown className="h-4 w-4 opacity-70" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-[340px] max-w-[calc(100vw-2rem)]">
+                    <DropdownMenuItem
+                      className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5"
+                      aria-label="Chấm theo đề bài và bài nộp. AI đọc hướng dẫn và tài liệu đính kèm bên trái nếu trích xuất được, rồi so sánh bài nộp với yêu cầu. Thời gian xử lý và chi phí có thể cao hơn."
+                    >
+                      <span className="font-medium">Chấm theo đề bài + bài nộp</span>
+                      <TooltipProvider delayDuration={150}>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span aria-hidden="true" className="shrink-0 rounded-full text-muted-foreground hover:text-foreground">
+                              <CircleAlert className="h-4 w-4" />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent side="left" className="max-w-[320px] whitespace-normal text-left leading-relaxed">
+                            AI đọc hướng dẫn và tài liệu đính kèm bên trái nếu trích xuất được, rồi so sánh bài viết và từng video với yêu cầu. Thời gian xử lý và chi phí có thể cao hơn.
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5"
+                      aria-label="Chấm riêng bài nộp. Bỏ qua đề bài và tài liệu bên trái; đánh giá ngữ pháp, chính tả, từ vựng và cách diễn đạt. Video chỉ đánh giá transcript, không chấm phát âm, trọng âm hoặc ngữ điệu."
+                    >
+                      <span className="font-medium">Chấm riêng bài nộp</span>
+                      <TooltipProvider delayDuration={150}>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span aria-hidden="true" className="shrink-0 rounded-full text-muted-foreground hover:text-foreground">
+                              <CircleAlert className="h-4 w-4" />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent side="left" className="max-w-[320px] whitespace-normal text-left leading-relaxed">
+                            Bỏ qua đề bài và tài liệu bên trái; đánh giá chung ngữ pháp, chính tả, từ vựng và cách diễn đạt. Video chỉ đánh giá transcript, không chấm phát âm, trọng âm hoặc ngữ điệu.
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
               <button
                 onClick={handleGrade}
