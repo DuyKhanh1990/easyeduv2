@@ -57,6 +57,34 @@ export const homeworkCriterionResultSchema = z.object({
   issues: z.array(homeworkIssueSchema).max(30).default([]),
 });
 
+export const homeworkVideoDimensionSchema = z.object({
+  id: z.enum(["content", "grammar", "vocabulary", "task_completion"]),
+  label: z.string().min(1).max(120),
+  score: z.number().finite().min(0).max(10),
+  maxScore: z.literal(10).default(10),
+  feedback: z.string().max(2000).default(""),
+  evidence: z.array(homeworkEvidenceSchema).max(20).default([]),
+  issues: z.array(homeworkIssueSchema).max(30).default([]),
+});
+
+export const homeworkVideoAnalysisSchema = z.object({
+  transcriptAdequate: z.boolean(),
+  adequacyReason: z.string().max(1200).default(""),
+  transcriptionConfidence: z.literal("unavailable").default("unavailable"),
+  warnings: z.array(z.string().max(500)).max(20).default([]),
+  dimensions: z.array(homeworkVideoDimensionSchema).length(4),
+}).superRefine((analysis, ctx) => {
+  const ids = analysis.dimensions.map((dimension) => dimension.id);
+  const required = ["content", "grammar", "vocabulary", "task_completion"];
+  if (new Set(ids).size !== required.length || required.some((id) => !ids.includes(id as typeof ids[number]))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["dimensions"],
+      message: "Video cần đủ bốn điểm thành phần riêng biệt.",
+    });
+  }
+});
+
 export const homeworkAIResultSchema = z.object({
   suggestedTotalScore: z.number().finite().min(0).max(1000),
   maxScore: z.number().finite().positive().max(1000),
@@ -65,6 +93,7 @@ export const homeworkAIResultSchema = z.object({
   strengths: z.array(z.string().max(1200)).max(20).default([]),
   weaknesses: z.array(z.string().max(1200)).max(20).default([]),
   improvementSuggestions: z.array(z.string().max(1200)).max(20).default([]),
+  videoAnalysis: homeworkVideoAnalysisSchema.optional(),
 });
 
 export const homeworkTeacherRevisionSchema = z.object({
@@ -107,4 +136,6 @@ export type HomeworkEvidence = z.infer<typeof homeworkEvidenceSchema>;
 export type HomeworkIssue = z.infer<typeof homeworkIssueSchema>;
 export type HomeworkCriterionResult = z.infer<typeof homeworkCriterionResultSchema>;
 export type HomeworkAIResult = z.infer<typeof homeworkAIResultSchema>;
+export type HomeworkVideoDimension = z.infer<typeof homeworkVideoDimensionSchema>;
+export type HomeworkVideoAnalysis = z.infer<typeof homeworkVideoAnalysisSchema>;
 export type HomeworkTeacherRevision = z.infer<typeof homeworkTeacherRevisionSchema>;

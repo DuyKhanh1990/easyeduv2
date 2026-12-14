@@ -231,6 +231,13 @@ app.use((req, res, next) => {
     console.warn("[Assignment MKV] Worker startup failed:", err);
   }
 
+  try {
+    const { startHomeworkAIVideoReviewWorker } = await import("./routes/homework-ai.routes");
+    startHomeworkAIVideoReviewWorker();
+  } catch (err) {
+    console.warn("[Homework video AI] Worker startup failed:", err);
+  }
+
   // Ensure crm_pipeline_groups table + new crm_relationships columns exist in production DB
   try {
     const { storage: migrationStorage } = await import("./storage");

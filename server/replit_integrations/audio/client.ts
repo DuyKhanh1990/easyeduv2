@@ -250,6 +250,29 @@ export async function speechToText(
 }
 
 /**
+ * Homework video transcription uses the center's decrypted OpenAI key.
+ * This intentionally does not use the module-level Replit Integration client.
+ */
+export async function speechToTextWithCenterKey(
+  audioBuffer: Buffer,
+  apiKey: string,
+): Promise<{ text: string; model: string }> {
+  if (!apiKey.trim()) {
+    const error = new Error("Trung tâm chưa cấu hình API Key OpenAI cho Speech-to-Text.");
+    (error as any).code = "AI_OPENAI_KEY_REQUIRED";
+    throw error;
+  }
+  const file = await toFile(audioBuffer, "homework-audio.mp3");
+  const client = new OpenAI({ apiKey, maxRetries: 0 });
+  const response = await client.audio.transcriptions.create({
+    file,
+    model: "gpt-transcribe",
+    response_format: "json",
+  });
+  return { text: response.text, model: "gpt-transcribe" };
+}
+
+/**
  * Streaming Speech-to-Text: Transcribes audio with real-time streaming.
  * Uses gpt-4o-mini-transcribe for accurate transcription.
  */

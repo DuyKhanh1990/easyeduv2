@@ -11,9 +11,12 @@ export interface HomeworkAIHeaderActionState {
   message: string | null;
 }
 
-interface ReviewRow {
+export interface HomeworkAIReviewRow {
   id: string;
   status: "queued" | "processing" | "completed" | "failed";
+  sourceType: "text" | "video";
+  transcript?: string | null;
+  speechAnalysis?: Record<string, any> | null;
   aiResult: HomeworkAIResult | null;
   errorMessage: string | null;
   isStale?: boolean;
@@ -24,9 +27,12 @@ interface Props {
   permissionContext: "my-space" | "education";
   canModify: boolean;
   hasText: boolean;
+  sourceType: "text" | "video" | null;
+  videoUrl?: string;
   trigger: number;
   onActionStateChange: (state: HomeworkAIHeaderActionState) => void;
-  onSuggestionReady: (reviewId: string, score: string, comment: string) => void;
+  onSuggestionReady: (review: HomeworkAIReviewRow, score: string, comment: string) => void;
+  onReviewUpdate?: (review: HomeworkAIReviewRow | null) => void;
 }
 
 async function requestJson<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -87,6 +93,24 @@ export function buildHomeworkAISuggestion(result: HomeworkAIResult): { score: st
   if (result.strengths.length) addSection("Điểm tốt", result.strengths);
   if (result.weaknesses.length) addSection("Điểm cần cải thiện", result.weaknesses);
   if (result.improvementSuggestions.length) addSection("Gợi ý cải thiện", result.improvementSuggestions);
+  if (result.videoAnalysis) {
+    addSection("Điểm thành phần bài nói (tham khảo /10)", result.videoAnalysis.dimensions.map((dimension) =>
+      `${dimension.label}: ${dimension.score.toFixed(1)} / 10 — ${dimension.feedback}`
+    ));
+    const evidence = result.videoAnalysis.dimensions.flatMap((dimension) =>
+      dimension.evidence
+        .filter((item) => item.verified && item.quote)
+        .map((item) => `Đoạn ${item.paragraphIndex ?? "?"}: “${item.quote}” — ${item.explanation}`)
+    );
+    addSection("Bằng chứng từ transcript", evidence);
+    const issues = result.videoAnalysis.dimensions.flatMap((dimension) =>
+      dimension.issues.map((item) =>
+        `${item.verified && item.quote ? `Đoạn ${item.paragraphIndex}: “${item.quote}”. ` : ""}${item.issue}${item.deductionReason ? ` Lý do trừ điểm: ${item.deductionReason}.` : ""}${item.suggestedCorrection ? ` Cách sửa: ${item.suggestedCorrection}` : ""}`
+      )
+    );
+    addSection("Lỗi cụ thể và cách sửa", issues);
+    addSection("Lưu ý kiểm tra transcript", result.videoAnalysis.warnings);
+  }
 
   const escapeHtml = (value: string) => value
     .replace(/&/g, "&amp;")
@@ -109,9 +133,12 @@ export function HomeworkAISuggestionButton({
   permissionContext,
   canModify,
   hasText,
+  sourceType,
+  videoUrl,
   trigger,
   onActionStateChange,
   onSuggestionReady,
+  onReviewUpdate,
 }: Props) {
   const { toast } = useToast();
   const prefix = permissionContext === "my-space"
@@ -132,16 +159,25 @@ export function HomeworkAISuggestionButton({
       `${prefix}/submissions/${studentSessionContentId}/reviews/latest`,
     ),
     refetchInterval: (query) => {
-      const review = query.state.data as ReviewRow | null | undefined;
+      const review = query.state.data as HomeworkAIReviewRow | null | undefined;
       return review?.status === "queued" || review?.status === "processing" ? 2000 : false;
     },
   });
+
+  useEffect(() => {
+    const review = reviewQuery.data;
+    if (review && review.id === activeReviewId) onReviewUpdate?.(review);
+  }, [activeReviewId, onReviewUpdate, reviewQuery.data]);
 
   const startMutation = useMutation({
     mutationFn: () => requestJson<{ id: string }>(
       "POST",
       `${prefix}/submissions/${studentSessionContentId}/reviews`,
-      { regrade: hasPreviousAIReview.current },
+      {
+        regrade: hasPreviousAIReview.current,
+        sourceType: sourceType ?? "text",
+        ...(sourceType === "video" && videoUrl ? { videoUrl } : {}),
+      },
     ),
     onSuccess: (review) => {
       setMessage(null);
@@ -159,17 +195,24 @@ export function HomeworkAISuggestionButton({
   const actionState = useMemo<HomeworkAIHeaderActionState>(() => ({
     label: loading
       ? "Đang chấm AI..."
-      : !hasText
-        ? "Chỉ chấm Text"
+      : !sourceType
+        ? "Chọn nội dung"
+        : sourceType === "video"
+          ? status === "failed"
+            ? "Thử lại video AI"
+            : status === "completed"
+              ? "Chấm lại video"
+              : "AI chấm video"
         : status === "failed"
           ? "Thử lại AI"
           : status === "completed"
             ? "Chấm lại AI"
             : "AI gợi ý điểm",
-    disabled: !canModify || !hasText || loading,
+    disabled: !canModify || !sourceType || (sourceType === "video" && !videoUrl) ||
+      (sourceType === "text" && !hasText) || loading,
     loading,
     message,
-  }), [canModify, hasText, loading, message, status]);
+  }), [canModify, hasText, loading, message, sourceType, status, videoUrl]);
 
   useEffect(() => {
     onActionStateChange(actionState);
@@ -178,11 +221,12 @@ export function HomeworkAISuggestionButton({
   useEffect(() => {
     if (!trigger || trigger === handledTrigger.current) return;
     handledTrigger.current = trigger;
-    if (!canModify || !hasText || loading) return;
+    if (!canModify || !sourceType || (sourceType === "video" && !videoUrl) ||
+      (sourceType === "text" && !hasText) || loading) return;
     setMessage(null);
     setStatus("running");
     startMutation.mutate();
-  }, [canModify, hasText, loading, startMutation, trigger]);
+  }, [canModify, hasText, loading, sourceType, startMutation, trigger, videoUrl]);
 
   useEffect(() => {
     const review = reviewQuery.data;
@@ -207,7 +251,7 @@ export function HomeworkAISuggestionButton({
     hasPreviousAIReview.current = true;
     setStatus("completed");
     const suggestion = buildHomeworkAISuggestion(review.aiResult);
-    onSuggestionReady(review.id, suggestion.score, suggestion.comment);
+    onSuggestionReady(review, suggestion.score, suggestion.comment);
     toast({
       title: "AI đã điền điểm và nhận xét gợi ý",
       description: "Rà soát hoặc chỉnh sửa hai ô rồi bấm “Chấm bài” để lưu chính thức.",

@@ -327,7 +327,11 @@ export async function uploadFileToS3FromDisk(
  * Download one of this center's uploaded objects to a temporary file.
  * The source URL must resolve to this configured S3 bucket and upload folder.
  */
-export async function downloadPortalUploadToDisk(fileUrl: string, outputPath: string): Promise<void> {
+export async function downloadPortalUploadToDisk(
+  fileUrl: string,
+  outputPath: string,
+  maxBytes = Number.POSITIVE_INFINITY,
+): Promise<void> {
   let parsed: URL;
   try {
     parsed = new URL(fileUrl);
@@ -368,7 +372,25 @@ export async function downloadPortalUploadToDisk(fileUrl: string, outputPath: st
 
   const response = await s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   if (!response.Body) throw new Error("Kho lưu trữ không trả nội dung file nguồn.");
-  await pipeline(response.Body as Readable, fs.createWriteStream(outputPath));
+  if (response.ContentLength != null && response.ContentLength > maxBytes) {
+    const error = new Error("Video vượt quá giới hạn xử lý.");
+    (error as any).code = "HOMEWORK_VIDEO_TOO_LARGE";
+    throw error;
+  }
+  let bytesRead = 0;
+  const sizeGuard = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytesRead += chunk.length;
+      if (bytesRead > maxBytes) {
+        const error = new Error("Video vượt quá giới hạn xử lý.");
+        (error as any).code = "HOMEWORK_VIDEO_TOO_LARGE";
+        callback(error);
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+  await pipeline(response.Body as Readable, sizeGuard, fs.createWriteStream(outputPath));
 }
 
 /**
