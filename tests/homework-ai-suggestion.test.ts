@@ -3,7 +3,7 @@ import { buildHomeworkAISuggestion } from "../client/src/components/my-space/ass
 import type { HomeworkAIResult } from "@shared/homework-ai-grading";
 
 describe("homework AI suggestion fields", () => {
-  it("formats an AI score and writes its feedback into the existing grade fields", () => {
+  it("formats section titles in bold and feedback as safe bullet-list HTML", () => {
     const result: HomeworkAIResult = {
       suggestedTotalScore: 8.5,
       maxScore: 10,
@@ -16,7 +16,7 @@ describe("homework AI suggestion fields", () => {
         evidence: [],
         issues: [],
       }],
-      overallFeedback: "Bài viết có lập luận rõ và bám sát đề.",
+      overallFeedback: "Nhận xét chung: Bài viết có lập luận rõ và bám sát đề.\n\nĐiểm tốt: Bố cục dễ theo dõi.\n\nĐiểm cần cải thiện: Một số ý chưa có ví dụ.\n\nGợi ý cải thiện: Bổ sung ví dụ cụ thể.",
       strengths: ["Bố cục dễ theo dõi."],
       weaknesses: ["Một số ý chưa có ví dụ."],
       improvementSuggestions: ["Bổ sung ví dụ cụ thể."],
@@ -25,12 +25,36 @@ describe("homework AI suggestion fields", () => {
     expect(buildHomeworkAISuggestion(result)).toEqual({
       score: "8.5 / 10",
       comment: [
-        "Bài viết có lập luận rõ và bám sát đề.",
-        "Bài viết đáp ứng phần lớn yêu cầu.",
-        "Điểm mạnh: Bố cục dễ theo dõi.",
-        "Điểm cần cải thiện: Một số ý chưa có ví dụ.",
-        "Gợi ý cải thiện: Bổ sung ví dụ cụ thể.",
-      ].join("\n\n"),
+        "<p><strong>Nhận xét chung</strong></p><ul><li>Bài viết có lập luận rõ và bám sát đề.</li></ul>",
+        "<p><strong>Điểm tốt</strong></p><ul><li>Bố cục dễ theo dõi.</li></ul>",
+        "<p><strong>Điểm cần cải thiện</strong></p><ul><li>Một số ý chưa có ví dụ.</li></ul>",
+        "<p><strong>Gợi ý cải thiện</strong></p><ul><li>Bổ sung ví dụ cụ thể.</li></ul>",
+        "<p><strong>Chi tiết đánh giá</strong></p><ul><li>Bài viết đáp ứng phần lớn yêu cầu.</li></ul>",
+      ].join(""),
     });
+  });
+
+  it("escapes AI-generated markup before placing it in the rich-text editor", () => {
+    const result: HomeworkAIResult = {
+      suggestedTotalScore: 6,
+      maxScore: 10,
+      criteria: [{
+        criterionId: "overall",
+        criterionName: "Overall",
+        score: 6,
+        maxScore: 10,
+        feedback: "",
+        evidence: [],
+        issues: [],
+      }],
+      overallFeedback: "Nhận xét chung: <script>alert('x')</script>",
+      strengths: [],
+      weaknesses: [],
+      improvementSuggestions: [],
+    };
+
+    expect(buildHomeworkAISuggestion(result).comment).toBe(
+      "<p><strong>Nhận xét chung</strong></p><ul><li>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</li></ul>",
+    );
   });
 });

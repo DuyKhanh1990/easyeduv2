@@ -41,16 +41,66 @@ async function requestJson<T>(method: string, path: string, body?: unknown): Pro
 }
 
 export function buildHomeworkAISuggestion(result: HomeworkAIResult): { score: string; comment: string } {
-  const lines = [
-    result.overallFeedback.trim(),
-    result.criteria.map((criterion) => criterion.feedback.trim()).filter(Boolean).join("\n"),
-    result.strengths.length ? `Điểm mạnh: ${result.strengths.join("; ")}` : "",
-    result.weaknesses.length ? `Điểm cần cải thiện: ${result.weaknesses.join("; ")}` : "",
-    result.improvementSuggestions.length ? `Gợi ý cải thiện: ${result.improvementSuggestions.join("; ")}` : "",
-  ].filter(Boolean);
+  const sections: Array<{ heading: string; items: string[] }> = [];
+  const headingAliases = new Map([
+    ["nhận xét chung", "Nhận xét chung"],
+    ["điểm tốt", "Điểm tốt"],
+    ["điểm mạnh", "Điểm tốt"],
+    ["điểm cần cải thiện", "Điểm cần cải thiện"],
+    ["điểm yếu", "Điểm cần cải thiện"],
+    ["lỗi cụ thể", "Lỗi cụ thể và cách sửa"],
+    ["lỗi cụ thể và cách sửa", "Lỗi cụ thể và cách sửa"],
+    ["cách sửa", "Cách sửa"],
+    ["gợi ý cải thiện", "Gợi ý cải thiện"],
+  ]);
+  const addSection = (heading: string, items: string[]) => {
+    const cleanedItems = items.map((item) => item.trim()).filter(Boolean);
+    if (!cleanedItems.length) return;
+    const existing = sections.find((section) => section.heading === heading);
+    if (existing) {
+      for (const item of cleanedItems) {
+        if (!existing.items.includes(item)) existing.items.push(item);
+      }
+      return;
+    }
+    sections.push({ heading, items: cleanedItems });
+  };
+
+  let currentSection: { heading: string; items: string[] } | null = null;
+  for (const line of result.overallFeedback.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)) {
+    const match = line.match(/^(Nhận xét chung|Điểm tốt|Điểm mạnh|Điểm cần cải thiện|Điểm yếu|Lỗi cụ thể(?:\s+và cách sửa)?|Cách sửa|Gợi ý cải thiện)\s*[:：]\s*(.*)$/i);
+    if (match) {
+      if (currentSection) addSection(currentSection.heading, currentSection.items);
+      const heading = headingAliases.get(match[1].toLocaleLowerCase("vi")) ?? "Nhận xét chung";
+      currentSection = { heading, items: match[2] ? [match[2]] : [] };
+      continue;
+    }
+    if (!currentSection) currentSection = { heading: "Nhận xét chung", items: [] };
+    currentSection.items.push(line);
+  }
+  if (currentSection) addSection(currentSection.heading, currentSection.items);
+
+  const criterionFeedback = result.criteria
+    .map((criterion) => criterion.feedback.trim())
+    .filter(Boolean);
+  addSection("Chi tiết đánh giá", criterionFeedback);
+  if (result.strengths.length) addSection("Điểm tốt", result.strengths);
+  if (result.weaknesses.length) addSection("Điểm cần cải thiện", result.weaknesses);
+  if (result.improvementSuggestions.length) addSection("Gợi ý cải thiện", result.improvementSuggestions);
+
+  const escapeHtml = (value: string) => value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+  const comment = sections.map(({ heading, items }) =>
+    `<p><strong>${escapeHtml(heading)}</strong></p><ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+  ).join("");
+
   return {
     score: `${Number(result.suggestedTotalScore.toFixed(2))} / ${Number(result.maxScore.toFixed(2))}`,
-    comment: lines.join("\n\n"),
+    comment,
   };
 }
 
