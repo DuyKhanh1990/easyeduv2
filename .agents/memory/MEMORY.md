@@ -120,6 +120,7 @@
 - [My Space grade-book permissions](my-space-grade-book-permissions.md) — conversion boards require assignment to that exact session; class-manager status alone does not grant access.
 - [My Space assignment permissions](my-space-assignment-permissions.md) — assignment Add/Edit rights apply to My Space grading and comments only; keep Education assignment workflows independent.
 - [My Space calendar content deletion](my-space-calendar-content-delete.md) — Delete is independently configurable for assigned content; keep View All, student removal, and session-wide deletion disabled.
+- [Learning Overview tab visibility](learning-overview-tab-visibility.md) — show each child tab when its own permission row has any grant; show the parent when any child is granted.
 - [Vitest JSX runtime](vitest-jsx-runtime.md) — Node-based Vitest tests may require explicit React imports even when the app build succeeds.
 - [Tuition surcharge treatment](tuition-surcharge-treatment.md) — Invoice surcharges are standalone, separate from products; preserve center-specific tuition and VAT treatment.
 - [Store-receipt invoice dates](store-invoice-payment-date.md) — For paid warehouse receipts, payment is same-day; invoice creation date is an approved temporary backfill source.

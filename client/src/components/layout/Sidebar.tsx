@@ -21,6 +21,7 @@ import {
 import { navigation, type NavItem, type NavModule } from "@/lib/sidebar-navigation";
 import { useSidebarVisibility } from "@/hooks/use-sidebar-visibility";
 import { useMyPermissions, canAccessItem } from "@/hooks/use-my-permissions";
+import { hasAnyPermissionEnabled } from "@/lib/permission-visibility";
 import { useTinodeContext } from "@/hooks/use-tinode";
 import { Input } from "@/components/ui/input";
 import {
@@ -121,6 +122,11 @@ export function Sidebar({ mobileOpen, onMobileOpenChange }: SidebarProps = {}) {
     if (navItem.href === "/commission") return true;
     const permissionHref = navItem.permissionHref ?? navItem.href;
     if (navItem.subTabs && navItem.subTabs.length > 0) {
+      if (navItem.href === "/learning-overview") {
+        return navItem.subTabs.some((tab) =>
+          hasAnyPermissionEnabled(myPerms?.permissions[`${permissionHref}#${tab.value}`])
+        );
+      }
       return navItem.subTabs.some(tab =>
         canAccessItem(myPerms ?? undefined, `${permissionHref}#${tab.value}`)
       );

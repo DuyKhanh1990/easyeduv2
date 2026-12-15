@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useSidebarVisibility } from "@/hooks/use-sidebar-visibility";
+import { useMyPermissions } from "@/hooks/use-my-permissions";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { hasAnyPermissionEnabled } from "@/lib/permission-visibility";
 import { TabKey } from "./types";
 import { useOverviewTab } from "./hooks/useOverviewTab";
 import { useStudentsEndingTab } from "./hooks/useStudentsEndingTab";
@@ -33,9 +35,17 @@ const ALL_OVERVIEW_TABS = [
 
 export function LearningOverview() {
   const { isSubTabVisible } = useSidebarVisibility();
+  const { data: myPerms } = useMyPermissions();
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
 
-  const visibleTabs = ALL_OVERVIEW_TABS.filter(t => isSubTabVisible("/learning-overview", t.value));
+  const visibleTabs = ALL_OVERVIEW_TABS.filter((tab) => {
+    const permissionKey = `/learning-overview#${tab.value}`;
+    const hasRolePermission = myPerms?.isSuperAdmin ||
+      hasAnyPermissionEnabled(myPerms?.permissions[permissionKey]);
+    return hasRolePermission && isSubTabVisible("/learning-overview", tab.value);
+  });
+  const activeTabIsVisible = visibleTabs.some((tab) => tab.value === activeTab);
+  const permittedActiveTab = activeTabIsVisible ? activeTab : null;
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.find(t => t.value === activeTab)) {
@@ -43,11 +53,11 @@ export function LearningOverview() {
     }
   }, [visibleTabs.map(t => t.value).join(","), activeTab]);
 
-  const overview = useOverviewTab(activeTab === "overview");
-  const studentsEnding = useStudentsEndingTab(activeTab === "students-ending");
-  const classesEnding = useClassesEndingTab(activeTab === "classes-ending");
-  const choBuBaoLuu = useChoBuBaoLuuTab(activeTab === "cho-bu-bao-luu");
-  const gradeBook = useGradeBookTab(activeTab === "bang-diem");
+  const overview = useOverviewTab(permittedActiveTab === "overview");
+  const studentsEnding = useStudentsEndingTab(permittedActiveTab === "students-ending");
+  const classesEnding = useClassesEndingTab(permittedActiveTab === "classes-ending");
+  const choBuBaoLuu = useChoBuBaoLuuTab(permittedActiveTab === "cho-bu-bao-luu");
+  const gradeBook = useGradeBookTab(permittedActiveTab === "bang-diem");
 
   return (
     <DashboardLayout fullscreen>
@@ -72,7 +82,7 @@ export function LearningOverview() {
         {/* Bounded content area */}
         <div className="flex-1 overflow-hidden px-4 md:px-6 lg:px-8 pb-4">
           <Tabs
-            value={activeTab}
+            value={permittedActiveTab ?? ""}
             onValueChange={(v) => setActiveTab(v as TabKey)}
             className="w-full h-full"
           >
@@ -165,15 +175,15 @@ export function LearningOverview() {
             </TabsContent>
 
             <TabsContent value="bai-tap-ve-nha" className="h-full">
-              <AssignmentsTab enabled={activeTab === "bai-tap-ve-nha"} />
+              <AssignmentsTab enabled={permittedActiveTab === "bai-tap-ve-nha"} />
             </TabsContent>
 
             <TabsContent value="nhan-xet-hoc-vien" className="h-full">
-              <StudentReviewsTab enabled={activeTab === "nhan-xet-hoc-vien"} />
+              <StudentReviewsTab enabled={permittedActiveTab === "nhan-xet-hoc-vien"} />
             </TabsContent>
 
             <TabsContent value="cham-cong-giao-vien" className="h-full">
-              <TeacherAttendanceTab enabled={activeTab === "cham-cong-giao-vien"} />
+              <TeacherAttendanceTab enabled={permittedActiveTab === "cham-cong-giao-vien"} />
             </TabsContent>
 
             <TabsContent value="xin-nghi" className="h-full">
