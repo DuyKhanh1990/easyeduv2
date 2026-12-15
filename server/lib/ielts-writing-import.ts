@@ -7,6 +7,50 @@ export type IELTSWritingSourceTask = {
   prompt: string;
 };
 
+export function joinIELTSWritingPdfTextItems(
+  items: Array<{
+    str?: string;
+    transform?: number[];
+    height?: number;
+  }>,
+): string {
+  const lines: Array<{ y: number | null; height: number; fragments: string[] }> = [];
+  for (const item of items) {
+    const text = typeof item.str === "string" ? item.str.trim() : "";
+    if (!text) continue;
+    const yValue = Number(item.transform?.[5]);
+    const y = Number.isFinite(yValue) ? yValue : null;
+    const height = Number.isFinite(Number(item.height)) && Number(item.height) > 0
+      ? Number(item.height)
+      : 12;
+    const currentLine = lines[lines.length - 1];
+    if (
+      currentLine &&
+      (y === null || currentLine.y === null || Math.abs(currentLine.y - y) <= 2.5)
+    ) {
+      currentLine.fragments.push(text);
+      currentLine.height = Math.max(currentLine.height, height);
+    } else {
+      lines.push({ y, height, fragments: [text] });
+    }
+  }
+
+  let output = "";
+  let previousLine: (typeof lines)[number] | null = null;
+  for (const line of lines) {
+    if (previousLine) {
+      const lineGap = previousLine.y !== null && line.y !== null
+        ? Math.abs(previousLine.y - line.y)
+        : 0;
+      const paragraphGap = lineGap > Math.max(previousLine.height, line.height) * 1.5;
+      output += paragraphGap ? "\n\n" : "\n";
+    }
+    output += line.fragments.join(" ");
+    previousLine = line;
+  }
+  return output.trim();
+}
+
 export function countIELTSWritingPrompts(
   questions: Array<{ type?: unknown }>,
 ): number {

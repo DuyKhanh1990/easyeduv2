@@ -96,6 +96,16 @@ export function IELTSWritingFullPreview({
                     </Button>
                   </div>
 
+                  {group.questions.map((question, questionIndex) => (
+                    <div
+                      key={`${group.title}-${questionIndex}`}
+                      className="space-y-2 text-sm leading-7"
+                    >
+                      {question.title && <p className="font-medium">{question.title}</p>}
+                      <p className="whitespace-pre-wrap">{question.content}</p>
+                    </div>
+                  ))}
+
                   {group.requiresVisualSupport && (
                     groupImage ? (
                       <img
@@ -109,16 +119,6 @@ export function IELTSWritingFullPreview({
                       </div>
                     )
                   )}
-
-                  {group.questions.map((question, questionIndex) => (
-                    <div
-                      key={`${group.title}-${questionIndex}`}
-                      className="space-y-2 text-sm leading-7"
-                    >
-                      {question.title && <p className="font-medium">{question.title}</p>}
-                      <p className="whitespace-pre-wrap">{question.content}</p>
-                    </div>
-                  ))}
                 </section>
               );
             })}

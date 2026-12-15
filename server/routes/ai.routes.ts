@@ -53,6 +53,7 @@ import {
 } from "../lib/ielts-listening-slot-integrity";
 import {
   countIELTSWritingPrompts,
+  joinIELTSWritingPdfTextItems,
   normalizeIELTSWritingImport,
 } from "../lib/ielts-writing-import";
 
@@ -2617,10 +2618,17 @@ export function registerAIRoutes(app: Express) {
           for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
             const page = await pdf.getPage(pageNumber);
             const textContent = await page.getTextContent();
-            const pageText = (textContent.items as Array<{ str?: string }>)
-              .map((item) => item.str?.trim())
-              .filter(Boolean)
-              .join(" ");
+            const textItems = textContent.items as Array<{
+              str?: string;
+              transform?: number[];
+              height?: number;
+            }>;
+            const pageText = selectedSkill === "writing"
+              ? joinIELTSWritingPdfTextItems(textItems)
+              : textItems
+                  .map((item) => item.str?.trim())
+                  .filter(Boolean)
+                  .join(" ");
             if (pageText) pageTexts.push(`--- PAGE ${pageNumber} ---\n${pageText}`);
           }
           extractedText = pageTexts.join("\n\n").slice(0, 100_000);

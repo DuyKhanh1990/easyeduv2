@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   countIELTSWritingPrompts,
   extractIELTSWritingSourceTasks,
+  joinIELTSWritingPdfTextItems,
   normalizeIELTSWritingImport,
 } from "../server/lib/ielts-writing-import";
 
@@ -36,6 +37,28 @@ describe("IELTS Writing import", () => {
         prompt: "University education should be free for all students. To what extent do you agree or disagree?",
       },
     ]);
+  });
+
+  it("preserves line breaks and paragraph gaps from PDF text positions", () => {
+    const text = joinIELTSWritingPdfTextItems([
+      { str: "Ngày 02.01", transform: [1, 0, 0, 1, 100, 587.57], height: 14.05 },
+      { str: "Task", transform: [1, 0, 0, 1, 100, 544.97], height: 14.05 },
+      { str: "1:", transform: [1, 0, 0, 1, 125, 544.97], height: 14.05 },
+      { str: "The maps below show the changes in a town", transform: [1, 0, 0, 1, 140, 544.97], height: 14.05 },
+      { str: "after the construction of a hydroelectric power dam.", transform: [1, 0, 0, 1, 100, 527.81], height: 14.05 },
+      { str: "Summarize the information by selecting and reporting the main features", transform: [1, 0, 0, 1, 100, 493.61], height: 14.05 },
+      { str: "and make comparisons where relevant.", transform: [1, 0, 0, 1, 100, 476.57], height: 14.05 },
+      { str: "You should write at least 150 words.", transform: [1, 0, 0, 1, 100, 442.37], height: 14.05 },
+    ]);
+
+    expect(text).toBe(
+      "Ngày 02.01\n\n" +
+      "Task 1: The maps below show the changes in a town\n" +
+      "after the construction of a hydroelectric power dam.\n\n" +
+      "Summarize the information by selecting and reporting the main features\n" +
+      "and make comparisons where relevant.\n\n" +
+      "You should write at least 150 words.",
+    );
   });
 
   it("keeps visible source prompts, joins tasks by date, and selects the matching chart page", () => {
