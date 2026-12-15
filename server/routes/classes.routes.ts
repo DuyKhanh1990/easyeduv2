@@ -9260,25 +9260,64 @@ export function registerClassesRoutes(app: Express): void {
     try {
       const { classId } = req.params;
       if (!(await assertScheduleMutationPermission(req, res, "canCreate"))) return;
-      const { programId, fromSessionIndex, toSessionIndex } = req.body;
+      const {
+        programId,
+        fromSessionIndex,
+        toSessionIndex,
+        programStartSessionNumber: requestedProgramStartSessionNumber,
+      } = req.body;
+      const programStartSessionNumber = Number(requestedProgramStartSessionNumber ?? 1);
       if (!programId || fromSessionIndex == null || toSessionIndex == null) {
         return res.status(400).json({ message: "Thiếu thông tin bắt buộc" });
+      }
+      if (
+        !Number.isInteger(Number(fromSessionIndex))
+        || !Number.isInteger(Number(toSessionIndex))
+        || Number(fromSessionIndex) < 1
+        || Number(toSessionIndex) < Number(fromSessionIndex)
+        || !Number.isInteger(programStartSessionNumber)
+        || programStartSessionNumber < 1
+      ) {
+        return res.status(400).json({ message: "Phạm vi buổi học hoặc buổi nội dung bắt đầu không hợp lệ" });
       }
       const {
         db: baseDb,
         eq: baseEq,
         and: baseAnd,
+        inArray: baseInArray,
         sql: baseSql,
         classSessions: baseSessions,
         classes: baseClasses,
+        coursePrograms: basePrograms,
+        courseProgramContents: baseProgramContents,
+        sessionContents: baseSessionContents,
       } = await import("../storage/base");
-      const [classRow] = await baseDb.select({ classCode: baseClasses.classCode })
+      const [classRow] = await baseDb.select({
+        classCode: baseClasses.classCode,
+        locationId: baseClasses.locationId,
+      })
         .from(baseClasses)
         .where(baseEq(baseClasses.id, classId))
         .limit(1);
       if (!classRow) return res.status(404).json({ message: "Không tìm thấy lớp học." });
+      const [program] = await baseDb.select({
+        id: basePrograms.id,
+        name: basePrograms.name,
+        code: basePrograms.code,
+        sessions: basePrograms.sessions,
+      })
+        .from(basePrograms)
+        .where(baseEq(basePrograms.id, programId))
+        .limit(1);
+      if (!program) return res.status(404).json({ message: "Không tìm thấy chương trình học." });
       const sessions = await baseDb
-        .select({ id: baseSessions.id, sessionIndex: baseSessions.sessionIndex })
+        .select({
+          id: baseSessions.id,
+          sessionIndex: baseSessions.sessionIndex,
+          programId: baseSessions.programId,
+          scoreSheetId: baseSessions.scoreSheetId,
+          scoreSheetAssessmentId: baseSessions.scoreSheetAssessmentId,
+        })
         .from(baseSessions)
         .where(
           baseAnd(
@@ -9290,17 +9329,142 @@ export function registerClassesRoutes(app: Express): void {
       if (sessions.length === 0) {
         return res.status(400).json({ message: "Không có buổi học trong khoảng đã chọn" });
       }
+      const programSessionCount = Math.floor(Number(program.sessions));
+      if (programStartSessionNumber + sessions.length - 1 > programSessionCount) {
+        return res.status(400).json({
+          message: `Chương trình chỉ có ${programSessionCount} buổi; phạm vi đã chọn cần nội dung đến buổi ${programStartSessionNumber + sessions.length - 1}.`,
+        });
+      }
+
+      const targetSessionIds = sessions.map((session) => session.id);
+      const [oldContentRows, programContentRows] = await Promise.all([
+        baseDb.select({
+          id: baseSessionContents.id,
+          classSessionId: baseSessionContents.classSessionId,
+          contentType: baseSessionContents.contentType,
+          title: baseSessionContents.title,
+          resourceUrl: baseSessionContents.resourceUrl,
+        })
+          .from(baseSessionContents)
+          .where(baseInArray(baseSessionContents.classSessionId, targetSessionIds)),
+        baseDb.select({
+          id: baseProgramContents.id,
+          sessionNumber: baseProgramContents.sessionNumber,
+          title: baseProgramContents.title,
+          type: baseProgramContents.type,
+          examId: baseProgramContents.examId,
+          scoreSheetId: baseProgramContents.scoreSheetId,
+          scoreSheetAssessmentId: baseProgramContents.scoreSheetAssessmentId,
+          scoreSheetTemplateId: baseProgramContents.scoreSheetTemplateId,
+        })
+          .from(baseProgramContents)
+          .where(baseEq(baseProgramContents.programId, programId)),
+      ]);
+      const oldState = {
+        fromSessionIndex: Number(fromSessionIndex),
+        toSessionIndex: Number(toSessionIndex),
+        sessions: sessions.map((session) => ({
+          classSessionId: session.id,
+          classSessionIndex: session.sessionIndex,
+          programId: session.programId,
+          scoreSheetId: session.scoreSheetId,
+          scoreSheetAssessmentId: session.scoreSheetAssessmentId,
+          contents: oldContentRows
+            .filter((content) => content.classSessionId === session.id)
+            .map(({ id, contentType, title, resourceUrl }) => ({ id, contentType, title, resourceUrl })),
+        })),
+      };
+      const sourceMappings = sessions.map((session, index) => {
+        const programSessionNumber = programStartSessionNumber + index;
+        const sourceContents = programContentRows
+          .filter((content) => Math.round(Number(content.sessionNumber)) === programSessionNumber)
+          .map(({ id, title, type, examId, scoreSheetId, scoreSheetAssessmentId, scoreSheetTemplateId }) => ({
+            id,
+            title,
+            type,
+            examId,
+            scoreSheetId,
+            scoreSheetAssessmentId,
+            scoreSheetTemplateId,
+          }));
+        return {
+          classSessionId: session.id,
+          classSessionIndex: session.sessionIndex,
+          programSessionNumber,
+          sourceContents,
+        };
+      });
       for (const session of sessions) {
-        await baseDb.update(baseSessions).set({ programId }).where(baseEq(baseSessions.id, session.id));
+        await baseDb.update(baseSessions)
+          .set({ programId, updatedAt: new Date() })
+          .where(baseEq(baseSessions.id, session.id));
       }
       await applyCourseProgramContentsToSessions({
         programId,
         sessions,
         classCode: classRow.classCode,
+        startProgramSessionNumber: programStartSessionNumber,
         replaceSessionContents: true,
         applyScoreSheets: true,
       });
-      res.json({ message: "Áp dụng chương trình thành công", sessionsUpdated: sessions.length });
+      const [appliedContentRows, updatedSessionRows] = await Promise.all([
+        baseDb.select({
+          id: baseSessionContents.id,
+          classSessionId: baseSessionContents.classSessionId,
+          contentType: baseSessionContents.contentType,
+          title: baseSessionContents.title,
+          resourceUrl: baseSessionContents.resourceUrl,
+        })
+          .from(baseSessionContents)
+          .where(baseInArray(baseSessionContents.classSessionId, targetSessionIds)),
+        baseDb.select({
+          id: baseSessions.id,
+          sessionIndex: baseSessions.sessionIndex,
+          scoreSheetId: baseSessions.scoreSheetId,
+          scoreSheetAssessmentId: baseSessions.scoreSheetAssessmentId,
+        })
+          .from(baseSessions)
+          .where(baseInArray(baseSessions.id, targetSessionIds)),
+      ]);
+      const newState = {
+        programId,
+        programCode: program.code,
+        programName: program.name,
+        programStartSessionNumber,
+        fromSessionIndex: Number(fromSessionIndex),
+        toSessionIndex: Number(toSessionIndex),
+        sessionCount: sessions.length,
+        mappings: sourceMappings.map((mapping) => {
+          const updatedSession = updatedSessionRows.find((session) => session.id === mapping.classSessionId);
+          return {
+            ...mapping,
+            appliedContents: appliedContentRows
+              .filter((content) => content.classSessionId === mapping.classSessionId)
+              .map(({ id, contentType, title, resourceUrl }) => ({ id, contentType, title, resourceUrl })),
+            scoreSheetId: updatedSession?.scoreSheetId ?? null,
+            scoreSheetAssessmentId: updatedSession?.scoreSheetAssessmentId ?? null,
+          };
+        }),
+      };
+      let activityLogSaved = true;
+      try {
+        await createActivityLog({
+          userId: (req as any).user?.id ?? null,
+          locationId: classRow.locationId ?? null,
+          classId,
+          action: "Gán chương trình",
+          oldContent: JSON.stringify(oldState),
+          newContent: JSON.stringify(newState),
+        });
+      } catch (logError) {
+        activityLogSaved = false;
+        console.error("[ApplyProgram] Activity log error:", logError);
+      }
+      res.json({
+        message: "Áp dụng chương trình thành công",
+        sessionsUpdated: sessions.length,
+        activityLogSaved,
+      });
     } catch (err: any) {
       console.error("Apply program error:", err);
       res.status(500).json({ message: err.message || "Không thể áp dụng chương trình" });

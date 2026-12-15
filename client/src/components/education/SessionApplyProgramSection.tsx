@@ -96,6 +96,7 @@ export function SessionApplyProgramSection({
   const { toast } = useToast();
   const [programPickerOpen, setProgramPickerOpen] = useState(false);
   const [scoreSheetPickerOpen, setScoreSheetPickerOpen] = useState(false);
+  const [applyProgramContentStartSession, setApplyProgramContentStartSession] = useState(1);
 
   const {
     data: allCoursePrograms,
@@ -106,6 +107,27 @@ export function SessionApplyProgramSection({
   });
   const selectedCourseProgram = (allCoursePrograms ?? []).find(
     (program: any) => program.id === applyProgramId,
+  );
+  const {
+    data: selectedProgramContents,
+    isLoading: selectedProgramContentsLoading,
+  } = useQuery<any[]>({
+    queryKey: [`/api/course-programs/${applyProgramId}/contents`],
+    enabled: !!applyProgramId,
+  });
+  const programSessionCount = Math.floor(Number(selectedCourseProgram?.sessions ?? 0));
+  const programSessionOptions = Array.from(
+    { length: Math.min(Math.max(programSessionCount, 0), 500) },
+    (_, index) => {
+      const sessionNumber = index + 1;
+      const titles = Array.from(new Set(
+        (selectedProgramContents ?? [])
+          .filter((content: any) => Math.round(Number(content.sessionNumber)) === sessionNumber)
+          .map((content: any) => String(content.title ?? "").trim())
+          .filter(Boolean),
+      ));
+      return { sessionNumber, titles };
+    },
   );
 
   const { data: allScoreSheets } = useQuery<any[]>({
@@ -187,10 +209,16 @@ export function SessionApplyProgramSection({
   });
 
   const applyProgramMutation = useMutation({
-    mutationFn: async (data: { programId: string; fromSessionIndex: number; toSessionIndex: number }) => {
-      return apiRequest("POST", `/api/classes/${classId}/apply-program`, data);
+    mutationFn: async (data: {
+      programId: string;
+      programStartSessionNumber: number;
+      fromSessionIndex: number;
+      toSessionIndex: number;
+    }) => {
+      const response = await apiRequest("POST", `/api/classes/${classId}/apply-program`, data);
+      return response.json();
     },
-    onSuccess: () => {
+    onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: [`/api/classes/${classId}/sessions`] });
       queryClient.invalidateQueries({ queryKey: ["/api/class-sessions"] });
       // Invalidate ALL session content queries so every session shows fresh content
@@ -200,9 +228,18 @@ export function SessionApplyProgramSection({
           return typeof key === "string" && key.includes("/api/class-sessions/") && key.includes("/contents");
         },
       });
-      toast({ title: "Áp dụng chương trình thành công" });
+      toast({
+        title: result?.activityLogSaved === false
+          ? "Đã gán chương trình nhưng chưa lưu được nhật ký"
+          : "Áp dụng chương trình thành công",
+        description: result?.activityLogSaved === false
+          ? "Nội dung đã được áp dụng. Vui lòng báo quản trị viên để kiểm tra lỗi ghi nhật ký."
+          : undefined,
+        variant: result?.activityLogSaved === false ? "destructive" : "default",
+      });
       setIsApplyProgramOpen(false);
       setApplyProgramId("");
+      setApplyProgramContentStartSession(1);
     },
     onError: (err: any) => {
       toast({ title: "Lỗi", description: err.message || "Không thể áp dụng chương trình", variant: "destructive" });
@@ -236,61 +273,85 @@ export function SessionApplyProgramSection({
             <DialogDescription>Chọn chương trình và phạm vi buổi học để áp dụng nội dung</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Chương trình</label>
-              <Popover open={programPickerOpen} onOpenChange={setProgramPickerOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    role="combobox"
-                    aria-expanded={programPickerOpen}
-                    data-testid="select-apply-program"
-                    className="w-full justify-between font-normal"
-                  >
-                    <span className="truncate">
-                      {selectedCourseProgram?.name || "Chọn chương trình..."}
-                    </span>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-                  <Command>
-                    <CommandInput placeholder="Tìm theo tên hoặc mã chương trình..." />
-                    <CommandList>
-                      <CommandEmpty>
-                        {courseProgramsLoading
-                          ? "Đang tải danh sách chương trình..."
-                          : courseProgramsError
-                            ? "Không thể tải danh sách chương trình."
-                            : "Không tìm thấy chương trình phù hợp với quyền cơ sở của bạn."}
-                      </CommandEmpty>
-                      <CommandGroup>
-                        {(allCoursePrograms ?? []).map((program: any) => (
-                          <CommandItem
-                            key={program.id}
-                            value={`${program.code ?? ""} ${program.name ?? ""}`}
-                            onSelect={() => {
-                              setApplyProgramId(program.id);
-                              setProgramPickerOpen(false);
-                            }}
-                          >
-                            <Check
-                              className={`mr-2 h-4 w-4 ${
-                                applyProgramId === program.id ? "opacity-100" : "opacity-0"
-                              }`}
-                            />
-                            <span className="truncate">
-                              {program.name}
-                              {program.code ? ` · ${program.code}` : ""}
-                            </span>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5 min-w-0">
+                <label className="text-sm font-medium">Chương trình</label>
+                <Popover open={programPickerOpen} onOpenChange={setProgramPickerOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={programPickerOpen}
+                      data-testid="select-apply-program"
+                      className="w-full justify-between font-normal"
+                    >
+                      <span className="truncate">
+                        {selectedCourseProgram?.name || "Chọn chương trình..."}
+                      </span>
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+                    <Command>
+                      <CommandInput placeholder="Tìm theo tên hoặc mã chương trình..." />
+                      <CommandList>
+                        <CommandEmpty>
+                          {courseProgramsLoading
+                            ? "Đang tải danh sách chương trình..."
+                            : courseProgramsError
+                              ? "Không thể tải danh sách chương trình."
+                              : "Không tìm thấy chương trình phù hợp với quyền cơ sở của bạn."}
+                        </CommandEmpty>
+                        <CommandGroup>
+                          {(allCoursePrograms ?? []).map((program: any) => (
+                            <CommandItem
+                              key={program.id}
+                              value={`${program.code ?? ""} ${program.name ?? ""}`}
+                              onSelect={() => {
+                                setApplyProgramId(program.id);
+                                setApplyProgramContentStartSession(1);
+                                setProgramPickerOpen(false);
+                              }}
+                            >
+                              <Check
+                                className={`mr-2 h-4 w-4 ${
+                                  applyProgramId === program.id ? "opacity-100" : "opacity-0"
+                                }`}
+                              />
+                              <span className="truncate">
+                                {program.name}
+                                {program.code ? ` · ${program.code}` : ""}
+                              </span>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <label className="text-sm font-medium">Nội dung bắt đầu</label>
+                <Select
+                  value={String(applyProgramContentStartSession)}
+                  onValueChange={(value) => setApplyProgramContentStartSession(Number(value))}
+                  disabled={!applyProgramId || selectedProgramContentsLoading || programSessionOptions.length === 0}
+                >
+                  <SelectTrigger data-testid="select-apply-program-content-start">
+                    <SelectValue placeholder={applyProgramId ? "Chọn buổi nội dung..." : "Chọn chương trình trước"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {programSessionOptions.map(({ sessionNumber, titles }) => (
+                      <SelectItem key={sessionNumber} value={String(sessionNumber)}>
+                        <span className="truncate">
+                          Buổi {sessionNumber}{titles.length > 0 ? ` — ${titles.join(" · ")}` : " — Chưa có tiêu đề"}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -328,7 +389,12 @@ export function SessionApplyProgramSection({
               disabled={!applyProgramId || applyProgramMutation.isPending}
               onClick={() => {
                 if (!applyProgramId) return;
-                applyProgramMutation.mutate({ programId: applyProgramId, fromSessionIndex: applyProgramFromIdx, toSessionIndex: applyProgramToIdx });
+                applyProgramMutation.mutate({
+                  programId: applyProgramId,
+                  programStartSessionNumber: applyProgramContentStartSession,
+                  fromSessionIndex: applyProgramFromIdx,
+                  toSessionIndex: applyProgramToIdx,
+                });
               }}
             >
               {applyProgramMutation.isPending ? "Đang lưu..." : "Lưu lại"}

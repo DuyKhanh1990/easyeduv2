@@ -871,6 +871,7 @@ export async function applyCourseProgramContentsToSessions(options: {
   programId: string;
   sessions: { id: string; sessionIndex: number | null }[];
   classCode: string;
+  startProgramSessionNumber?: number;
   replaceSessionContents?: boolean;
   applyScoreSheets?: boolean;
 }): Promise<void> {
@@ -880,12 +881,14 @@ export async function applyCourseProgramContentsToSessions(options: {
   const sessionAssignments: {
     session: { id: string; sessionIndex: number | null };
     programSessionNumber: number;
+    targetSessionNumber: number;
     scoreSheetAssignment: typeof programContents[number] | undefined;
   }[] = [];
+  const startProgramSessionNumber = Math.max(1, Math.floor(options.startProgramSessionNumber ?? 1));
 
   for (let index = 0; index < options.sessions.length; index += 1) {
     const session = options.sessions[index];
-    const programSessionNumber = index + 1;
+    const programSessionNumber = startProgramSessionNumber + index;
     const contentsForSession = programContents.filter((content) =>
       Math.round(Number(content.sessionNumber)) === programSessionNumber
     );
@@ -916,6 +919,7 @@ export async function applyCourseProgramContentsToSessions(options: {
     sessionAssignments.push({
       session,
       programSessionNumber,
+      targetSessionNumber: session.sessionIndex ?? index + 1,
       scoreSheetAssignment: contentsForSession.find((content) =>
         content.scoreSheetId || content.scoreSheetAssessmentId || content.scoreSheetTemplateId
       ),
@@ -957,7 +961,7 @@ export async function applyCourseProgramContentsToSessions(options: {
       ? currentAssessmentId
       : null;
     const sessionIndexes = assignments
-      .map((assignment) => assignment.session.sessionIndex ?? assignment.programSessionNumber)
+      .map((assignment) => assignment.targetSessionNumber)
       .sort((a, b) => a - b);
     const assessment = await createScoreSheetAssessmentForTemplate({
       templateId,

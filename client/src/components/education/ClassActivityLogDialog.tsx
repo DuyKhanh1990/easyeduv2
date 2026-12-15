@@ -137,6 +137,7 @@ const ACTION_COLORS: Record<string, string> = {
   "Nhận xét học viên": "bg-sky-100 text-sky-700 border-sky-200",
   "Gán tiêu chí": "bg-violet-100 text-violet-700 border-violet-200",
   "Gán bảng điểm": "bg-orange-100 text-orange-700 border-orange-200",
+  "Gán chương trình": "bg-blue-100 text-blue-700 border-blue-200",
   "Gán link online": "bg-cyan-100 text-cyan-700 border-cyan-200",
 };
 
@@ -318,6 +319,40 @@ type ApplyScoreSheetPayload = {
   sessionCount: number;
 };
 
+type ApplyProgramMapping = {
+  classSessionId: string;
+  classSessionIndex: number | null;
+  programSessionNumber: number;
+  sourceContents: { id: string; title: string; type: string }[];
+  appliedContents?: { id: string; contentType: string; title: string; resourceUrl: string | null }[];
+  scoreSheetId?: string | null;
+  scoreSheetAssessmentId?: string | null;
+};
+
+type ApplyProgramPayload = {
+  programId: string;
+  programCode: string;
+  programName: string;
+  programStartSessionNumber: number;
+  fromSessionIndex: number;
+  toSessionIndex: number;
+  sessionCount: number;
+  mappings: ApplyProgramMapping[];
+};
+
+type ApplyProgramOldState = {
+  fromSessionIndex: number;
+  toSessionIndex: number;
+  sessions: {
+    classSessionId: string;
+    classSessionIndex: number | null;
+    programId: string | null;
+    scoreSheetId: string | null;
+    scoreSheetAssessmentId: string | null;
+    contents: { id: string; contentType: string; title: string; resourceUrl: string | null }[];
+  }[];
+};
+
 type OnlineLinkPayload = {
   link: string | null;
   className: string;
@@ -392,6 +427,28 @@ function tryParseApplyScoreSheetLog(raw: string | null): ApplyScoreSheetPayload 
   try {
     const p = JSON.parse(raw);
     if (p && typeof p === "object" && "scoreSheetName" in p) return p as ApplyScoreSheetPayload;
+  } catch {}
+  return null;
+}
+
+function tryParseApplyProgramLog(raw: string | null): ApplyProgramPayload | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw);
+    if (p && typeof p === "object" && Array.isArray(p.mappings) && "programStartSessionNumber" in p) {
+      return p as ApplyProgramPayload;
+    }
+  } catch {}
+  return null;
+}
+
+function tryParseApplyProgramOldState(raw: string | null): ApplyProgramOldState | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw);
+    if (p && typeof p === "object" && Array.isArray(p.sessions) && "fromSessionIndex" in p) {
+      return p as ApplyProgramOldState;
+    }
   } catch {}
   return null;
 }
@@ -488,6 +545,44 @@ function ApplyScoreSheetLogCell({ raw }: { raw: string | null }) {
       <span className="text-xs text-muted-foreground">
         Buổi {p.fromSessionIndex}{p.fromSessionIndex !== p.toSessionIndex ? ` → ${p.toSessionIndex}` : ""} ({p.sessionCount} buổi)
       </span>
+    </div>
+  );
+}
+
+function ApplyProgramLogCell({ raw }: { raw: string | null }) {
+  const p = tryParseApplyProgramLog(raw);
+  if (!p) return <span className="text-muted-foreground italic">—</span>;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-[11px] font-semibold text-blue-700">{p.programName}</span>
+      <span className="text-xs text-muted-foreground">
+        Nội dung từ buổi {p.programStartSessionNumber} · Lịch buổi {p.fromSessionIndex}
+        {p.fromSessionIndex !== p.toSessionIndex ? ` → ${p.toSessionIndex}` : ""}
+      </span>
+      <span className="text-[11px] text-muted-foreground">
+        {p.mappings.slice(0, 4).map((mapping) =>
+          `Buổi lớp ${mapping.classSessionIndex ?? "?"} ← nội dung ${mapping.programSessionNumber}`,
+        ).join(" · ")}
+        {p.mappings.length > 4 ? ` · +${p.mappings.length - 4} buổi` : ""}
+      </span>
+    </div>
+  );
+}
+
+function ApplyProgramOldStateCell({ raw }: { raw: string | null }) {
+  const p = tryParseApplyProgramOldState(raw);
+  if (!p) return <span className="text-muted-foreground italic">—</span>;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-muted-foreground">
+        Trước khi gán · {p.sessions.length} buổi trong phạm vi
+      </span>
+      {p.sessions.slice(0, 3).map((session) => (
+        <span key={session.classSessionId} className="text-[11px] text-muted-foreground">
+          Buổi lớp {session.classSessionIndex ?? "?"}: {session.contents.map((content) => content.title).join(", ") || "không có nội dung"}
+        </span>
+      ))}
+      {p.sessions.length > 3 && <span className="text-[11px] text-muted-foreground">+{p.sessions.length - 3} buổi khác</span>}
     </div>
   );
 }
@@ -2164,6 +2259,11 @@ function ChangeTeacherCell({ log, field }: { log: ActivityLog; field: "oldConten
 
 function ContentCell({ log, field }: { log: ActivityLog; field: "oldContent" | "newContent" }) {
   const raw = log[field];
+  if (log.action === "Gán chương trình") {
+    return field === "oldContent"
+      ? <ApplyProgramOldStateCell raw={raw} />
+      : <ApplyProgramLogCell raw={raw} />;
+  }
   const isAddAction = log.action === "Thêm Nội dung";
   const isRemoveAction = log.action === "Xoá Nội dung";
   const isSessionUpdate = log.action === "Cập nhật buổi";
@@ -2415,6 +2515,74 @@ function EducationConfigDetailView({ log }: { log: ActivityLog }) {
   );
 }
 
+function ApplyProgramLogDetailView({ log }: { log: ActivityLog }) {
+  const p = tryParseApplyProgramLog(log.newContent);
+  const oldState = tryParseApplyProgramOldState(log.oldContent);
+  if (!p) return <div className="text-xs text-muted-foreground italic">Không có dữ liệu chi tiết.</div>;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-800 dark:bg-blue-950/20">
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-300">
+          Thông tin gán chương trình
+        </div>
+        <div className="flex flex-wrap gap-x-8 gap-y-1 text-xs">
+          <span><span className="text-muted-foreground">Chương trình: </span><strong>{p.programName}{p.programCode ? ` (${p.programCode})` : ""}</strong></span>
+          <span><span className="text-muted-foreground">Nội dung bắt đầu: </span><strong>Buổi {p.programStartSessionNumber}</strong></span>
+          <span><span className="text-muted-foreground">Phạm vi lịch lớp: </span><strong>{p.fromSessionIndex}–{p.toSessionIndex}</strong></span>
+          <span><span className="text-muted-foreground">Số buổi đã gán: </span><strong>{p.sessionCount}</strong></span>
+        </div>
+      </div>
+      <div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Đối chiếu nội dung nguồn và buổi lớp</div>
+        <div className="flex flex-col gap-2">
+          {p.mappings.map((mapping) => (
+            <div key={mapping.classSessionId} className="rounded border border-border/60 p-3">
+              <div className="text-xs font-semibold text-blue-700">
+                Nội dung buổi {mapping.programSessionNumber} → Lịch lớp buổi {mapping.classSessionIndex ?? "?"}
+              </div>
+              <div className="mt-1 text-xs">
+                <span className="font-medium">Nguồn chương trình: </span>
+                {mapping.sourceContents.map((content) => content.title).join(" · ") || "Không có nội dung được cấu hình"}
+              </div>
+              <div className="mt-1 break-all text-[11px] text-muted-foreground">
+                ID nội dung nguồn: {mapping.sourceContents.map((content) => content.id).join(", ") || "—"} · ID lịch lớp: {mapping.classSessionId}
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                <span className="font-medium">Nội dung thực tế sau khi gán: </span>
+                {mapping.appliedContents?.map((content) => content.title).join(" · ") || "Không có nội dung buổi"}
+              </div>
+              <div className="mt-1 break-all text-[11px] text-muted-foreground">
+                ID nội dung đã gán: {mapping.appliedContents?.map((content) => content.id).join(", ") || "—"}
+              </div>
+              {(mapping.scoreSheetId || mapping.scoreSheetAssessmentId) && (
+                <div className="mt-1 break-all text-[11px] text-muted-foreground">
+                  Bảng điểm: {mapping.scoreSheetId ?? mapping.scoreSheetAssessmentId}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      {oldState && (
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Thông tin trước khi gán</div>
+          <div className="flex flex-col gap-1">
+            {oldState.sessions.map((session) => (
+              <div key={session.classSessionId} className="rounded border border-border/50 px-3 py-2 text-xs">
+                <span className="font-medium">Lịch lớp buổi {session.classSessionIndex ?? "?"}: </span>
+                {session.contents.map((content) => content.title).join(" · ") || "Không có nội dung"}
+                <span className="ml-2 break-all text-muted-foreground">
+                  {session.programId ? `Chương trình cũ ${session.programId}` : "Chưa gán chương trình"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Popup dialog showing full old + new content for a log entry */
 export function LogDetailDialog({ log, open, onOpenChange }: { log: ActivityLog; open: boolean; onOpenChange: (v: boolean) => void }) {
   const isUpdateCycle = log.action === "Cập nhật chu kỳ";
@@ -2428,6 +2596,7 @@ export function LogDetailDialog({ log, open, onOpenChange }: { log: ActivityLog;
   const isReview = log.action === "Nhận xét học viên";
   const isApplyCriteria = log.action === "Gán tiêu chí";
   const isApplyScoreSheet = log.action === "Gán bảng điểm";
+  const isApplyProgram = log.action === "Gán chương trình";
   const isOnlineLink = log.action === "Gán link online";
   const isChangeCycle = log.action === "Đổi chu kỳ";
   const isEducationConfig = log.action.startsWith("education_config.") || log.action.startsWith("settings.");
@@ -2509,6 +2678,8 @@ export function LogDetailDialog({ log, open, onOpenChange }: { log: ActivityLog;
               <ApplyCriteriaLogDetailView log={log} />
             ) : isApplyScoreSheet ? (
               <ApplyScoreSheetLogDetailView log={log} />
+            ) : isApplyProgram ? (
+              <ApplyProgramLogDetailView log={log} />
             ) : isOnlineLink ? (
               <OnlineLinkLogDetailView log={log} />
             ) : isChangeCycle ? (
@@ -2540,6 +2711,10 @@ export function buildActionSummary(log: ActivityLog): string {
   const className = log.className ?? log.classCode ?? "";
   const classPart = className ? ` Lớp ${className}` : "";
   switch (log.action) {
+    case "Gán chương trình": {
+      const p = tryParseApplyProgramLog(log.newContent);
+      return `Gán chương trình${p ? `: ${p.programName} · buổi nội dung ${p.programStartSessionNumber} → lịch ${p.fromSessionIndex}–${p.toSessionIndex}` : ""}${classPart}`;
+    }
     case "Đổi giáo viên": return `Đổi giáo viên${classPart}`;
     case "Xoá lịch": return `Xoá lịch${classPart}`;
     case "Thêm Nội dung": return `Thêm nội dung${classPart}`;

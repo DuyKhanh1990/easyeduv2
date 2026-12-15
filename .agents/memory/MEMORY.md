@@ -182,3 +182,4 @@
 - [Vietnamese phone imports](vietnam-phone-import-normalization.md) — preserve `0`, convert valid `+84`, and prefix assumed domestic 9-digit numbers without altering other country codes.
 - [SePay provider isolation](sepay-provider-isolation.md) — SePay is an independent payment provider; keep its account connection and webhook flow separate from BIDV.
 - [Homework video STT fallback](homework-video-stt-fallback.md) — use center ai_settings keys in OpenAI→Gemini→Groq order; stop at the first transcript to avoid unnecessary provider charges.
+- [Program content start offset](program-content-start-offset.md) — preserve the target class-session range; map sequentially from a separately selected source program session and record each pair in the class log.
