@@ -178,6 +178,7 @@
 - [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công, chuyển quỹ hai phía đồng bộ và bản in chứng từ đơn sắc.
 - [IELTS Reading import mapping](ielts-reading-import-mapping.md) — require explicit Reading/Listening/Writing/Speaking selection before upload; validate numbered Reading slots.
 - [IELTS Listening import mapping](ielts-listening-import-mapping.md) — detect explicit or unlabelled keys after Q40, including grouped slots and gaps; map by number.
+- [IELTS Writing import](ielts-writing-import.md) — keep Writing task recognition and validation separate from Listening rules while sharing common PDF/image infrastructure.
 - [IELTS PDF visual clone](ielts-pdf-original-layout.md) — keep answer widgets mapped to source questions; when adding a figure, use the figure alone, never a whole-page screenshot.
 - [PDF.js worker in Vite](pdfjs-vite-worker.md) — the Replit Vite preview may fail PDF.js dynamic fake-worker loading; bundle with `?worker` and set `workerPort`.
 - [Vietnamese phone imports](vietnam-phone-import-normalization.md) — preserve `0`, convert valid `+84`, and prefix assumed domestic 9-digit numbers without altering other country codes.
