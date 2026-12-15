@@ -4,7 +4,11 @@ import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
 import { AlertCircle, BookOpen, Eye, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { extractPdfPageImages } from "@/lib/pdf-image-extraction";
+import {
+  choosePdfImageForGroup,
+  extractPdfImagesFromPages,
+  extractPdfPageImages,
+} from "@/lib/pdf-image-extraction";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -749,57 +753,72 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       }
       setAnalysisError(null);
       const detectedParts = Array.isArray(data.parts) ? data.parts as IELTSPart[] : [];
-      setParts(detectedParts);
+      const detectedPageCount = Number(data.pageCount) || 0;
       const sourcePages = [...new Set(detectedParts.flatMap((part) => part.groups
         .filter((group) => group.requiresVisualSupport)
         .map((group) => group.sourcePage)
         .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0)))]
         .slice(0, 6);
-      const extractionResults: Array<{ pageNumber: number; images: File[]; error: string | null }> = [];
-      for (const pageNumber of sourcePages) {
-        try {
-          extractionResults.push({
-            pageNumber,
-            images: await extractPdfPageImages(nextFile, pageNumber, pdfjsLib),
-            error: null,
-          });
-        } catch (error) {
-          extractionResults.push({
-            pageNumber,
-            images: [],
-            error: getErrorMessage(error, "Không thể tách ảnh nhúng trong PDF."),
-          });
-        }
-      }
+      const initialExtractions = sourcePages.length
+        ? await extractPdfImagesFromPages(nextFile, sourcePages, pdfjsLib)
+        : {};
+      const hasVisualGroupWithoutImage = detectedParts.some((part) => part.groups.some((group) =>
+        group.requiresVisualSupport &&
+        (!group.sourcePage || !(initialExtractions[group.sourcePage]?.images.length)),
+      ));
+      const fallbackPages = hasVisualGroupWithoutImage && detectedPageCount > 0
+        ? Array.from({ length: detectedPageCount }, (_, index) => index + 1)
+          .filter((pageNumber) => !sourcePages.includes(pageNumber))
+        : [];
+      const fallbackExtractions = fallbackPages.length
+        ? await extractPdfImagesFromPages(nextFile, fallbackPages, pdfjsLib)
+        : {};
+      const pageExtractions = { ...initialExtractions, ...fallbackExtractions };
       const imagesByPage = Object.fromEntries(
-        extractionResults.map(({ pageNumber, images }) => [pageNumber, images]),
+        Object.entries(pageExtractions).map(([pageNumber, result]) => [Number(pageNumber), result.images]),
       ) as Record<number, File[]>;
       const extractionErrors = Object.fromEntries(
-        extractionResults
-          .filter(({ error }) => error)
-          .map(({ pageNumber, error }) => [pageNumber, error as string]),
+        Object.entries(pageExtractions)
+          .filter(([, result]) => result.error)
+          .map(([pageNumber, result]) => [Number(pageNumber), result.error as string]),
       ) as Record<number, string>;
+      const allImageCandidates = Object.entries(imagesByPage).flatMap(([pageNumber, images]) =>
+        images.map((image) => ({ pageNumber: Number(pageNumber), image })),
+      );
       const autoSelectedImages: Record<string, File> = {};
       const autoSelectedModes: Record<string, VisualSourceMode> = {};
-      detectedParts.forEach((part) => part.groups.forEach((group, groupIndex) => {
-        if (!group.requiresVisualSupport) return;
-        const key = `${part.partNumber}-${groupIndex}`;
-        autoSelectedModes[key] = "pdf_image";
-        const pageImages = group.sourcePage ? imagesByPage[group.sourcePage] ?? [] : [];
-        if (pageImages.length === 1) autoSelectedImages[key] = pageImages[0];
+      const preparedParts = detectedParts.map((part) => ({
+        ...part,
+        groups: part.groups.map((group, groupIndex) => {
+          if (!group.requiresVisualSupport) return group;
+          const key = `${part.partNumber}-${groupIndex}`;
+          autoSelectedModes[key] = "pdf_image";
+          const selectedImage = choosePdfImageForGroup(group.sourcePage, imagesByPage);
+          if (!selectedImage) return group;
+          autoSelectedImages[key] = selectedImage.image;
+          return { ...group, sourcePage: selectedImage.pageNumber };
+        }),
       }));
+      const unresolvedVisualGroups = preparedParts.some((part) => part.groups.some((group, groupIndex) =>
+        group.requiresVisualSupport &&
+        !autoSelectedImages[`${part.partNumber}-${groupIndex}`],
+      ));
       setPdfImagesByPage(imagesByPage);
       setPdfImageExtractionErrors(extractionErrors);
       setGroupImages(autoSelectedImages);
       setVisualSourceModes(autoSelectedModes);
+      setParts(preparedParts);
       const responseWarnings = Array.isArray(data.warnings) ? data.warnings : [];
+      const resolvedMissingPageWarnings = allImageCandidates.length === 1
+        ? responseWarnings.filter((warning: unknown) =>
+          typeof warning !== "string" || !/cần hình minh họa nhưng chưa xác định được số trang/i.test(warning),
+        )
+        : responseWarnings;
       setWarnings([
-        ...responseWarnings,
-        ...extractionResults.flatMap(({ pageNumber, images, error }) => error
-          ? [`Không tách được ảnh nhúng ở trang ${pageNumber}: ${error}. Có thể tải riêng hình trong nhóm.`]
-          : images.length === 0
-            ? [`Trang ${pageNumber} không có ảnh nhúng để tách; nếu hình là vector, hãy tải riêng hình trong nhóm.`]
-            : []),
+        ...resolvedMissingPageWarnings,
+        ...(unresolvedVisualGroups && allImageCandidates.length === 0
+          ? ["Không tìm thấy ảnh nhúng phù hợp trong PDF. Hãy mở nhóm câu hỏi để chọn trang hoặc tải riêng hình."]
+          : []),
       ]);
       setQuestionCount(Number(data.questionCount) || 0);
       setSourceQuestionNumbers(
@@ -813,7 +832,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           ? data.questionNumberingWarnings.filter((warning: unknown): warning is string => typeof warning === "string")
           : [],
       );
-      setPageCount(Number(data.pageCount) || 0);
+      setPageCount(detectedPageCount);
       setProviderUsed(data.provider === "openai" ? "openai" : data.provider === "gemini" ? "gemini" : null);
       setActivePartNumber(data.parts?.[0]?.partNumber ?? 1);
       toast({
@@ -1465,6 +1484,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                           const pageImagePreviewUrls = group.sourcePage
                             ? pdfImagePreviewUrlsByPage[group.sourcePage] ?? []
                             : [];
+                          const pageImageOptions = group.sourcePage && pageImages.length > 0
+                            ? pageImages.map((image, imageIndex) => ({
+                              image,
+                              imageIndex,
+                              pageNumber: group.sourcePage as number,
+                              previewUrl: pageImagePreviewUrls[imageIndex],
+                            }))
+                            : Object.entries(pdfImagesByPage).flatMap(([pageNumber, images]) =>
+                              images.map((image, imageIndex) => ({
+                                image,
+                                imageIndex,
+                                pageNumber: Number(pageNumber),
+                                previewUrl: pdfImagePreviewUrlsByPage[Number(pageNumber)]?.[imageIndex],
+                              })),
+                            );
                           return (
                           <div
                             key={groupIndex}
@@ -1583,11 +1617,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                           {pdfImageExtractionErrors[group.sourcePage ?? -1]}
                                         </p>
                                       )}
-                                      {pageImages.length > 0 ? (
+                                      {pageImageOptions.length > 0 ? (
                                         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                                          {pageImages.map((image, imageIndex) => {
+                                          {pageImageOptions.map(({ image, imageIndex, pageNumber, previewUrl }) => {
                                             const isSelected = groupImage?.name === image.name;
-                                            const previewUrl = pageImagePreviewUrls[imageIndex];
                                             return (
                                               <button
                                                 key={`${image.name}-${imageIndex}`}
@@ -1595,7 +1628,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                                 onClick={() => group.sourcePage && selectExtractedPdfImage(
                                                   currentPart.partNumber,
                                                   groupIndex,
-                                                  group.sourcePage,
+                                                  pageNumber,
                                                   image,
                                                 )}
                                                 disabled={isBusy}
@@ -1609,7 +1642,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                                   {previewUrl ? (
                                                     <img
                                                       src={previewUrl}
-                                                      alt={`Ảnh ${imageIndex + 1} trích từ trang ${group.sourcePage}`}
+                                                      alt={`Ảnh ${imageIndex + 1} trích từ trang ${pageNumber}`}
                                                       className="max-h-full max-w-full object-contain"
                                                     />
                                                   ) : (
@@ -1617,7 +1650,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                                   )}
                                                 </div>
                                                 <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5 text-xs">
-                                                  <span className="truncate">Ảnh {imageIndex + 1}</span>
+                                                  <span className="truncate">Trang {pageNumber} · Ảnh {imageIndex + 1}</span>
                                                   <span className={isSelected ? "font-medium text-primary" : "text-muted-foreground"}>
                                                     {isSelected ? "Đã chọn" : "Chọn ảnh"}
                                                   </span>

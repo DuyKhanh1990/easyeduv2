@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { pdfImageDataToRgba } from "../client/src/lib/pdf-image-extraction";
+import {
+  choosePdfImageForGroup,
+  pdfImageDataToRgba,
+} from "../client/src/lib/pdf-image-extraction";
 
 describe("PDF embedded image pixel conversion", () => {
   it("converts RGB pixels to opaque RGBA", () => {
@@ -37,5 +40,20 @@ describe("PDF embedded image pixel conversion", () => {
       height: 5000,
       data: new Uint8Array(1),
     })).toThrow("Ảnh trong PDF quá lớn hoặc không có dữ liệu điểm ảnh.");
+  });
+
+  it("infers the page when one visual group and one embedded image lack a page number", () => {
+    const mapImage = { name: "map.png" } as File;
+    expect(choosePdfImageForGroup(null, { 3: [mapImage] })).toEqual({
+      pageNumber: 3,
+      image: mapImage,
+    });
+  });
+
+  it("keeps ambiguous image choices for teacher review", () => {
+    const firstImage = { name: "first.png" } as File;
+    const secondImage = { name: "second.png" } as File;
+    expect(choosePdfImageForGroup(null, { 3: [firstImage], 4: [secondImage] })).toBeNull();
+    expect(choosePdfImageForGroup(3, { 3: [firstImage, secondImage] })).toBeNull();
   });
 });
