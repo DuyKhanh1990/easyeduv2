@@ -47,6 +47,7 @@ import {
 } from "../lib/ielts-listening-answer-key";
 import {
   assignIELTSListeningQuestionNumbers,
+  reconcileIELTSListeningQuestionRange,
   reconcileIELTSListeningTextSlots,
   validateIELTSListeningQuestionInventory,
 } from "../lib/ielts-listening-slot-integrity";
@@ -651,17 +652,30 @@ function normalizeIELTSImport(
             ),
           ) ?? null
         : null;
-      const sourceRangeOverrun = matchingListeningClassification &&
-        rawAnswerSlotStart === matchingListeningClassification.start &&
+      const rawGroupSlotCount = rawQuestions.reduce(
+        (total: number, question: AIImportedQuestion) => total + getIELTSAnswerSlotCount(question),
+        0,
+      );
+      const rangeReconciliation = reconcileIELTSListeningQuestionRange(
+        rawAnswerSlotStart !== null && rawAnswerSlotEnd !== null
+          ? { start: rawAnswerSlotStart, end: rawAnswerSlotEnd }
+          : null,
+        matchingListeningClassification
+          ? { start: matchingListeningClassification.start, end: matchingListeningClassification.end }
+          : null,
+        rawGroupSlotCount,
+      );
+      const sourceRangeOverrun = rangeReconciliation.corrected &&
         rawAnswerSlotEnd !== null &&
+        matchingListeningClassification !== null &&
         rawAnswerSlotEnd > matchingListeningClassification.end;
-      const answerSlotStart = sourceRangeOverrun
-        ? matchingListeningClassification!.start
-        : rawAnswerSlotStart;
-      const answerSlotEnd = sourceRangeOverrun
-        ? matchingListeningClassification!.end
-        : rawAnswerSlotEnd;
-      const rangeTitle = sourceRangeOverrun
+      const sourceRangeExpanded = rangeReconciliation.corrected &&
+        rawAnswerSlotEnd !== null &&
+        matchingListeningClassification !== null &&
+        rawAnswerSlotEnd < matchingListeningClassification.end;
+      const answerSlotStart = rangeReconciliation.range?.start ?? rawAnswerSlotStart;
+      const answerSlotEnd = rangeReconciliation.range?.end ?? rawAnswerSlotEnd;
+      const rangeTitle = sourceRangeOverrun || sourceRangeExpanded
         ? `Questions ${answerSlotStart}–${answerSlotEnd}`
         : rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const sourceClassification = sectionType === "reading" &&
@@ -679,6 +693,11 @@ function normalizeIELTSImport(
       if (sourceRangeOverrun) {
         warnings.push(
           `AI gán ${rangeMatch?.[0] ?? "dải câu"} vượt quá phạm vi PDF; đã dùng dải Questions ${answerSlotStart}–${answerSlotEnd} theo PDF.`,
+        );
+      }
+      if (sourceRangeExpanded) {
+        warnings.push(
+          `Tiêu đề nhóm ${rangeMatch?.[0] ?? "câu hỏi"} chưa bao quát các ô đánh số trong PDF; đã dùng dải Questions ${answerSlotStart}–${answerSlotEnd} theo số ô thực tế.`,
         );
       }
       if (

@@ -9,6 +9,31 @@ export type IELTSListeningRawQuestion = {
 
 export type IELTSListeningSlotRange = { start: number; end: number };
 
+export function reconcileIELTSListeningQuestionRange(
+  declaredRange: IELTSListeningSlotRange | null,
+  sourceRange: IELTSListeningSlotRange | null,
+  rawSlotCount: number,
+): { range: IELTSListeningSlotRange | null; corrected: boolean } {
+  if (!declaredRange || !sourceRange || declaredRange.start !== sourceRange.start) {
+    return { range: declaredRange, corrected: false };
+  }
+
+  if (declaredRange.end > sourceRange.end) {
+    return { range: sourceRange, corrected: true };
+  }
+
+  const sourceSlotCount = sourceRange.end - sourceRange.start + 1;
+  if (
+    declaredRange.end < sourceRange.end &&
+    Number.isInteger(rawSlotCount) &&
+    rawSlotCount === sourceSlotCount
+  ) {
+    return { range: sourceRange, corrected: true };
+  }
+
+  return { range: declaredRange, corrected: false };
+}
+
 export type IELTSListeningSlotReconciliation = {
   questions: IELTSListeningRawQuestion[];
   repaired: boolean;

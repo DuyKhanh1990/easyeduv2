@@ -1,11 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
   assignIELTSListeningQuestionNumbers,
+  reconcileIELTSListeningQuestionRange,
   reconcileIELTSListeningTextSlots,
   validateIELTSListeningQuestionInventory,
 } from "../server/lib/ielts-listening-slot-integrity";
 
 describe("IELTS Listening slot integrity", () => {
+  it("uses the classified form range when the AI heading is short but all source slots are present", () => {
+    expect(reconcileIELTSListeningQuestionRange(
+      { start: 1, end: 2 },
+      { start: 1, end: 10 },
+      10,
+    )).toEqual({
+      range: { start: 1, end: 10 },
+      corrected: true,
+    });
+    expect(reconcileIELTSListeningQuestionRange(
+      { start: 1, end: 2 },
+      { start: 1, end: 10 },
+      2,
+    )).toEqual({
+      range: { start: 1, end: 2 },
+      corrected: false,
+    });
+  });
+
   it("removes a clearly numbered trailing extra slot from a table group", () => {
     const result = reconcileIELTSListeningTextSlots([{
       type: "fill_blank",

@@ -19,6 +19,8 @@ const SECTION_NUMBER = new Map([
   ["4", 4], ["four", 4],
 ]);
 
+const NUMBERED_TEXT_ENTRY_SLOT = /\(\s*(\d{1,2})\s*\)\s*(?:\.{3,}|…{2,}|_{3,})/g;
+
 function findDeclaredChoiceCount(text: string): number | null {
   const range = text.match(/\b([A-H])\s*[-–—]\s*([A-H])\b/i);
   if (range) {
@@ -155,7 +157,7 @@ export function classifyIELTSListeningQuestionRanges(sourceText: string): IELTSL
 
     matches.forEach((match, index) => {
       if (match.index === undefined) return;
-      const range = parseQuestionRange(match);
+      let range = parseQuestionRange(match);
       if (range.start < 1 || range.end < range.start || range.end > 100) return;
       const rangeKey = `${range.start}-${range.end}`;
       if (seenRanges.has(rangeKey)) return;
@@ -164,6 +166,18 @@ export function classifyIELTSListeningQuestionRanges(sourceText: string): IELTSL
       const instructionEnd = nextMatch?.index ?? Math.min(sectionText.length, match.index + 4_000);
       const instructionText = sectionText.slice(match.index + match[0].length, instructionEnd);
       const classified = classifyInstruction(instructionText);
+      if (classified.answerFormat.responseType === "text_entry") {
+        const numberedSlots = [...instructionText.matchAll(NUMBERED_TEXT_ENTRY_SLOT)]
+          .map((slot) => Number(slot[1]));
+        const expectedCount = range.end - range.start + 1;
+        const isCompleteSequentialForm = numberedSlots.length > expectedCount &&
+          numberedSlots[0] === range.start &&
+          numberedSlots.every((number, slotIndex) => number === range.start + slotIndex) &&
+          numberedSlots.at(-1)! > range.end;
+        if (isCompleteSequentialForm) {
+          range = { start: range.start, end: numberedSlots.at(-1)! };
+        }
+      }
       classifications.push({
         partNumber,
         ...range,

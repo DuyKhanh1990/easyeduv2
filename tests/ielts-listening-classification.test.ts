@@ -34,6 +34,33 @@ Section 1
 `;
 
 describe("IELTS Listening question classification", () => {
+  it("extends a short printed heading when the numbered form proves the full text-entry range", () => {
+    const underReportedForm = `
+Part 1: Questions 1 and 2
+Complete the notes below. Write NO MORE THAN THREE WORDS.
+Address: (1) ………………… Telephone: (2) …………………
+Vehicle location: (3) ………………… Type: (4) …………………
+Make: (5) ………………… Model: (6) …………………
+Color: (7) ………………… Length of time: (8) …………………
+Land belongs to: (9) ………………… Other notes: (10) …………………
+Part 2: Questions 11-17
+Complete the sentences below.
+`;
+
+    const classifications = classifyIELTSListeningQuestionRanges(underReportedForm);
+
+    expect(classifications[0]).toMatchObject({
+      partNumber: 1,
+      start: 1,
+      end: 10,
+      answerFormat: { responseType: "text_entry" },
+    });
+    expect(getIELTSListeningQuestionInventory(underReportedForm)).toEqual([
+      ...Array.from({ length: 10 }, (_, index) => index + 1),
+      ...Array.from({ length: 7 }, (_, index) => index + 11),
+    ]);
+  });
+
   it("classifies the three answer mechanics from Listening instructions", () => {
     const classifications = classifyIELTSListeningQuestionRanges(listeningPaper);
 
