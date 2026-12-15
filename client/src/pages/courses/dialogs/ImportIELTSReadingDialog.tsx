@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
-import { AlertCircle, BookOpen, Eye, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
+import { AlertCircle, BookOpen, Crop, Eye, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -41,6 +41,7 @@ import {
   type IELTSAnswerChoice,
 } from "./IELTSAnswerKeyControls";
 import { IELTSListeningFullPreview } from "./IELTSListeningFullPreview";
+import { PdfPageCropDialog } from "./PdfPageCropDialog";
 import { IELTSQuestionContent, type IELTSContentMarker } from "@/pages/courses/IELTSQuestionContent";
 
 if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
@@ -262,6 +263,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [pdfImagePreviewUrlsByPage, setPdfImagePreviewUrlsByPage] = useState<Record<number, string[]>>({});
   const [pdfImageExtractionErrors, setPdfImageExtractionErrors] = useState<Record<number, string>>({});
   const [extractingPdfPageNumber, setExtractingPdfPageNumber] = useState<number | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ partNumber: number; groupIndex: number; pageNumber: number } | null>(null);
   const [visualSourceModes, setVisualSourceModes] = useState<Record<string, VisualSourceMode>>({});
   const [partAudioFiles, setPartAudioFiles] = useState<Record<number, File>>({});
   const [parts, setParts] = useState<IELTSPart[]>([]);
@@ -523,7 +525,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       if (images.length === 0) {
         setPdfImageExtractionErrors((current) => ({
           ...current,
-          [pageNumber]: "Không tìm thấy ảnh nhúng trên trang này. Nếu hình được vẽ dạng vector, hãy tải ảnh riêng.",
+          [pageNumber]: "Không tách được ảnh nhúng từ trang này. Hãy dùng “Chọn vùng hình” để cắt riêng hình minh họa.",
         }));
         return;
       }
@@ -551,6 +553,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }
   }
 
+  function handleCroppedPdfImage(image: File) {
+    if (!cropTarget) return;
+    const { partNumber, groupIndex, pageNumber } = cropTarget;
+    setPdfImagesByPage((current) => ({
+      ...current,
+      [pageNumber]: [...(current[pageNumber] ?? []).filter((existing) => existing.name !== image.name), image],
+    }));
+    selectExtractedPdfImage(partNumber, groupIndex, pageNumber, image);
+    setCropTarget(null);
+    toast({
+      title: "Đã lấy vùng hình từ PDF.",
+      description: "Chỉ phần bạn khoanh được đưa vào nhóm câu hỏi.",
+    });
+  }
+
   const sectionTypeLabel = (type: IELTSSectionType) => ({
     reading: "Reading",
     listening: "Listening",
@@ -568,6 +585,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setPdfImagesByPage({});
     setPdfImageExtractionErrors({});
     setExtractingPdfPageNumber(null);
+    setCropTarget(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
     setParts([]);
@@ -624,6 +642,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setPdfImagesByPage({});
     setPdfImageExtractionErrors({});
     setExtractingPdfPageNumber(null);
+    setCropTarget(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
     setParts([]);
@@ -1608,8 +1627,23 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                             : <ImagePlus className="mr-1.5 h-3.5 w-3.5" />}
                                           Tách ảnh trên trang
                                         </Button>
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-8"
+                                          onClick={() => file && group.sourcePage && setCropTarget({
+                                            partNumber: currentPart.partNumber,
+                                            groupIndex,
+                                            pageNumber: group.sourcePage,
+                                          })}
+                                          disabled={!file || !group.sourcePage || isBusy || extractingPdfPageNumber !== null}
+                                        >
+                                          <Crop className="mr-1.5 h-3.5 w-3.5" />
+                                          Chọn vùng hình
+                                        </Button>
                                         <span className="text-xs text-muted-foreground">
-                                          Chỉ ảnh minh họa được lưu, không lấy cả trang.
+                                          Chỉ ảnh minh họa được lưu; nếu tách tự động không được, hãy khoanh vùng hình.
                                         </span>
                                       </div>
                                       {pdfImageExtractionErrors[group.sourcePage ?? -1] && (
@@ -1625,7 +1659,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                               <button
                                                 key={`${image.name}-${imageIndex}`}
                                                 type="button"
-                                                onClick={() => group.sourcePage && selectExtractedPdfImage(
+                                                onClick={() => selectExtractedPdfImage(
                                                   currentPart.partNumber,
                                                   groupIndex,
                                                   pageNumber,
@@ -1661,7 +1695,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                         </div>
                                       ) : (
                                         <p className="text-xs text-muted-foreground">
-                                          Chọn trang rồi nhấn “Tách ảnh trên trang”. Nếu PDF không có ảnh nhúng, hãy tải riêng hình.
+                                          Chọn trang rồi thử tách ảnh; nếu không được, nhấn “Chọn vùng hình” để khoanh riêng phần cần lấy.
                                         </p>
                                       )}
                                     </div>
@@ -2169,6 +2203,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    <PdfPageCropDialog
+      open={!!cropTarget}
+      file={file}
+      pageNumber={cropTarget?.pageNumber ?? 1}
+      pdfjs={pdfjsLib}
+      onCancel={() => setCropTarget(null)}
+      onConfirm={handleCroppedPdfImage}
+    />
     </>
   );
 }

@@ -2,9 +2,11 @@ type PdfImageData = {
   width: number;
   height: number;
   data?: Uint8Array | Uint8ClampedArray;
+  kind?: number;
+  bitmap?: CanvasImageSource;
 };
 
-type PdfJsImageApi = {
+export type PdfJsImageApi = {
   getDocument: (options: { data: Uint8Array }) => { promise: Promise<any> };
   OPS: {
     paintImageXObject: number;
@@ -53,20 +55,43 @@ export function pdfImageDataToRgba(image: PdfImageData): Uint8ClampedArray {
     return rgba;
   }
 
+  if (image.kind === 1 && data.length === Math.ceil(pixelCount / 8)) {
+    for (let source = 0, target = 0; source < pixelCount; source += 1, target += 4) {
+      const bit = (data[source >> 3] >> (7 - (source & 7))) & 1;
+      const gray = bit ? 255 : 0;
+      rgba[target] = gray;
+      rgba[target + 1] = gray;
+      rgba[target + 2] = gray;
+      rgba[target + 3] = 255;
+    }
+    return rgba;
+  }
+
   throw new Error("Định dạng ảnh nhúng trong PDF chưa được hỗ trợ.");
 }
 
-async function imageObjectToFile(image: PdfImageData, pageNumber: number, index: number): Promise<File> {
-  const pixels = pdfImageDataToRgba(image);
+async function imageObjectToFile(rawImage: PdfImageData, pageNumber: number, index: number): Promise<File> {
+  const source = rawImage.bitmap ?? rawImage;
+  const width = rawImage.width || (source as { width?: number }).width || 0;
+  const height = rawImage.height || (source as { height?: number }).height || 0;
+  if (!width || !height || width * height > MAX_IMAGE_PIXELS) {
+    throw new Error("Ảnh nhúng có kích thước không hợp lệ hoặc quá lớn.");
+  }
+
   const canvas = document.createElement("canvas");
-  canvas.width = image.width;
-  canvas.height = image.height;
+  canvas.width = width;
+  canvas.height = height;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Không thể tạo ảnh từ dữ liệu PDF.");
 
-  const imageData = context.createImageData(image.width, image.height);
-  imageData.data.set(pixels);
-  context.putImageData(imageData, 0, 0);
+  if (rawImage.data) {
+    const pixels = pdfImageDataToRgba(rawImage);
+    const imageData = context.createImageData(width, height);
+    imageData.data.set(pixels);
+    context.putImageData(imageData, 0, 0);
+  } else {
+    context.drawImage(source as CanvasImageSource, 0, 0, width, height);
+  }
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (result) => result ? resolve(result) : reject(new Error("Không thể mã hóa ảnh từ PDF.")),
@@ -79,6 +104,21 @@ async function imageObjectToFile(image: PdfImageData, pageNumber: number, index:
   return new File([blob], `ielts-pdf-page-${pageNumber}-image-${index + 1}.png`, {
     type: "image/png",
   });
+}
+
+function getPdfObject(objects: any, objectId: string): Promise<PdfImageData | undefined> {
+  try {
+    return Promise.resolve(objects.get(objectId));
+  } catch {
+    return new Promise((resolve, reject) => {
+      try {
+        const immediate = objects.get(objectId, (resolved: PdfImageData) => resolve(resolved));
+        if (immediate !== undefined) resolve(immediate);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
 }
 
 async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJsImageApi): Promise<File[]> {
@@ -116,25 +156,113 @@ async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJs
 
   const imageObjects = new Map<string, PdfImageData>();
   inlineImages.forEach((image, index) => imageObjects.set(`inline-${index}`, image));
+  let objectReadError: string | null = null;
   for (const imageId of imageIds) {
     try {
-      const image = page.objs.get(imageId) as PdfImageData | undefined;
+      const image = await getPdfObject(page.objs, imageId);
       if (image) imageObjects.set(imageId, image);
-    } catch {
-      // Skip image objects PDF.js could not decode; other images may still be usable.
+    } catch (error) {
+      objectReadError ??= error instanceof Error ? error.message : "PDF.js không đọc được object ảnh.";
     }
   }
 
+  if (imageIds.size > 0 && imageObjects.size === 0) {
+    throw new Error(objectReadError || "PDF có ảnh nhúng nhưng trình đọc không giải mã được object ảnh.");
+  }
+
   const files: File[] = [];
+  const conversionErrors: string[] = [];
   for (const image of imageObjects.values()) {
     if (files.length >= MAX_IMAGES_PER_PAGE) break;
     try {
       files.push(await imageObjectToFile(image, pageNumber, files.length));
-    } catch {
-      // Unsupported masks and oversized objects should not prevent other images from importing.
+    } catch (error) {
+      conversionErrors.push(error instanceof Error ? error.message : "Không thể chuyển ảnh nhúng.");
     }
   }
+  if (imageObjects.size > 0 && files.length === 0) {
+    throw new Error(conversionErrors[0] ?? "PDF.js không giải mã được ảnh nhúng trên trang này.");
+  }
   return files;
+}
+
+export type NormalizedPdfCrop = { x: number; y: number; width: number; height: number };
+export type PdfCropPixelBounds = { x: number; y: number; width: number; height: number };
+
+export function getPdfCropPixelBounds(
+  canvasWidth: number,
+  canvasHeight: number,
+  crop: NormalizedPdfCrop,
+): PdfCropPixelBounds {
+  const left = Math.max(0, Math.min(1, Math.min(crop.x, crop.x + crop.width)));
+  const top = Math.max(0, Math.min(1, Math.min(crop.y, crop.y + crop.height)));
+  const right = Math.max(0, Math.min(1, Math.max(crop.x, crop.x + crop.width)));
+  const bottom = Math.max(0, Math.min(1, Math.max(crop.y, crop.y + crop.height)));
+  const x = Math.round(left * canvasWidth);
+  const y = Math.round(top * canvasHeight);
+  const width = Math.round(right * canvasWidth) - x;
+  const height = Math.round(bottom * canvasHeight) - y;
+  if (width < 4 || height < 4) throw new Error("Kéo chọn vùng hình lớn hơn rồi thử lại.");
+  return { x, y, width, height };
+}
+
+export async function renderPdfPageToCanvas(
+  file: File,
+  pageNumber: number,
+  pdfjs: PdfJsImageApi,
+  canvas: HTMLCanvasElement,
+  scale = 2,
+): Promise<void> {
+  const documentProxy = await pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+  }).promise;
+  try {
+    if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > documentProxy.numPages) {
+      throw new Error(`Số trang PDF không hợp lệ. Tài liệu có ${documentProxy.numPages} trang.`);
+    }
+    const page = await documentProxy.getPage(pageNumber);
+    const viewport = page.getViewport({ scale });
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Không thể hiển thị trang PDF để chọn vùng hình.");
+    await page.render({ canvasContext: context, viewport }).promise;
+  } finally {
+    await documentProxy.destroy();
+  }
+}
+
+export async function cropCanvasRegionToFile(
+  sourceCanvas: HTMLCanvasElement,
+  crop: NormalizedPdfCrop,
+  pageNumber: number,
+): Promise<File> {
+  const bounds = getPdfCropPixelBounds(sourceCanvas.width, sourceCanvas.height, crop);
+  const canvas = document.createElement("canvas");
+  canvas.width = bounds.width;
+  canvas.height = bounds.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Không thể tạo ảnh đã cắt.");
+  context.drawImage(
+    sourceCanvas,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    0,
+    0,
+    bounds.width,
+    bounds.height,
+  );
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => result ? resolve(result) : reject(new Error("Không thể lưu vùng hình đã cắt.")),
+      "image/png",
+    );
+  });
+  canvas.width = 0;
+  canvas.height = 0;
+  return new File([blob], `ielts-pdf-page-${pageNumber}-crop.png`, { type: "image/png" });
 }
 
 export type PdfPageImageExtractionResult = {

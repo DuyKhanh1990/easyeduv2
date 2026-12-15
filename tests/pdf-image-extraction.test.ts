@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   choosePdfImageForGroup,
+  getPdfCropPixelBounds,
   pdfImageDataToRgba,
 } from "../client/src/lib/pdf-image-extraction";
 
@@ -29,6 +30,15 @@ describe("PDF embedded image pixel conversion", () => {
     }))).toEqual([0, 0, 0, 255, 128, 128, 128, 255]);
   });
 
+  it("expands packed one-bit grayscale pixels", () => {
+    expect(Array.from(pdfImageDataToRgba({
+      width: 2,
+      height: 1,
+      kind: 1,
+      data: new Uint8Array([0b10000000]),
+    }))).toEqual([255, 255, 255, 255, 0, 0, 0, 255]);
+  });
+
   it("rejects unsupported and oversized image data", () => {
     expect(() => pdfImageDataToRgba({
       width: 1,
@@ -55,5 +65,20 @@ describe("PDF embedded image pixel conversion", () => {
     const secondImage = { name: "second.png" } as File;
     expect(choosePdfImageForGroup(null, { 3: [firstImage], 4: [secondImage] })).toBeNull();
     expect(choosePdfImageForGroup(3, { 3: [firstImage, secondImage] })).toBeNull();
+  });
+
+  it("maps a normalized crop selection to bounded canvas pixels", () => {
+    expect(getPdfCropPixelBounds(1000, 2000, {
+      x: 0.1,
+      y: 0.2,
+      width: 0.3,
+      height: 0.25,
+    })).toEqual({ x: 100, y: 400, width: 300, height: 500 });
+    expect(getPdfCropPixelBounds(1000, 2000, {
+      x: 0.9,
+      y: 0.9,
+      width: 0.3,
+      height: 0.3,
+    })).toEqual({ x: 900, y: 1800, width: 100, height: 200 });
   });
 });
