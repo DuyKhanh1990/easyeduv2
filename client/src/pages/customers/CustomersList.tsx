@@ -177,7 +177,7 @@ export function CustomersList() {
     salesIds: filters.saleIds.length > 0 ? filters.saleIds : undefined,
     managerIds: filters.managerIds.length > 0 ? filters.managerIds : undefined,
     teacherIds: filters.teacherIds.length > 0 ? filters.teacherIds : undefined,
-    classIds: viewMode === "relationship" && filters.classIds.length > 0 ? filters.classIds : undefined,
+    classIds: filters.classIds.length > 0 ? filters.classIds : undefined,
     schoolIds: filters.schoolIds.length > 0 ? filters.schoolIds : undefined,
     birthYear: filters.birthYear || undefined,
     classTabId: viewMode === "class" && activeClassTab !== "all" && activeClassTab !== "unassigned" ? activeClassTab : undefined,
@@ -742,7 +742,7 @@ export function CustomersList() {
       salesIds: filters.saleIds.length ? filters.saleIds : undefined,
       managerIds: filters.managerIds.length ? filters.managerIds : undefined,
       teacherIds: filters.teacherIds.length ? filters.teacherIds : undefined,
-      classIds: viewMode === "relationship" && filters.classIds.length ? filters.classIds : undefined,
+      classIds: filters.classIds.length ? filters.classIds : undefined,
       schoolIds: filters.schoolIds.length ? filters.schoolIds : undefined,
       birthYear: filters.birthYear || undefined,
       classTabId: viewMode === "class" && activeClassTab !== "all" && activeClassTab !== "unassigned"
@@ -940,7 +940,7 @@ export function CustomersList() {
     filters.saleIds.length > 0 ||
     filters.managerIds.length > 0 ||
     filters.teacherIds.length > 0 ||
-    (viewMode === "relationship" && filters.classIds.length > 0) ||
+    filters.classIds.length > 0 ||
     filters.schoolIds.length > 0 ||
     filters.birthYear !== "" ||
     !!filters.dateRange.from ||
@@ -1677,18 +1677,16 @@ export function CustomersList() {
                         onRemove={(val) => setFilters((f) => ({ ...f, teacherIds: f.teacherIds.filter((id) => id !== val) }))}
                       />
                     </div>
-                    {viewMode === "relationship" && (
-                      <div className="space-y-1.5">
-                        <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">{t("customers.filterClass")}</Label>
-                        <SearchableMultiSelect
-                          placeholder={t("customers.selectClass")}
-                          options={classes}
-                          selected={filters.classIds}
-                          onSelect={(val) => setFilters((f) => ({ ...f, classIds: [...f.classIds, val] }))}
-                          onRemove={(val) => setFilters((f) => ({ ...f, classIds: f.classIds.filter((id) => id !== val) }))}
-                        />
-                      </div>
-                    )}
+                    <div className="space-y-1.5">
+                      <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">{t("customers.filterClass")}</Label>
+                      <SearchableMultiSelect
+                        placeholder={t("customers.selectClass")}
+                        options={classes}
+                        selected={filters.classIds}
+                        onSelect={(val) => setFilters((f) => ({ ...f, classIds: [...f.classIds, val] }))}
+                        onRemove={(val) => setFilters((f) => ({ ...f, classIds: f.classIds.filter((id) => id !== val) }))}
+                      />
+                    </div>
                     <div className="space-y-1.5">
                       <Label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">{t("customers.filterSchool")}</Label>
                       <SearchableMultiSelect
