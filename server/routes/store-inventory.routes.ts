@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
+import { reconcileCostGroupAvailability } from "../utils/store-cost-group-availability";
 
 async function ensureInventoryExtTables() {
   // Reservations table (giữ chỗ)
@@ -237,15 +238,18 @@ export async function registerStoreInventoryRoutes(app: Express) {
 
   app.get("/api/store/inventory/cost-groups", async (req, res) => {
     if (!req.user) return res.status(401).json({ message: "Unauthorized" });
-    const { warehouseId, q, receiptId } = req.query as {
+    const { warehouseId, q, receiptId, sessionId } = req.query as {
       warehouseId?: string;
       q?: string;
       receiptId?: string;
+      sessionId?: string;
     };
     if (!warehouseId) return res.status(400).json({ message: "Vui lòng chọn kho" });
     const cfg = await getReservationConfig();
     const draftCutoff = new Date(Date.now() - cfg.draftMinutes * 60 * 1000).toISOString();
     const search = q?.trim() ? `%${q.trim()}%` : null;
+    const activeSessionId = sessionId?.trim() || "__none__";
+    const activeReceiptId = receiptId?.trim() || null;
     try {
       const rows = await db.execute(sql`
         WITH cost_movements AS (
@@ -304,7 +308,7 @@ export async function registerStoreInventoryRoutes(app: Express) {
               OR (
                 ir.status = 'draft'
                 AND ir.updated_at > ${draftCutoff}
-                AND (${receiptId ?? null}::uuid IS NULL OR ir.id <> ${receiptId ?? null}::uuid)
+                AND (${activeReceiptId}::uuid IS NULL OR ir.id <> ${activeReceiptId}::uuid)
               )
             )
           GROUP BY ii.product_id, ir.warehouse_id, ii.cost_price
@@ -314,31 +318,97 @@ export async function registerStoreInventoryRoutes(app: Express) {
           FROM cost_movements
           GROUP BY product_id, warehouse_id, cost_price
           HAVING SUM(quantity_delta) > 0
+        ),
+        group_totals AS (
+          SELECT product_id, warehouse_id, SUM(stock)::int AS grouped_stock
+          FROM cost_groups
+          GROUP BY product_id, warehouse_id
+        ),
+        inventory_totals AS (
+          SELECT product_id, warehouse_id, COALESCE(SUM(quantity_delta), 0)::int AS actual_stock
+          FROM store_stock_transactions
+          WHERE warehouse_id = ${warehouseId}::uuid
+          GROUP BY product_id, warehouse_id
+        ),
+        active_reservations AS (
+          SELECT r.product_id, r.warehouse_id, r.quantity
+          FROM store_inventory_reservations r
+          WHERE r.warehouse_id = ${warehouseId}::uuid
+            AND r.expires_at > NOW()
+            AND r.session_id <> ${activeSessionId}
+
+          UNION ALL
+
+          SELECT ii.product_id, ir.warehouse_id, ii.quantity
+          FROM store_issue_receipt_items ii
+          JOIN store_issue_receipts ir ON ir.id = ii.receipt_id
+          WHERE ir.warehouse_id = ${warehouseId}::uuid
+            AND ir.status = 'draft'
+            AND ir.updated_at > ${draftCutoff}
+            AND (${activeReceiptId}::uuid IS NULL OR ir.id <> ${activeReceiptId}::uuid)
+        ),
+        reservation_totals AS (
+          SELECT product_id, warehouse_id, COALESCE(SUM(quantity), 0)::int AS reserved_qty
+          FROM active_reservations
+          GROUP BY product_id, warehouse_id
+        ),
+        available_stock AS (
+          SELECT
+            it.product_id,
+            it.warehouse_id,
+            GREATEST(
+              0,
+              GREATEST(it.actual_stock, 0) - COALESCE(rt.reserved_qty, 0)
+            )::int AS available_stock
+          FROM inventory_totals it
+          LEFT JOIN reservation_totals rt
+            ON rt.product_id = it.product_id AND rt.warehouse_id = it.warehouse_id
+        ),
+        candidate_products AS (
+          SELECT
+            sp.id,
+            sp.code,
+            sp.name,
+            sp.sale_price,
+            sp.star_price,
+            sp.unit_id,
+            pa.product_id,
+            pa.warehouse_id,
+            pa.available_stock,
+            COALESCE(gt.grouped_stock, 0)::int AS grouped_stock
+          FROM available_stock pa
+          JOIN store_products sp ON sp.id = pa.product_id
+          LEFT JOIN group_totals gt
+            ON gt.product_id = pa.product_id AND gt.warehouse_id = pa.warehouse_id
+          WHERE (${search}::text IS NULL OR sp.name ILIKE ${search} OR sp.code ILIKE ${search})
+            AND sp.status = 'active'
+            AND pa.available_stock > 0
+          ORDER BY sp.name, sp.id
+          LIMIT 200
         )
         SELECT
-          sp.id,
-          sp.id AS "productId",
-          sp.id AS product_id,
-          sp.code,
-          sp.name,
+          cp.id,
+          cp.id AS "productId",
+          cp.id AS product_id,
+          cp.code,
+          cp.name,
           cg.cost_price,
           COALESCE(sp.cost_price, 0) AS product_cost_price,
           COALESCE(sp.cost_price, 0) AS "productCostPrice",
-          sp.sale_price,
-          sp.star_price,
-          sp.unit_id,
+          cp.sale_price,
+          cp.star_price,
+          cp.unit_id,
           u.name AS unit_name,
-          cg.stock,
-          cg.stock AS "actualStock"
-        FROM cost_groups cg
-        JOIN store_products sp ON sp.id = cg.product_id
-        LEFT JOIN store_units u ON u.id = sp.unit_id
-        WHERE (${search}::text IS NULL OR sp.name ILIKE ${search} OR sp.code ILIKE ${search})
-          AND sp.status = 'active'
-        ORDER BY sp.name, cg.cost_price
-        LIMIT 200
+          COALESCE(cg.stock, 0)::int AS "groupStock",
+          cp.available_stock AS "availableStock"
+        FROM candidate_products cp
+        LEFT JOIN cost_groups cg
+          ON cg.product_id = cp.product_id AND cg.warehouse_id = cp.warehouse_id
+        JOIN store_products sp ON sp.id = cp.id
+        LEFT JOIN store_units u ON u.id = cp.unit_id
+        ORDER BY cp.name, cg.cost_price NULLS LAST
       `);
-      return res.json(rows.rows);
+      return res.json(reconcileCostGroupAvailability(rows.rows as any));
     } catch (err) {
       console.error("[Store] cost group search error:", err);
       return res.status(500).json({ message: "Lỗi tải nhóm giá nhập" });

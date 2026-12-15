@@ -467,6 +467,7 @@ type InventorySearchResult = {
   unit_id: string | null;
   unit_name: string | null;
   stock: number;
+  isUnallocated?: boolean;
 };
 
 type PersonResult = {
@@ -1153,7 +1154,11 @@ export function StoreIssueReceiptDialog({ initialData, onClose, onSave, isSaving
                                 <p className="text-xs font-mono text-primary">{p.code}</p>
                                 <p className="text-xs font-medium text-foreground truncate">{p.name}</p>
                                 <p className="text-[10px] text-muted-foreground">
-                                  Giá nhập: {p.cost_price == null ? "Chưa xác định" : `${parseFloat(p.cost_price).toLocaleString("vi-VN")} đ`}
+                                  Giá nhập: {p.isUnallocated
+                                    ? "Chưa đối soát"
+                                    : p.cost_price == null
+                                      ? "Chưa xác định"
+                                      : `${parseFloat(p.cost_price).toLocaleString("vi-VN")} đ`}
                                 </p>
                               </div>
                               <div className="text-right shrink-0">
