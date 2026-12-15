@@ -4,6 +4,7 @@ import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
 import { AlertCircle, BookOpen, Eye, FileText, ImagePlus, Loader2, Sparkles, Upload, X } from "lucide-react";
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { extractPdfPageImages } from "@/lib/pdf-image-extraction";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -45,8 +46,7 @@ if (typeof window !== "undefined" && !pdfjsLib.GlobalWorkerOptions.workerPort) {
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024;
 type IELTSSectionType = IELTSImportSkill;
-type VisualSourceMode = "pdf_page" | "upload_image";
-type RenderedPdfPage = { file: File; previewUrl: string };
+type VisualSourceMode = "pdf_image" | "upload_image";
 
 type IELTSQuestion = {
   type: string;
@@ -228,30 +228,6 @@ function getGroupFirstQuestionNumber(part: IELTSPart, groupIndex: number): numbe
   }, partStartNumber);
 }
 
-async function renderPdfPage(file: File, pageNumber: number): Promise<File> {
-  const pdfDocument = await pdfjsLib.getDocument({
-    data: new Uint8Array(await file.arrayBuffer()),
-  }).promise;
-  try {
-    const page = await pdfDocument.getPage(pageNumber);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const scale = Math.min(1.5, 1500 / baseViewport.width);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Không thể dựng ảnh trang PDF.");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Không thể tạo ảnh trang PDF.")), "image/jpeg", 0.86);
-    });
-    return new File([blob], `ielts-source-page-${pageNumber}.jpg`, { type: "image/jpeg" });
-  } finally {
-    await pdfDocument.destroy();
-  }
-}
-
 async function uploadAttachment(file: File): Promise<string> {
   const formData = new FormData();
   formData.append("files", file);
@@ -278,14 +254,12 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const [file, setFile] = useState<File | null>(null);
   const [groupImages, setGroupImages] = useState<Record<string, File>>({});
   const [groupImagePreviewUrls, setGroupImagePreviewUrls] = useState<Record<string, string>>({});
+  const [pdfImagesByPage, setPdfImagesByPage] = useState<Record<number, File[]>>({});
+  const [pdfImagePreviewUrlsByPage, setPdfImagePreviewUrlsByPage] = useState<Record<number, string[]>>({});
+  const [pdfImageExtractionErrors, setPdfImageExtractionErrors] = useState<Record<number, string>>({});
+  const [extractingPdfPageNumber, setExtractingPdfPageNumber] = useState<number | null>(null);
   const [visualSourceModes, setVisualSourceModes] = useState<Record<string, VisualSourceMode>>({});
   const [partAudioFiles, setPartAudioFiles] = useState<Record<number, File>>({});
-  const [renderedPdfPages, setRenderedPdfPages] = useState<Record<number, RenderedPdfPage>>({});
-  const [pagePreviewErrors, setPagePreviewErrors] = useState<Record<number, string>>({});
-  const [previewingPageNumber, setPreviewingPageNumber] = useState<number | null>(null);
-  const renderedPdfPagesRef = useRef(new Map<number, RenderedPdfPage>());
-  const pendingPdfPageRendersRef = useRef(new Map<number, Promise<RenderedPdfPage>>());
-  const pdfPreviewGenerationRef = useRef(0);
   const [parts, setParts] = useState<IELTSPart[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [pageCount, setPageCount] = useState(0);
@@ -321,21 +295,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       ?? (groupImages[currentPartWritingSourceGroupKey]
         ? "upload_image"
         : currentPartWritingSourceGroup.sourcePage
-          ? "pdf_page"
+          ? "pdf_image"
           : undefined)
     : undefined;
-  const currentPartWritingSourcePage = currentPartWritingSourceMode === "pdf_page"
+  const currentPartWritingSourcePage = currentPartWritingSourceMode === "pdf_image"
     ? currentPartWritingSourceGroup?.sourcePage ?? null
     : null;
-  const currentPartWritingSourcePreviewUrl = currentPartWritingSourceMode === "upload_image" && currentPartWritingSourceGroupKey
+  const currentPartWritingSourcePreviewUrl = (currentPartWritingSourceMode === "upload_image" ||
+    currentPartWritingSourceMode === "pdf_image") && currentPartWritingSourceGroupKey
     ? groupImagePreviewUrls[currentPartWritingSourceGroupKey]
-    : currentPartWritingSourcePage
-      ? renderedPdfPages[currentPartWritingSourcePage]?.previewUrl
-      : undefined;
-  const currentPartWritingSourceError = currentPartWritingSourcePage
-    ? pagePreviewErrors[currentPartWritingSourcePage]
     : undefined;
-  const currentPartWritingSourceImageName = currentPartWritingSourceMode === "upload_image" && currentPartWritingSourceGroupKey
+  const currentPartWritingSourceError = currentPartWritingSourcePage
+    ? pdfImageExtractionErrors[currentPartWritingSourcePage]
+    : undefined;
+  const currentPartWritingSourceImageName = (currentPartWritingSourceMode === "upload_image" ||
+    currentPartWritingSourceMode === "pdf_image") && currentPartWritingSourceGroupKey
     ? groupImages[currentPartWritingSourceGroupKey]?.name
     : undefined;
   const slotValidationWarnings = useMemo(
@@ -487,7 +461,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   function getGroupVisualSourceMode(partNumber: number, groupIndex: number, group: IELTSQuestionGroup): VisualSourceMode | null {
     const key = getGroupImageKey(partNumber, groupIndex);
     return visualSourceModes[key]
-      ?? (groupImages[key] ? "upload_image" : group.sourcePage ? "pdf_page" : null);
+      ?? (groupImages[key] ? "upload_image" : group.sourcePage ? "pdf_image" : null);
   }
 
   function getFullPreviewGroupImages(): Record<string, string> {
@@ -495,11 +469,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     parts.forEach((part) => part.groups.forEach((group, groupIndex) => {
       const key = getGroupImageKey(part.partNumber, groupIndex);
       const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
-      const imageUrl = mode === "upload_image"
+      const imageUrl = (mode === "upload_image" || mode === "pdf_image")
         ? groupImagePreviewUrls[key]
-        : mode === "pdf_page" && group.sourcePage
-          ? renderedPdfPages[group.sourcePage]?.previewUrl
-          : undefined;
+        : undefined;
       if (imageUrl) images[key] = imageUrl;
     }));
     return images;
@@ -515,7 +487,64 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     const key = getGroupImageKey(partNumber, groupIndex);
     setVisualSourceModes((current) => ({ ...current, [key]: mode }));
     updateGroup(partNumber, groupIndex, { requiresVisualSupport: true });
-    if (mode === "pdf_page") removeGroupImage(partNumber, groupIndex);
+    removeGroupImage(partNumber, groupIndex);
+  }
+
+  function selectExtractedPdfImage(
+    partNumber: number,
+    groupIndex: number,
+    pageNumber: number,
+    image: File,
+  ) {
+    const key = getGroupImageKey(partNumber, groupIndex);
+    updateGroup(partNumber, groupIndex, {
+      requiresVisualSupport: true,
+      sourcePage: pageNumber,
+    });
+    setVisualSourceModes((current) => ({ ...current, [key]: "pdf_image" }));
+    setGroupImages((current) => ({ ...current, [key]: image }));
+  }
+
+  async function extractImagesForGroup(partNumber: number, groupIndex: number, pageNumber: number) {
+    if (!file || !Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) return;
+    setExtractingPdfPageNumber(pageNumber);
+    setPdfImageExtractionErrors((current) => {
+      const next = { ...current };
+      delete next[pageNumber];
+      return next;
+    });
+    try {
+      const images = await extractPdfPageImages(file, pageNumber, pdfjsLib);
+      setPdfImagesByPage((current) => ({ ...current, [pageNumber]: images }));
+      if (images.length === 0) {
+        setPdfImageExtractionErrors((current) => ({
+          ...current,
+          [pageNumber]: "Không tìm thấy ảnh nhúng trên trang này. Nếu hình được vẽ dạng vector, hãy tải ảnh riêng.",
+        }));
+        return;
+      }
+      if (images.length === 1) {
+        selectExtractedPdfImage(partNumber, groupIndex, pageNumber, images[0]);
+      }
+      toast({
+        title: images.length === 1
+          ? "Đã tách ảnh khỏi trang PDF."
+          : `Tìm thấy ${images.length} ảnh trong trang PDF.`,
+        description: images.length === 1
+          ? "Chỉ ảnh minh họa được đưa vào nhóm câu hỏi."
+          : "Chọn đúng ảnh minh họa bên dưới; hệ thống không gắn cả trang.",
+      });
+    } catch (error) {
+      const message = getErrorMessage(error, "Không thể tách ảnh từ trang PDF.");
+      setPdfImageExtractionErrors((current) => ({ ...current, [pageNumber]: message }));
+      toast({
+        title: `Không thể tách ảnh ở trang ${pageNumber}.`,
+        description: message,
+        variant: "destructive",
+      });
+    } finally {
+      setExtractingPdfPageNumber(null);
+    }
   }
 
   const sectionTypeLabel = (type: IELTSSectionType) => ({
@@ -525,83 +554,16 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     speaking: "Speaking",
   }[type]);
 
-  function clearPdfPagePreviews() {
-    pdfPreviewGenerationRef.current += 1;
-    renderedPdfPagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
-    renderedPdfPagesRef.current.clear();
-    pendingPdfPageRendersRef.current.clear();
-    setRenderedPdfPages({});
-    setPagePreviewErrors({});
-    setPreviewingPageNumber(null);
-  }
-
-  async function ensurePdfPagePreview(sourceFile: File, pageNumber: number): Promise<RenderedPdfPage> {
-    const cached = renderedPdfPagesRef.current.get(pageNumber);
-    if (cached) return cached;
-
-    const pending = pendingPdfPageRendersRef.current.get(pageNumber);
-    if (pending) return pending;
-
-    const generation = pdfPreviewGenerationRef.current;
-    const renderPromise = renderPdfPage(sourceFile, pageNumber)
-      .then((pageFile) => {
-        const previewUrl = URL.createObjectURL(pageFile);
-        if (generation !== pdfPreviewGenerationRef.current) {
-          URL.revokeObjectURL(previewUrl);
-          throw new Error("File PDF đã thay đổi trong lúc tạo ảnh xem trước.");
-        }
-        const renderedPage = { file: pageFile, previewUrl };
-        renderedPdfPagesRef.current.set(pageNumber, renderedPage);
-        setRenderedPdfPages((current) => ({ ...current, [pageNumber]: renderedPage }));
-        setPagePreviewErrors((current) => {
-          const next = { ...current };
-          delete next[pageNumber];
-          return next;
-        });
-        return renderedPage;
-      })
-      .catch((error) => {
-        if (generation === pdfPreviewGenerationRef.current) {
-          setPagePreviewErrors((current) => ({
-            ...current,
-            [pageNumber]: getErrorMessage(error, "Không thể dựng ảnh trang PDF."),
-          }));
-        }
-        throw error;
-      })
-      .finally(() => {
-        if (pendingPdfPageRendersRef.current.get(pageNumber) === renderPromise) {
-          pendingPdfPageRendersRef.current.delete(pageNumber);
-        }
-      });
-    pendingPdfPageRendersRef.current.set(pageNumber, renderPromise);
-    return renderPromise;
-  }
-
-  async function renderPagePreview(pageNumber: number) {
-    if (!file || !Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) return;
-    setPreviewingPageNumber(pageNumber);
-    try {
-      await ensurePdfPagePreview(file, pageNumber);
-    } catch (error) {
-      toast({
-        title: `Không thể dựng ảnh xem trước trang ${pageNumber}.`,
-        description: getErrorMessage(error, "Hãy chọn hình riêng hoặc thử lại."),
-        variant: "destructive",
-      });
-    } finally {
-      setPreviewingPageNumber(null);
-    }
-  }
-
   useEffect(() => {
     if (!open) return;
-    clearPdfPagePreviews();
     setActivePartNumber(1);
     setShowFullExamPreview(false);
     setSelectedSkill("");
     setFile(null);
     setGroupImages({});
+    setPdfImagesByPage({});
+    setPdfImageExtractionErrors({});
+    setExtractingPdfPageNumber(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
     setParts([]);
@@ -635,12 +597,18 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     };
   }, [groupImages]);
 
-  useEffect(() => () => {
-    pdfPreviewGenerationRef.current += 1;
-    renderedPdfPagesRef.current.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
-    renderedPdfPagesRef.current.clear();
-    pendingPdfPageRendersRef.current.clear();
-  }, []);
+  useEffect(() => {
+    const previews = Object.fromEntries(
+      Object.entries(pdfImagesByPage).map(([page, images]) => [
+        page,
+        images.map((image) => URL.createObjectURL(image)),
+      ]),
+    ) as Record<number, string[]>;
+    setPdfImagePreviewUrlsByPage(previews);
+    return () => {
+      Object.values(previews).flat().forEach((previewUrl) => URL.revokeObjectURL(previewUrl));
+    };
+  }, [pdfImagesByPage]);
 
   function handleClose() {
     if (isBusy) return;
@@ -649,9 +617,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setSelectedSkill("");
     setFile(null);
     setGroupImages({});
+    setPdfImagesByPage({});
+    setPdfImageExtractionErrors({});
+    setExtractingPdfPageNumber(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
-    clearPdfPagePreviews();
     setParts([]);
     setWarnings([]);
     setPageCount(0);
@@ -744,9 +714,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     setShowFullExamPreview(false);
     setParts([]);
     setGroupImages({});
+    setPdfImagesByPage({});
+    setPdfImageExtractionErrors({});
+    setExtractingPdfPageNumber(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
-    clearPdfPagePreviews();
     setWarnings([]);
     setQuestionCount(0);
     setSourceQuestionNumbers(null);
@@ -778,25 +750,56 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       setAnalysisError(null);
       const detectedParts = Array.isArray(data.parts) ? data.parts as IELTSPart[] : [];
       setParts(detectedParts);
-      const previewPages = [...new Set(detectedParts.flatMap((part) => part.groups
+      const sourcePages = [...new Set(detectedParts.flatMap((part) => part.groups
         .filter((group) => group.requiresVisualSupport)
         .map((group) => group.sourcePage)
         .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0)))]
         .slice(0, 6);
-      const failedPreviewPages: number[] = [];
-      await Promise.all(previewPages.map(async (pageNumber) => {
+      const extractionResults: Array<{ pageNumber: number; images: File[]; error: string | null }> = [];
+      for (const pageNumber of sourcePages) {
         try {
-          await ensurePdfPagePreview(nextFile, pageNumber);
-        } catch {
-          failedPreviewPages.push(pageNumber);
+          extractionResults.push({
+            pageNumber,
+            images: await extractPdfPageImages(nextFile, pageNumber, pdfjsLib),
+            error: null,
+          });
+        } catch (error) {
+          extractionResults.push({
+            pageNumber,
+            images: [],
+            error: getErrorMessage(error, "Không thể tách ảnh nhúng trong PDF."),
+          });
         }
+      }
+      const imagesByPage = Object.fromEntries(
+        extractionResults.map(({ pageNumber, images }) => [pageNumber, images]),
+      ) as Record<number, File[]>;
+      const extractionErrors = Object.fromEntries(
+        extractionResults
+          .filter(({ error }) => error)
+          .map(({ pageNumber, error }) => [pageNumber, error as string]),
+      ) as Record<number, string>;
+      const autoSelectedImages: Record<string, File> = {};
+      const autoSelectedModes: Record<string, VisualSourceMode> = {};
+      detectedParts.forEach((part) => part.groups.forEach((group, groupIndex) => {
+        if (!group.requiresVisualSupport) return;
+        const key = `${part.partNumber}-${groupIndex}`;
+        autoSelectedModes[key] = "pdf_image";
+        const pageImages = group.sourcePage ? imagesByPage[group.sourcePage] ?? [] : [];
+        if (pageImages.length === 1) autoSelectedImages[key] = pageImages[0];
       }));
+      setPdfImagesByPage(imagesByPage);
+      setPdfImageExtractionErrors(extractionErrors);
+      setGroupImages(autoSelectedImages);
+      setVisualSourceModes(autoSelectedModes);
       const responseWarnings = Array.isArray(data.warnings) ? data.warnings : [];
       setWarnings([
         ...responseWarnings,
-        ...(failedPreviewPages.length
-          ? [`Không tạo được ảnh xem trước trang ${failedPreviewPages.join(", ")}. Hãy chọn hình riêng hoặc thử dựng lại trang trước khi lưu.`]
-          : []),
+        ...extractionResults.flatMap(({ pageNumber, images, error }) => error
+          ? [`Không tách được ảnh nhúng ở trang ${pageNumber}: ${error}. Có thể tải riêng hình trong nhóm.`]
+          : images.length === 0
+            ? [`Trang ${pageNumber} không có ảnh nhúng để tách; nếu hình là vector, hãy tải riêng hình trong nhóm.`]
+            : []),
       ]);
       setQuestionCount(Number(data.questionCount) || 0);
       setSourceQuestionNumbers(
@@ -847,9 +850,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (isBusy) return;
     setFile(null);
     setGroupImages({});
+    setPdfImagesByPage({});
+    setPdfImageExtractionErrors({});
+    setExtractingPdfPageNumber(null);
     setVisualSourceModes({});
     setPartAudioFiles({});
-    clearPdfPagePreviews();
     setParts([]);
     setWarnings([]);
     setQuestionCount(0);
@@ -941,8 +946,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       if (!group.requiresVisualSupport) return false;
       const key = getGroupImageKey(part.partNumber, groupIndex);
       const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
-      return mode === "pdf_page"
-        ? !group.sourcePage
+      return mode === "pdf_image"
+        ? !group.sourcePage || !groupImages[key]
         : mode === "upload_image"
           ? !groupImages[key]
           : true;
@@ -950,7 +955,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     if (missingVisualSource) {
       toast({
         title: "Chọn nguồn hình cho nhóm câu hỏi.",
-        description: "Với mỗi nhóm cần hình, hãy chọn Trang PDF hoặc Upload hình riêng.",
+        description: "Với mỗi nhóm cần hình, hãy chọn ảnh nhúng trong PDF hoặc tải lên một hình riêng.",
         variant: "destructive",
       });
       return;
@@ -987,7 +992,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           );
           return {
           ...group,
-          sourcePage: sourceMode === "pdf_page" ? group.sourcePage : null,
+          sourcePage: sourceMode === "pdf_image" ? group.sourcePage : null,
           instructions: [
             group.instructions?.trim(),
             group.choiceBank?.length && !optionsAreStoredOnMultipleChoice
@@ -1022,50 +1027,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           };
         }),
       }));
-      const visualGroups = partsToSave.flatMap((part) => part.groups
-        .map((group, groupIndex) => ({ part, group, groupIndex }))
-        .filter(({ group }) => group.requiresVisualSupport));
-      const fallbackVisualGroups = visualGroups.filter(({ part, groupIndex }) =>
-        getGroupVisualSourceMode(
-          part.partNumber,
-          groupIndex,
-          part.groups[groupIndex],
-        ) === "pdf_page",
-      );
-      const sourcePages = [...new Set(fallbackVisualGroups
-        .map(({ group }) => group.sourcePage)
-        .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0))];
-      if (sourcePages.length > 6) {
-        throw new Error("Đề có quá nhiều trang hình cần gắn. Hãy chia nhỏ file hoặc bỏ chọn một số nhóm hình.");
-      }
-      if (fallbackVisualGroups.some(({ group }) => group.sourcePage && pageCount > 0 && group.sourcePage > pageCount)) {
-        throw new Error("Có nhóm đang trỏ đến số trang không tồn tại. Hãy sửa lại số trang PDF hoặc bỏ chọn gắn hình.");
-      }
-
-      const imageByPage = new Map<number, string>();
       const writingSourceImageByPart = new Map<number, { url: string; name: string }>();
-      for (const sourcePage of sourcePages) {
-        if (pageCount > 0 && sourcePage > pageCount) continue;
-        const renderedPage = renderedPdfPagesRef.current.get(sourcePage)?.file
-          ?? (await ensurePdfPagePreview(file, sourcePage)).file;
-        imageByPage.set(sourcePage, await uploadAttachment(renderedPage));
-      }
       for (const part of partsToSave) {
         for (let groupIndex = 0; groupIndex < part.groups.length; groupIndex += 1) {
           const group = part.groups[groupIndex];
           if (!group.requiresVisualSupport) continue;
           const mode = getGroupVisualSourceMode(part.partNumber, groupIndex, group);
-          const selectedImage = mode === "upload_image"
-            ? groupImages[getGroupImageKey(part.partNumber, groupIndex)]
-            : undefined;
-          const imageUrl = mode === "upload_image" && selectedImage
+          const selectedImage = groupImages[getGroupImageKey(part.partNumber, groupIndex)];
+          const imageUrl = (mode === "upload_image" || mode === "pdf_image") && selectedImage
             ? await uploadAttachment(selectedImage)
-            : mode === "pdf_page" && group.sourcePage ? imageByPage.get(group.sourcePage) : undefined;
+            : undefined;
           if (imageUrl) {
             if (part.sectionType === "writing" && !writingSourceImageByPart.has(part.partNumber)) {
               writingSourceImageByPart.set(part.partNumber, {
                 url: imageUrl,
-                name: selectedImage?.name ?? `writing-source-page-${group.sourcePage ?? "image"}.jpg`,
+                name: selectedImage?.name ?? "writing-source-image.png",
               });
               continue;
             }
@@ -1435,46 +1411,31 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="text-xs font-medium">
                                     Ảnh nguồn Task {currentPartWritingSourceGroup.title.replace(/^Task\s*/i, "")}
-                                    {currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage
-                                      ? ` · trang ${currentPartWritingSourcePage}`
+                                    {currentPartWritingSourceMode === "pdf_image" && currentPartWritingSourcePage
+                                      ? ` · ảnh trích từ trang ${currentPartWritingSourcePage}`
                                       : currentPartWritingSourceMode === "upload_image"
                                         ? ` · ${currentPartWritingSourceImageName || "hình riêng"}`
                                         : ""}
                                   </p>
-                                  {currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage && (
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      className="h-7"
-                                      onClick={() => void renderPagePreview(currentPartWritingSourcePage)}
-                                      disabled={isBusy || previewingPageNumber === currentPartWritingSourcePage}
-                                    >
-                                      {previewingPageNumber === currentPartWritingSourcePage
-                                        ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                        : <Eye className="mr-1.5 h-3.5 w-3.5" />}
-                                      Tạo xem trước
-                                    </Button>
-                                  )}
                                 </div>
                                 {currentPartWritingSourcePreviewUrl ? (
                                   <img
                                     src={currentPartWritingSourcePreviewUrl}
-                                    alt={currentPartWritingSourceMode === "pdf_page"
-                                      ? `Trang PDF ${currentPartWritingSourcePage} có hình nguồn Writing`
+                                    alt={currentPartWritingSourceMode === "pdf_image"
+                                      ? `Ảnh trích từ trang PDF ${currentPartWritingSourcePage}`
                                       : currentPartWritingSourceImageName || "Hình nguồn Writing"}
                                     className="max-h-72 w-full rounded border bg-white object-contain"
                                   />
                                 ) : currentPartWritingSourceError ? (
                                   <p className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">
-                                    Không dựng được ảnh trang PDF: {currentPartWritingSourceError}. Hãy thử tạo lại hoặc chọn hình riêng ở nhóm câu hỏi.
+                                    Không tách được ảnh nhúng: {currentPartWritingSourceError}. Hãy tải riêng hình trong nhóm câu hỏi.
                                   </p>
-                                ) : currentPartWritingSourceMode === "pdf_page" && currentPartWritingSourcePage ? (
-                                  <p className="text-xs text-muted-foreground">Đang tạo ảnh xem trước từ trang PDF...</p>
+                                ) : currentPartWritingSourceMode === "pdf_image" && currentPartWritingSourcePage ? (
+                                  <p className="text-xs text-muted-foreground">Chọn ảnh đã tách trong nhóm câu hỏi để xem tư liệu.</p>
                                 ) : currentPartWritingSourceMode === "upload_image" ? (
                                   <p className="text-xs text-muted-foreground">Chọn hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
                                 ) : (
-                                  <p className="text-xs text-muted-foreground">Chọn Trang PDF hoặc Upload hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
+                                  <p className="text-xs text-muted-foreground">Chọn ảnh trong PDF hoặc tải lên hình riêng ở nhóm câu hỏi để xem tư liệu.</p>
                                 )}
                               </div>
                             )}
@@ -1500,6 +1461,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                           const groupImageKey = getGroupImageKey(currentPart.partNumber, groupIndex);
                           const groupImage = groupImages[groupImageKey];
                           const visualSourceMode = getGroupVisualSourceMode(currentPart.partNumber, groupIndex, group);
+                          const pageImages = group.sourcePage ? pdfImagesByPage[group.sourcePage] ?? [] : [];
+                          const pageImagePreviewUrls = group.sourcePage
+                            ? pdfImagePreviewUrlsByPage[group.sourcePage] ?? []
+                            : [];
                           return (
                           <div
                             key={groupIndex}
@@ -1554,13 +1519,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   <div className="flex flex-wrap items-center gap-4">
                                     <label className="flex items-center gap-2 text-xs font-medium">
                                       <Checkbox
-                                        checked={visualSourceMode === "pdf_page"}
+                                        checked={visualSourceMode === "pdf_image"}
                                         onCheckedChange={(checked) => {
-                                          if (checked === true) chooseGroupVisualSource(currentPart.partNumber, groupIndex, "pdf_page");
+                                          if (checked === true) chooseGroupVisualSource(currentPart.partNumber, groupIndex, "pdf_image");
                                         }}
                                         disabled={isBusy}
                                       />
-                                      Trang PDF
+                                      Ảnh nhúng trong PDF
                                     </label>
                                     <label className="flex items-center gap-2 text-xs font-medium">
                                       <Checkbox
@@ -1573,37 +1538,99 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                       Upload hình riêng
                                     </label>
                                   </div>
-                                  {visualSourceMode === "pdf_page" && (
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <Label className="shrink-0 text-xs">Trang PDF</Label>
-                                      <Input
-                                        type="number"
-                                        min={1}
-                                        max={pageCount || undefined}
-                                        value={group.sourcePage ?? ""}
-                                        onChange={(event) => updateGroup(currentPart.partNumber, groupIndex, {
-                                          sourcePage: event.target.value ? Number.parseInt(event.target.value, 10) : null,
-                                        })}
-                                        className="h-8 w-24"
-                                      />
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-8"
-                                        onClick={() => group.sourcePage && void renderPagePreview(group.sourcePage)}
-                                        disabled={!group.sourcePage || isBusy || previewingPageNumber === group.sourcePage}
-                                      >
-                                        {previewingPageNumber === group.sourcePage
-                                          ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                                          : <Eye className="mr-1.5 h-3.5 w-3.5" />}
-                                        Xem trước
-                                      </Button>
-                                      <span className="text-xs text-muted-foreground">
-                                        {currentPart.sectionType === "writing"
-                                          ? "Hình nguồn của nhóm Writing đầu tiên sẽ hiển thị bên trái; hình ở nhóm sau gắn vào câu."
-                                          : "Ảnh trang PDF được dùng làm hình của nhóm này."}
-                                      </span>
+                                  {visualSourceMode === "pdf_image" && (
+                                    <div className="space-y-3">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <Label className="shrink-0 text-xs">Trang PDF</Label>
+                                        <Input
+                                          type="number"
+                                          min={1}
+                                          max={pageCount || undefined}
+                                          value={group.sourcePage ?? ""}
+                                          onChange={(event) => {
+                                            const sourcePage = event.target.value
+                                              ? Number.parseInt(event.target.value, 10)
+                                              : null;
+                                            updateGroup(currentPart.partNumber, groupIndex, { sourcePage });
+                                            removeGroupImage(currentPart.partNumber, groupIndex);
+                                          }}
+                                          className="h-8 w-24"
+                                          disabled={isBusy}
+                                        />
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-8"
+                                          onClick={() => group.sourcePage && void extractImagesForGroup(
+                                            currentPart.partNumber,
+                                            groupIndex,
+                                            group.sourcePage,
+                                          )}
+                                          disabled={!group.sourcePage || isBusy || extractingPdfPageNumber !== null}
+                                        >
+                                          {extractingPdfPageNumber === group.sourcePage
+                                            ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                            : <ImagePlus className="mr-1.5 h-3.5 w-3.5" />}
+                                          Tách ảnh trên trang
+                                        </Button>
+                                        <span className="text-xs text-muted-foreground">
+                                          Chỉ ảnh minh họa được lưu, không lấy cả trang.
+                                        </span>
+                                      </div>
+                                      {pdfImageExtractionErrors[group.sourcePage ?? -1] && (
+                                        <p className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                                          {pdfImageExtractionErrors[group.sourcePage ?? -1]}
+                                        </p>
+                                      )}
+                                      {pageImages.length > 0 ? (
+                                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                          {pageImages.map((image, imageIndex) => {
+                                            const isSelected = groupImage?.name === image.name;
+                                            const previewUrl = pageImagePreviewUrls[imageIndex];
+                                            return (
+                                              <button
+                                                key={`${image.name}-${imageIndex}`}
+                                                type="button"
+                                                onClick={() => group.sourcePage && selectExtractedPdfImage(
+                                                  currentPart.partNumber,
+                                                  groupIndex,
+                                                  group.sourcePage,
+                                                  image,
+                                                )}
+                                                disabled={isBusy}
+                                                className={`overflow-hidden rounded-md border text-left transition-colors ${
+                                                  isSelected
+                                                    ? "border-primary ring-2 ring-primary/20"
+                                                    : "border-border hover:border-primary/50"
+                                                }`}
+                                              >
+                                                <div className="flex h-32 items-center justify-center bg-white p-2">
+                                                  {previewUrl ? (
+                                                    <img
+                                                      src={previewUrl}
+                                                      alt={`Ảnh ${imageIndex + 1} trích từ trang ${group.sourcePage}`}
+                                                      className="max-h-full max-w-full object-contain"
+                                                    />
+                                                  ) : (
+                                                    <ImagePlus className="h-6 w-6 text-muted-foreground" />
+                                                  )}
+                                                </div>
+                                                <div className="flex items-center justify-between gap-2 border-t px-2 py-1.5 text-xs">
+                                                  <span className="truncate">Ảnh {imageIndex + 1}</span>
+                                                  <span className={isSelected ? "font-medium text-primary" : "text-muted-foreground"}>
+                                                    {isSelected ? "Đã chọn" : "Chọn ảnh"}
+                                                  </span>
+                                                </div>
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      ) : (
+                                        <p className="text-xs text-muted-foreground">
+                                          Chọn trang rồi nhấn “Tách ảnh trên trang”. Nếu PDF không có ảnh nhúng, hãy tải riêng hình.
+                                        </p>
+                                      )}
                                     </div>
                                   )}
                                   {visualSourceMode === "upload_image" && (
@@ -1646,7 +1673,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                           </Button>
                                         </>
                                       ) : (
-                                        <span className="text-xs text-muted-foreground">Tải lên hình sẽ thay cho nguồn Trang PDF.</span>
+                                        <span className="text-xs text-muted-foreground">Tải lên hình riêng thay cho ảnh nhúng trong PDF.</span>
                                       )}
                                     </div>
                                   )}
