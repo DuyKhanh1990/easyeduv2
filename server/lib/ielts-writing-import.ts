@@ -230,11 +230,71 @@ function addVisualSupport(sourceTask: IELTSWritingSourceTask, candidate: Writing
   return promptNeedsImage || candidate?.sourceGroup?.requiresVisualSupport === true;
 }
 
+function normalizeWritingGroup(
+  sourceGroup: any,
+  title: string,
+  prompt: string,
+  sourcePage: number | null,
+  requiresVisualSupport: boolean,
+  preserveInstructions = true,
+) {
+  const groupText = [
+    sourceGroup?.title,
+    sourceGroup?.instructions,
+    ...(Array.isArray(sourceGroup?.questions)
+      ? sourceGroup.questions.map((question: any) => question?.content)
+      : []),
+  ].filter((value) => typeof value === "string").join(" ");
+  const sourceQuestions = Array.isArray(sourceGroup?.questions) ? sourceGroup.questions : [];
+  return {
+    title,
+    instructions: preserveInstructions && typeof sourceGroup?.instructions === "string"
+      ? sourceGroup.instructions
+      : null,
+    choiceBank: [],
+    sourcePage: requiresVisualSupport ? sourcePage : null,
+    requiresVisualSupport: requiresVisualSupport || VISUAL_REFERENCE.test(groupText),
+    questions: [getEssayQuestion({ questions: sourceQuestions }, prompt)],
+  };
+}
+
 export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
   const sourceTasks = extractIELTSWritingSourceTasks(sourceText);
   const candidates = getCandidateGroups(raw);
 
   if (!sourceTasks.length) {
+    const taskCandidates = candidates.filter((candidate) => candidate.taskNumber !== null);
+    if (taskCandidates.length) {
+      const warnings = Array.isArray(raw?.warnings) ? raw.warnings.slice(0, 20) : [];
+      return {
+        ...raw,
+        parts: taskCandidates.map((candidate, index) => {
+          const requiresVisualSupport = candidate.sourceGroup?.requiresVisualSupport === true ||
+            VISUAL_REFERENCE.test(candidate.searchableText);
+          const sourcePageValue = Number(candidate.sourceGroup?.sourcePage);
+          const sourcePage = Number.isInteger(sourcePageValue) && sourcePageValue > 0
+            ? sourcePageValue
+            : null;
+          return {
+            partNumber: index + 1,
+            sectionType: "writing",
+            passageTitle: candidate.dateLabel
+              ? `Ngày ${candidate.dateLabel}`
+              : candidate.sourcePart?.passageTitle ?? null,
+            passageText: "",
+            groups: [normalizeWritingGroup(
+              candidate.sourceGroup,
+              `Task ${candidate.taskNumber}`,
+              "",
+              sourcePage,
+              requiresVisualSupport,
+            )],
+          };
+        }),
+        warnings,
+      };
+    }
+
     const parts = Array.isArray(raw?.parts) ? raw.parts : [];
     return {
       ...raw,
@@ -259,14 +319,10 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
   }
 
   const usedCandidateKeys = new Set<string>();
-  const tasksByDate = new Map<string, {
-    dateLabel: string | null;
-    sourcePart: any;
-    groups: any[];
-  }>();
+  const parts: any[] = [];
   const warnings = Array.isArray(raw?.warnings) ? raw.warnings.slice(0, 20) : [];
 
-  for (const task of sourceTasks) {
+  for (const [taskIndex, task] of sourceTasks.entries()) {
     const candidate = selectCandidateGroup(task, candidates, usedCandidateKeys);
     if (candidate) usedCandidateKeys.add(candidate.key);
     else {
@@ -274,13 +330,6 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
         `Task ${task.taskNumber}${task.dateLabel ? ` ngày ${task.dateLabel}` : ""} được dựng từ chữ trong PDF; hãy rà soát đề và chọn đúng hình nếu có.`,
       );
     }
-    const setKey = task.dateLabel ?? "undated-writing-set";
-    const sourcePart = candidate?.sourcePart ?? null;
-    const set = tasksByDate.get(setKey) ?? {
-      dateLabel: task.dateLabel,
-      sourcePart,
-      groups: [],
-    };
     const requiresVisualSupport = addVisualSupport(task, candidate);
     const sourcePageValue = Number(candidate?.sourceGroup?.sourcePage);
     const sourcePage = requiresVisualSupport &&
@@ -288,15 +337,22 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
       sourcePageValue > 0
       ? sourcePageValue
       : null;
-    set.groups.push({
-      title: `Task ${task.taskNumber}`,
-      instructions: null,
-      choiceBank: [],
-      sourcePage,
-      requiresVisualSupport,
-      questions: [getEssayQuestion(candidate?.sourceGroup, task.prompt)],
+    parts.push({
+      partNumber: taskIndex + 1,
+      sectionType: "writing",
+      passageTitle: task.dateLabel
+        ? `Ngày ${task.dateLabel}`
+        : candidate?.sourcePart?.passageTitle ?? null,
+      passageText: "",
+      groups: [normalizeWritingGroup(
+        candidate?.sourceGroup,
+        `Task ${task.taskNumber}`,
+        task.prompt,
+        sourcePage,
+        requiresVisualSupport,
+        false,
+      )],
     });
-    tasksByDate.set(setKey, set);
   }
 
   const matchedCount = usedCandidateKeys.size;
@@ -306,14 +362,6 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
       `Đã bỏ qua ${unmatchedCount} nhóm AI không khớp các Task trong phần PDF đang hiển thị.`,
     );
   }
-
-  const parts = [...tasksByDate.values()].map((set, index) => ({
-    partNumber: index + 1,
-    sectionType: "writing",
-    passageTitle: set.dateLabel ? `Ngày ${set.dateLabel}` : set.sourcePart?.passageTitle ?? null,
-    passageText: "",
-    groups: set.groups,
-  }));
 
   return { ...raw, parts, warnings: [...new Set(warnings)].slice(0, 40) };
 }

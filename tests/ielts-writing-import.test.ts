@@ -61,7 +61,7 @@ describe("IELTS Writing import", () => {
     );
   });
 
-  it("keeps visible source prompts, joins tasks by date, and selects the matching chart page", () => {
+  it("creates a separate part for each visible task and keeps the matching chart page", () => {
     const result = normalizeIELTSWritingImport({
       parts: [{
         partNumber: 1,
@@ -96,14 +96,14 @@ describe("IELTS Writing import", () => {
       }],
     }, visibleWritingText);
 
-    expect(result.parts).toHaveLength(1);
+    expect(result.parts).toHaveLength(2);
     expect(result.parts[0]).toMatchObject({
       partNumber: 1,
       sectionType: "writing",
       passageTitle: "Ngày 11.12",
       passageText: "",
     });
-    expect(result.parts[0].groups).toHaveLength(2);
+    expect(result.parts[0].groups).toHaveLength(1);
     expect(result.parts[0].groups[0]).toMatchObject({
       title: "Task 1",
       sourcePage: 2,
@@ -116,12 +116,17 @@ describe("IELTS Writing import", () => {
       }],
     });
     expect(result.parts[0].groups[0].questions[0]).not.toHaveProperty("answerFormat");
-    expect(result.parts[0].groups[1]).toMatchObject({
+    expect(result.parts[1]).toMatchObject({
+      partNumber: 2,
+      sectionType: "writing",
+      passageTitle: "Ngày 11.12",
+      groups: [{
       title: "Task 2",
       requiresVisualSupport: false,
       questions: [{
         type: "essay",
         content: "University education should be free for all students. To what extent do you agree or disagree?",
+      }],
       }],
     });
     expect(result.warnings).toContain(
@@ -140,8 +145,8 @@ describe("IELTS Writing import", () => {
       }],
     }, visibleWritingText);
 
-    expect(result.parts).toHaveLength(1);
-    expect(result.parts[0].groups).toHaveLength(2);
+    expect(result.parts).toHaveLength(2);
+    expect(result.parts[0].groups).toHaveLength(1);
     expect(result.parts[0].groups[0]).toMatchObject({
       title: "Task 1",
       sourcePage: null,
@@ -151,8 +156,39 @@ describe("IELTS Writing import", () => {
         content: "The graph and chart below give information on the average daily maximum and minimum temperature in degrees Celsius and the average number of days with rainfall each month for two Australian cities.",
       }],
     });
-    expect(result.parts[0].groups[1].questions[0].type).toBe("essay");
+    expect(result.parts[1].groups[0].questions[0]).toMatchObject({
+      type: "essay",
+      content: "University education should be free for all students. To what extent do you agree or disagree?",
+    });
     expect(result.warnings.some((warning: string) => warning.includes("được dựng từ chữ trong PDF"))).toBe(true);
+  });
+
+  it("splits scan-based AI groups into separate Task parts", () => {
+    const result = normalizeIELTSWritingImport({
+      parts: [{
+        partNumber: 1,
+        passageTitle: "Ngày 02.01",
+        groups: [
+          {
+            title: "Task 1",
+            requiresVisualSupport: true,
+            sourcePage: 1,
+            questions: [{ type: "essay", content: "Describe the maps." }],
+          },
+          {
+            title: "Task 2",
+            questions: [{ type: "essay", content: "Discuss both views." }],
+          },
+        ],
+      }],
+    }, "");
+
+    expect(result.parts).toHaveLength(2);
+    expect(result.parts.map((part: any) => part.groups[0].title)).toEqual(["Task 1", "Task 2"]);
+    expect(result.parts.map((part: any) => part.groups[0].questions[0].content)).toEqual([
+      "Describe the maps.",
+      "Discuss both views.",
+    ]);
   });
 
   it("keeps scan-based Writing prompts as essays and detects visual references", () => {
