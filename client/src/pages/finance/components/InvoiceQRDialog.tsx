@@ -535,9 +535,6 @@ export function InvoiceQRDialog({ invoice, open, onOpenChange }: InvoiceQRDialog
                   </Badge>
                 )}
               </div>
-              <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                {t("finance.sepayReconciliationPending")}
-              </p>
             </div>
 
             <div className="flex-[2] flex flex-col items-center justify-center gap-4 px-6 py-8 bg-emerald-50/30">
