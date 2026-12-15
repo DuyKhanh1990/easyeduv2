@@ -1,11 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { useSidebarVisibility } from "@/hooks/use-sidebar-visibility";
 import { useMyPermissions } from "@/hooks/use-my-permissions";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { hasAnyPermissionEnabled } from "@/lib/permission-visibility";
+import { hasAnyPermissionEnabled, resolveVisibleTab } from "@/lib/permission-visibility";
 import { TabKey } from "./types";
+import { useLocation, useSearch } from "wouter";
 import { useOverviewTab } from "./hooks/useOverviewTab";
 import { useStudentsEndingTab } from "./hooks/useStudentsEndingTab";
 import { useClassesEndingTab } from "./hooks/useClassesEndingTab";
@@ -35,7 +36,10 @@ const ALL_OVERVIEW_TABS = [
 
 export function LearningOverview() {
   const { isSubTabVisible } = useSidebarVisibility();
-  const { data: myPerms } = useMyPermissions();
+  const { data: myPerms, isLoading: permissionsLoading } = useMyPermissions();
+  const [location, navigate] = useLocation();
+  const search = useSearch();
+  const requestedTab = new URLSearchParams(search).get("tab");
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
 
   const visibleTabs = ALL_OVERVIEW_TABS.filter((tab) => {
@@ -44,14 +48,35 @@ export function LearningOverview() {
       hasAnyPermissionEnabled(myPerms?.permissions[permissionKey]);
     return hasRolePermission && isSubTabVisible("/learning-overview", tab.value);
   });
-  const activeTabIsVisible = visibleTabs.some((tab) => tab.value === activeTab);
-  const permittedActiveTab = activeTabIsVisible ? activeTab : null;
+  const visibleTabValues = visibleTabs.map((tab) => tab.value);
+  const permittedActiveTab = resolveVisibleTab(requestedTab, activeTab, visibleTabValues) as TabKey | null;
+
+  const writeTabToUrl = useCallback((tab: string | null) => {
+    const params = new URLSearchParams(search);
+    if (tab) params.set("tab", tab);
+    else params.delete("tab");
+    const query = params.toString();
+    navigate(`${location}${query ? `?${query}` : ""}`, { replace: true });
+  }, [location, navigate, search]);
 
   useEffect(() => {
-    if (visibleTabs.length > 0 && !visibleTabs.find(t => t.value === activeTab)) {
-      setActiveTab(visibleTabs[0].value as TabKey);
+    if (permissionsLoading) return;
+
+    if (!permittedActiveTab) {
+      if (activeTab !== "overview") setActiveTab("overview");
+      if (requestedTab) writeTabToUrl(null);
+      return;
     }
-  }, [visibleTabs.map(t => t.value).join(","), activeTab]);
+
+    if (activeTab !== permittedActiveTab) setActiveTab(permittedActiveTab);
+    if (requestedTab !== permittedActiveTab) writeTabToUrl(permittedActiveTab);
+  }, [permissionsLoading, visibleTabValues.join(","), permittedActiveTab, activeTab, requestedTab, writeTabToUrl]);
+
+  const handleTabChange = (value: string) => {
+    if (!visibleTabValues.includes(value)) return;
+    setActiveTab(value as TabKey);
+    writeTabToUrl(value);
+  };
 
   const overview = useOverviewTab(permittedActiveTab === "overview");
   const studentsEnding = useStudentsEndingTab(permittedActiveTab === "students-ending");
@@ -67,7 +92,7 @@ export function LearningOverview() {
           {visibleTabs.map(t => (
             <button
               key={t.value}
-              onClick={() => setActiveTab(t.value as TabKey)}
+              onClick={() => handleTabChange(t.value)}
               data-testid={t.testId}
               className={cn(
                 "px-3 py-1 rounded-md border text-xs font-medium transition-all",
@@ -83,7 +108,7 @@ export function LearningOverview() {
         <div className="flex-1 overflow-hidden px-4 md:px-6 lg:px-8 pb-4">
           <Tabs
             value={permittedActiveTab ?? ""}
-            onValueChange={(v) => setActiveTab(v as TabKey)}
+            onValueChange={handleTabChange}
             className="w-full h-full"
           >
             <TabsContent value="overview" className="h-full">
@@ -190,6 +215,11 @@ export function LearningOverview() {
               <LeaveRequestTab />
             </TabsContent>
           </Tabs>
+          {!permissionsLoading && visibleTabs.length === 0 && (
+            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+              Bạn chưa được cấp quyền cho tab nào trong Tổng quan học tập.
+            </div>
+          )}
         </div>
       </div>
     </DashboardLayout>
