@@ -51,6 +51,7 @@ import {
   reconcileIELTSListeningTextSlots,
   validateIELTSListeningQuestionInventory,
 } from "../lib/ielts-listening-slot-integrity";
+import { normalizeIELTSWritingImport } from "../lib/ielts-writing-import";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -1760,7 +1761,44 @@ Chỉ trả JSON object theo cấu trúc:
 }
 `;
 
-const IELTS_SKILL_INSTRUCTIONS: Record<Exclude<IELTSImportSkill, "reading">, string> = {
+const IELTS_WRITING_ONLY_IMPORT_SYSTEM_PROMPT = `Bạn là bộ trích xuất riêng cho IELTS Writing. Chỉ xử lý nội dung đang hiển thị trong vùng trang PDF; không lấy chữ/hình nằm ngoài vùng cắt của trang.
+
+QUY TẮC WRITING:
+- Gom các Task cùng ngày/bộ đề vào một Part; giữ từng Task 1 và Task 2 thành group riêng theo đúng thứ tự. Không ghép hai đề thành một câu hỏi.
+- Mỗi group có đúng một question type "essay", không có đáp án đúng, answer key, lựa chọn hay câu trả lời mẫu. Không tạo question number hoặc answer slot.
+- Chép nguyên văn đề Task vào question.content; không thêm câu hướng dẫn IELTS chuẩn nếu PDF không in câu đó. Để passageText rỗng; ghi ngày/bộ đề ở passageTitle nếu có.
+- Với Task có graph, chart, diagram, map, table, picture hoặc hình tư liệu, đánh dấu requiresVisualSupport=true. sourcePage là trang thật sự chứa hình, không phải mặc định trang có câu mô tả; hình có thể nằm ở trang kế tiếp. Nếu chưa xác định được trang, để sourcePage=null để giáo viên chọn ảnh.
+- Chỉ dùng nội dung/Task nhìn thấy trong trang PDF. Không lấy thêm nội dung ẩn ngoài vùng hiển thị, kể cả khi phần đó có chữ đọc được.
+- Khi PDF có nhiều ngày, giữ từng ngày thành một Part riêng. Nếu không có ngày, gom các Task trong cùng đề vào một Part. Không tự ghép Task từ ngày khác nhau.
+
+Chỉ trả về JSON:
+{
+  "parts": [{
+    "partNumber": 1,
+    "sectionType": "writing",
+    "passageTitle": "Ngày 11.12 hoặc null",
+    "passageText": "",
+    "groups": [{
+      "title": "Task 1",
+      "instructions": null,
+      "choiceBank": [],
+      "sourcePage": 2,
+      "requiresVisualSupport": true,
+      "questions": [{
+        "type": "essay",
+        "title": null,
+        "content": "Đề bài nguyên văn",
+        "options": [],
+        "correctAnswer": null,
+        "score": 1,
+        "reviewNotes": []
+      }]
+    }]
+  }],
+  "warnings": []
+}`;
+
+const IELTS_SKILL_INSTRUCTIONS: Record<Exclude<IELTSImportSkill, "reading" | "writing">, string> = {
   listening: `KỸ NĂNG ĐÃ CHỌN: IELTS LISTENING — dùng quy tắc riêng này, không áp dụng cách chia passage của Reading.
 
 CẤU TRÚC VÀ NGUỒN:
@@ -1784,8 +1822,6 @@ QUY TẮC PHÂN LOẠI — chỉ ba cơ chế trả lời:
 - Xác định layout từ chính hình thức in trên PDF: form/note/table có các dòng/ô riêng không được gộp thành một đoạn văn giả; bảng phải giữ ranh giới ô; đoạn tóm tắt liên tục giữ nguyên văn và đặt ô đúng vị trí.
 - Với sơ đồ/bản đồ, giữ đúng số nhãn được in; gắn sourcePage và requiresVisualSupport=true. Không suy đoán nội dung không đọc được; ghi cảnh báo.
 - Nếu AI không dựng được đúng số ô, thứ tự hoặc kiểu trả lời từ PDF, giữ nội dung đọc được và ghi warnings/reviewNotes cụ thể.`,
-  writing: `KỸ NĂNG ĐÃ CHỌN: WRITING.
-Mỗi Task là một phần writing; giữ đúng nội dung Task 1/Task 2. Mỗi đề viết là essay question. Chép nguyên văn đề và hướng dẫn vào câu hỏi/hướng dẫn nhóm. Nếu có biểu đồ, bảng, bản đồ hoặc tư liệu nguồn, chép phần chữ đọc được vào passageText, đánh dấu requiresVisualSupport và sourcePage. Không tự thêm câu hướng dẫn IELTS quen thuộc nếu PDF không có.`,
   speaking: `KỸ NĂNG ĐÃ CHỌN: SPEAKING.
 Giữ đúng thứ tự Speaking Part 1, Part 2, Part 3 và các câu hỏi/cue card. Mỗi prompt yêu cầu thí sinh nói là một câu essay, không tự biến thành câu trắc nghiệm. Chép các gạch đầu dòng của cue card vào instructions hoặc content đúng vị trí; không tạo câu trả lời mẫu, transcript hay câu hỏi không có trong PDF. passageText để rỗng.`,
 };
@@ -1795,6 +1831,9 @@ function buildIELTSImportSystemPrompt(
   sourceQuestionNumbers: number[] | null = null,
   listeningClassifications: IELTSListeningQuestionClassification[] = [],
 ): string {
+  if (skill === "writing") {
+    return IELTS_WRITING_ONLY_IMPORT_SYSTEM_PROMPT;
+  }
   if (skill === "reading") {
     const inventoryInstructions = sourceQuestionNumbers
       ? `\n\nDANH SÁCH SỐ CÂU DO HỆ THỐNG TRÍCH TỪ PDF (NGUỒN SỰ THẬT): ${sourceQuestionNumbers.join(", ")}.
@@ -2718,9 +2757,12 @@ export function registerAIRoutes(app: Express) {
         }
         failureStage = "parse_ai_response";
         const parsed = parseAIObject(rawOutput);
+        const skillNormalized = selectedSkill === "writing"
+          ? normalizeIELTSWritingImport(parsed, extractedText)
+          : parsed;
         failureStage = "validate_ai_structure";
         const normalized = normalizeIELTSImport(
-          parsed,
+          skillNormalized,
           selectedSkill,
           extractedText,
           sourceQuestionClassifications,

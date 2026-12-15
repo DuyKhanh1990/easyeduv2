@@ -1,0 +1,269 @@
+type WritingTaskNumber = 1 | 2;
+
+export type IELTSWritingSourceTask = {
+  taskNumber: WritingTaskNumber;
+  dateLabel: string | null;
+  sourcePage: number;
+  prompt: string;
+};
+
+type WritingCandidateGroup = {
+  key: string;
+  taskNumber: WritingTaskNumber | null;
+  dateLabel: string | null;
+  sourcePart: any;
+  sourceGroup: any;
+  searchableText: string;
+  score: number;
+};
+
+const VISUAL_REFERENCE = /\b(?:graph|chart|diagram|map|table|figure|plan|process|picture|image|photograph)\b|biểu đồ|sơ đồ|bản đồ|hình minh họa|hình ảnh|bảng biểu/i;
+const COMMON_WORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "below", "by", "do", "does", "for",
+  "from", "give", "has", "have", "in", "information", "is", "it", "of", "on",
+  "or", "people", "should", "some", "that", "the", "their", "this", "to", "was",
+  "were", "what", "which", "with", "would", "you", "your", "task", "today",
+  "write", "writing", "summarize", "summarise", "selecting", "reporting",
+  "main", "features", "relevant", "extent", "agree", "disagree",
+]);
+
+function getPageBlocks(sourceText: string): Array<{ pageNumber: number; text: string }> {
+  const blocks = [...sourceText.matchAll(
+    /---\s*PAGE\s+(\d+)\s*---\s*([\s\S]*?)(?=---\s*PAGE\s+\d+\s*---|$)/gi,
+  )].flatMap((match) => {
+    const pageNumber = Number(match[1]);
+    const text = match[2]?.trim() ?? "";
+    return Number.isInteger(pageNumber) && pageNumber > 0 && text
+      ? [{ pageNumber, text }]
+      : [];
+  });
+  return blocks.length ? blocks : sourceText.trim() ? [{ pageNumber: 1, text: sourceText }] : [];
+}
+
+function extractDateLabel(text: string): string | null {
+  const match = text.match(/(?:ngày|date)\s*[:\-]?\s*(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)/i);
+  return match?.[1] ?? null;
+}
+
+function detectTaskNumber(text: string): WritingTaskNumber | null {
+  const match = text.match(/\btask\s*([12])\b/i);
+  return match ? Number(match[1]) as WritingTaskNumber : null;
+}
+
+export function extractIELTSWritingSourceTasks(sourceText: string): IELTSWritingSourceTask[] {
+  const tasks: IELTSWritingSourceTask[] = [];
+  let activeDate: string | null = null;
+
+  for (const page of getPageBlocks(sourceText)) {
+    const events: Array<{ index: number; kind: "date" | "task"; value: string | number; length: number }> = [];
+    for (const match of page.text.matchAll(/(?:ngày|date)\s*[:\-]?\s*(\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?)/gi)) {
+      if (match.index !== undefined) {
+        events.push({ index: match.index, kind: "date", value: match[1], length: match[0].length });
+      }
+    }
+    for (const match of page.text.matchAll(/\btask\s*([12])\b\s*[:.]?/gi)) {
+      if (match.index !== undefined) {
+        events.push({ index: match.index, kind: "task", value: Number(match[1]), length: match[0].length });
+      }
+    }
+    events.sort((left, right) => left.index - right.index);
+
+    for (let index = 0; index < events.length; index += 1) {
+      const event = events[index];
+      if (event.kind === "date") {
+        activeDate = String(event.value);
+        continue;
+      }
+      const taskNumber = Number(event.value) as WritingTaskNumber;
+      const end = events.slice(index + 1).find((next) => next.kind === "task" || next.kind === "date")?.index
+        ?? page.text.length;
+      const prompt = page.text
+        .slice(event.index + event.length, end)
+        .replace(/^\s*[:.\-–—]?\s*/, "")
+        .trim();
+      tasks.push({
+        taskNumber,
+        dateLabel: activeDate,
+        sourcePage: page.pageNumber,
+        prompt,
+      });
+    }
+  }
+
+  return tasks;
+}
+
+function getCandidateGroups(raw: any): WritingCandidateGroup[] {
+  const parts = Array.isArray(raw?.parts) ? raw.parts : [];
+  const candidates: WritingCandidateGroup[] = [];
+  let keyIndex = 0;
+  for (const sourcePart of parts) {
+    const groups = Array.isArray(sourcePart?.groups) ? sourcePart.groups : [];
+    for (const sourceGroup of groups) {
+      const questions = Array.isArray(sourceGroup?.questions) ? sourceGroup.questions : [];
+      const searchableText = [
+        sourcePart?.passageTitle,
+        sourceGroup?.title,
+        sourceGroup?.instructions,
+        ...questions.flatMap((question: any) => [question?.title, question?.content]),
+      ].filter((value) => typeof value === "string").join(" ");
+      candidates.push({
+        key: `writing-group-${keyIndex++}`,
+        taskNumber: detectTaskNumber(searchableText),
+        dateLabel: extractDateLabel(searchableText),
+        sourcePart,
+        sourceGroup,
+        searchableText,
+        score: 0,
+      });
+    }
+  }
+  return candidates;
+}
+
+function getPromptMatchScore(prompt: string, candidate: string): { score: number; matches: number } {
+  const tokens = (value: string) =>
+    new Set((value.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((token) => token.length > 2 && !COMMON_WORDS.has(token)));
+  const promptTokens = tokens(prompt);
+  if (!promptTokens.size) return { score: 0, matches: 0 };
+  const candidateTokens = tokens(candidate);
+  const matches = [...promptTokens].filter((token) => candidateTokens.has(token)).length;
+  return { score: matches / promptTokens.size, matches };
+}
+
+function selectCandidateGroup(
+  task: IELTSWritingSourceTask,
+  candidates: WritingCandidateGroup[],
+  usedKeys: Set<string>,
+): WritingCandidateGroup | null {
+  const sameTask = candidates.filter((candidate) =>
+    !usedKeys.has(candidate.key) &&
+    (candidate.taskNumber === task.taskNumber || candidate.taskNumber === null) &&
+    (!candidate.dateLabel || !task.dateLabel || candidate.dateLabel === task.dateLabel),
+  );
+  const ranked = sameTask.map((candidate) => ({
+    candidate,
+    ...getPromptMatchScore(task.prompt, candidate.searchableText),
+  })).sort((left, right) => right.score - left.score || right.matches - left.matches);
+  const best = ranked[0];
+  return best && best.matches >= 3 && best.score >= 0.24 ? best.candidate : null;
+}
+
+function getEssayQuestion(sourceGroup: any, prompt: string): Record<string, unknown> {
+  const sourceQuestions = Array.isArray(sourceGroup?.questions) ? sourceGroup.questions : [];
+  const template = sourceQuestions.find((question: any) => question && typeof question === "object") ?? {};
+  const {
+    answerFormat: _answerFormat,
+    displayMode: _displayMode,
+    dropdownLabelMode: _dropdownLabelMode,
+    exclusiveChoiceSetId: _exclusiveChoiceSetId,
+    ...templateWithoutAnswerControls
+  } = template;
+  const score = Number(template.score);
+  return {
+    ...templateWithoutAnswerControls,
+    type: "essay",
+    title: null,
+    content: prompt || (typeof template.content === "string" ? template.content.trim() : ""),
+    questionNumbers: [],
+    options: [],
+    correctAnswer: null,
+    score: Number.isFinite(score) && score > 0 ? score : 1,
+    explanation: null,
+    reviewNotes: [],
+  };
+}
+
+function addVisualSupport(sourceTask: IELTSWritingSourceTask, candidate: WritingCandidateGroup | null): boolean {
+  const promptNeedsImage = VISUAL_REFERENCE.test(sourceTask.prompt);
+  return promptNeedsImage || candidate?.sourceGroup?.requiresVisualSupport === true;
+}
+
+export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
+  const sourceTasks = extractIELTSWritingSourceTasks(sourceText);
+  const candidates = getCandidateGroups(raw);
+
+  if (!sourceTasks.length) {
+    const parts = Array.isArray(raw?.parts) ? raw.parts : [];
+    return {
+      ...raw,
+      parts: parts.map((part: any) => ({
+        ...part,
+        passageText: "",
+        groups: (Array.isArray(part?.groups) ? part.groups : []).map((group: any) => {
+          const groupText = [
+            group?.title,
+            group?.instructions,
+            ...(Array.isArray(group?.questions) ? group.questions.map((question: any) => question?.content) : []),
+          ].filter((value) => typeof value === "string").join(" ");
+          const questions = Array.isArray(group?.questions) ? group.questions : [];
+          return {
+            ...group,
+            requiresVisualSupport: group?.requiresVisualSupport === true || VISUAL_REFERENCE.test(groupText),
+            questions: questions.map((question: any) => getEssayQuestion({ questions: [question] }, "")),
+          };
+        }),
+      })),
+    };
+  }
+
+  const usedCandidateKeys = new Set<string>();
+  const tasksByDate = new Map<string, {
+    dateLabel: string | null;
+    sourcePart: any;
+    groups: any[];
+  }>();
+  const warnings = Array.isArray(raw?.warnings) ? raw.warnings.slice(0, 20) : [];
+
+  for (const task of sourceTasks) {
+    const candidate = selectCandidateGroup(task, candidates, usedCandidateKeys);
+    if (candidate) usedCandidateKeys.add(candidate.key);
+    else {
+      warnings.push(
+        `Task ${task.taskNumber}${task.dateLabel ? ` ngày ${task.dateLabel}` : ""} được dựng từ chữ trong PDF; hãy rà soát đề và chọn đúng hình nếu có.`,
+      );
+    }
+    const setKey = task.dateLabel ?? "undated-writing-set";
+    const sourcePart = candidate?.sourcePart ?? null;
+    const set = tasksByDate.get(setKey) ?? {
+      dateLabel: task.dateLabel,
+      sourcePart,
+      groups: [],
+    };
+    const requiresVisualSupport = addVisualSupport(task, candidate);
+    const sourcePageValue = Number(candidate?.sourceGroup?.sourcePage);
+    const sourcePage = requiresVisualSupport &&
+      Number.isInteger(sourcePageValue) &&
+      sourcePageValue > 0
+      ? sourcePageValue
+      : null;
+    set.groups.push({
+      title: `Task ${task.taskNumber}`,
+      instructions: null,
+      choiceBank: [],
+      sourcePage,
+      requiresVisualSupport,
+      questions: [getEssayQuestion(candidate?.sourceGroup, task.prompt)],
+    });
+    tasksByDate.set(setKey, set);
+  }
+
+  const matchedCount = usedCandidateKeys.size;
+  const unmatchedCount = candidates.length - matchedCount;
+  if (unmatchedCount > 0) {
+    warnings.push(
+      `Đã bỏ qua ${unmatchedCount} nhóm AI không khớp các Task trong phần PDF đang hiển thị.`,
+    );
+  }
+
+  const parts = [...tasksByDate.values()].map((set, index) => ({
+    partNumber: index + 1,
+    sectionType: "writing",
+    passageTitle: set.dateLabel ? `Ngày ${set.dateLabel}` : set.sourcePart?.passageTitle ?? null,
+    passageText: "",
+    groups: set.groups,
+  }));
+
+  return { ...raw, parts, warnings: [...new Set(warnings)].slice(0, 40) };
+}
