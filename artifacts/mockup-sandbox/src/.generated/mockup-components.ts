@@ -15,7 +15,7 @@ export const modules: ModuleMap = {
   "./components/mockups/score-conversion-layout/StudentScoreSheetDialog.tsx": () => import("../components/mockups/score-conversion-layout/StudentScoreSheetDialog.tsx"),
   "./components/mockups/staff-profile/Current.tsx": () => import("../components/mockups/staff-profile/Current.tsx"),
   "./components/mockups/staff-profile/ProfileDashboard.tsx": () => import("../components/mockups/staff-profile/ProfileDashboard.tsx"),
-  "./components/mockups/zbs-payment-template/Current.tsx": () => import("../components/mockups/zbs-payment-template/Current.tsx"),
   "./components/mockups/student-score-sheet-cards/Aligned.tsx": () => import("../components/mockups/student-score-sheet-cards/Aligned.tsx"),
-  "./components/mockups/student-score-sheet-cards/Current.tsx": () => import("../components/mockups/student-score-sheet-cards/Current.tsx")
+  "./components/mockups/student-score-sheet-cards/Current.tsx": () => import("../components/mockups/student-score-sheet-cards/Current.tsx"),
+  "./components/mockups/zbs-payment-template/Current.tsx": () => import("../components/mockups/zbs-payment-template/Current.tsx")
 };
