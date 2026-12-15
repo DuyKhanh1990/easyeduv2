@@ -403,19 +403,18 @@ function renderSingleChoiceDropdown(
       </SelectContent>
     </Select>
   );
-  const parts = content.split(/(\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
-  const isSelectToken = (part: string) => /^\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]$/i.test(part);
-  const hasInlineSelect = parts.some(isSelectToken);
+  const hasInlineSelect = /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(content);
 
   return (
-    <span className="whitespace-pre-wrap">
-      {parts.map((part, index) =>
-        isSelectToken(part)
-          ? <span key={index} className="mx-1 inline-block">{select}</span>
-          : <span key={index}>{part}</span>
-      )}
+    <div className="leading-relaxed">
+      <IELTSQuestionContent
+        content={content}
+        renderMarker={({ kind, token }) => kind === "select"
+          ? <span className="mx-1 inline-block">{select}</span>
+          : token}
+      />
       {!hasInlineSelect && <span className="ml-2 inline-block">{select}</span>}
-    </span>
+    </div>
   );
 }
 
@@ -1802,7 +1801,10 @@ export function ExamTakingDialog({ exam, open, onClose, onSubmitSuccess, readonl
                           className={`${passageUrl ? "max-h-[50%] border-b" : "flex-1"} overflow-y-auto p-5 text-sm leading-7 text-foreground whitespace-pre-wrap break-words`}
                           data-testid="exam-reading-passage-text"
                         >
-                          {passageText}
+                          <IELTSQuestionContent
+                            content={passageText}
+                            renderMarker={({ token }) => token}
+                          />
                         </div>
                       )}
                       {passageUrl && (

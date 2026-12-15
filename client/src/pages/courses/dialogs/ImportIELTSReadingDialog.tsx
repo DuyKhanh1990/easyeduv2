@@ -1552,6 +1552,22 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                                   : "Nội dung bài đọc..."}
                               className="min-h-[320px] flex-1 resize-y whitespace-pre-wrap text-sm leading-6"
                             />
+                            {currentPart.sectionType === "reading" && currentPart.passageText.trim() && (
+                              <details className="rounded-md border bg-muted/10">
+                                <summary className="cursor-pointer px-3 py-2 text-xs font-medium">
+                                  Xem trước bố cục bài đọc và bảng
+                                </summary>
+                                <div
+                                  className="max-h-[420px] overflow-auto border-t bg-background p-3 text-sm leading-7"
+                                  data-testid="import-reading-passage-preview"
+                                >
+                                  <IELTSQuestionContent
+                                    content={currentPart.passageText}
+                                    renderMarker={({ token }) => token}
+                                  />
+                                </div>
+                              </details>
+                            )}
                           </>
                         )}
                       </section>

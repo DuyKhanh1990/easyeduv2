@@ -63,6 +63,7 @@ import { EssayDialog, type EssayData } from "./dialogs/EssayDialog";
 import { ImportQuestionsDialog } from "./dialogs/ImportQuestionsDialog";
 import { ImportIELTSReadingDialog } from "./dialogs/ImportIELTSReadingDialog";
 import { IELTSQuestionContent } from "./IELTSQuestionContent";
+import { isIELTSMarkdownTable } from "@shared/ielts-import";
 import { PickFromBankDialog } from "./dialogs/PickFromBankDialog";
 import { AIGenerateQuestionsDialog, type GeneratedQuestion } from "./dialogs/AIGenerateQuestionsDialog";
 
@@ -161,18 +162,15 @@ function renderDropdownChoicePreview(content: string, options: any[], correctAns
       ))}
     </select>
   );
-  const parts = content.split(/(\[\[\s*select(?:\s*:\s*\d+)?\s*\]\])/gi);
-  const isSelectToken = (part: string) => /^\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]$/i.test(part);
-  const hasInlineSelect = parts.some(isSelectToken);
+  const hasInlineSelect = /\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/i.test(content);
   return (
-    <span className="whitespace-pre-wrap">
-      {parts.map((part, index) =>
-        isSelectToken(part)
-          ? <span key={index}>{select}</span>
-          : <span key={index}>{part}</span>
-      )}
+    <div className="leading-relaxed">
+      <IELTSQuestionContent
+        content={content}
+        renderMarker={({ kind, token }) => kind === "select" ? select : token}
+      />
       {!hasInlineSelect && select}
-    </span>
+    </div>
   );
 }
 
@@ -291,6 +289,8 @@ function ExamQuestionCard({
             ? renderFillBlankContent(question.content, question.type === "dropdown")
             : isDropdownChoice
               ? renderDropdownChoicePreview(question.content, options, question.correctAnswer)
+              : isIELTSMarkdownTable(question.content)
+                ? renderFillBlankContent(question.content)
             : question.content
           }
         </div>

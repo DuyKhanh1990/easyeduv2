@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { QuestionGroupHeading } from "@/pages/courses/QuestionGroupHeading";
 import { IELTSQuestionContent } from "@/pages/courses/IELTSQuestionContent";
 import type { Exam, ExamSection, ExamQuestionGroup, Question } from "@shared/schema";
+import { isIELTSMarkdownTable } from "@shared/ielts-import";
 
 type SectionQuestionRow = {
   id: string;
@@ -242,6 +243,8 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
               <div className="text-sm text-foreground leading-relaxed">
                 {sq.question.type === "fill_blank" || sq.question.type === "dropdown"
                   ? renderFillBlankContent(sq.question.content, sq.question.type === "dropdown")
+                  : isIELTSMarkdownTable(sq.question.content)
+                    ? renderFillBlankContent(sq.question.content)
                   : sq.question.content}
               </div>
               {(sq.question.type === "single_choice" || sq.question.type === "multiple_choice") &&
@@ -332,7 +335,10 @@ export function ExamPreviewDialog({ exam, open, onClose }: Props) {
                     className="text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
                     data-testid="preview-reading-passage-text"
                   >
-                    {passageText}
+                    <IELTSQuestionContent
+                      content={passageText}
+                      renderMarker={({ token }) => token}
+                    />
                   </div>
                 )}
                 {passageUrl && (isVideo ? (
