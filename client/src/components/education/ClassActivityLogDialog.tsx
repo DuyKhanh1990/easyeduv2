@@ -347,6 +347,8 @@ type ApplyProgramOldState = {
     classSessionId: string;
     classSessionIndex: number | null;
     programId: string | null;
+    programName?: string | null;
+    programCode?: string | null;
     scoreSheetId: string | null;
     scoreSheetAssessmentId: string | null;
     contents: { id: string; contentType: string; title: string; resourceUrl: string | null }[];
@@ -2521,64 +2523,63 @@ function ApplyProgramLogDetailView({ log }: { log: ActivityLog }) {
   if (!p) return <div className="text-xs text-muted-foreground italic">Không có dữ liệu chi tiết.</div>;
   return (
     <div className="flex flex-col gap-4">
-      <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-800 dark:bg-blue-950/20">
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-300">
-          Thông tin gán chương trình
-        </div>
-        <div className="flex flex-wrap gap-x-8 gap-y-1 text-xs">
-          <span><span className="text-muted-foreground">Chương trình: </span><strong>{p.programName}{p.programCode ? ` (${p.programCode})` : ""}</strong></span>
-          <span><span className="text-muted-foreground">Nội dung bắt đầu: </span><strong>Buổi {p.programStartSessionNumber}</strong></span>
-          <span><span className="text-muted-foreground">Phạm vi lịch lớp: </span><strong>{p.fromSessionIndex}–{p.toSessionIndex}</strong></span>
-          <span><span className="text-muted-foreground">Số buổi đã gán: </span><strong>{p.sessionCount}</strong></span>
-        </div>
-      </div>
-      <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Đối chiếu nội dung nguồn và buổi lớp</div>
-        <div className="flex flex-col gap-2">
-          {p.mappings.map((mapping) => (
-            <div key={mapping.classSessionId} className="rounded border border-border/60 p-3">
-              <div className="text-xs font-semibold text-blue-700">
-                Nội dung buổi {mapping.programSessionNumber} → Lịch lớp buổi {mapping.classSessionIndex ?? "?"}
-              </div>
-              <div className="mt-1 text-xs">
-                <span className="font-medium">Nguồn chương trình: </span>
-                {mapping.sourceContents.map((content) => content.title).join(" · ") || "Không có nội dung được cấu hình"}
-              </div>
-              <div className="mt-1 break-all text-[11px] text-muted-foreground">
-                ID nội dung nguồn: {mapping.sourceContents.map((content) => content.id).join(", ") || "—"} · ID lịch lớp: {mapping.classSessionId}
-              </div>
-              <div className="mt-1 text-xs text-muted-foreground">
-                <span className="font-medium">Nội dung thực tế sau khi gán: </span>
-                {mapping.appliedContents?.map((content) => content.title).join(" · ") || "Không có nội dung buổi"}
-              </div>
-              <div className="mt-1 break-all text-[11px] text-muted-foreground">
-                ID nội dung đã gán: {mapping.appliedContents?.map((content) => content.id).join(", ") || "—"}
-              </div>
-              {(mapping.scoreSheetId || mapping.scoreSheetAssessmentId) && (
-                <div className="mt-1 break-all text-[11px] text-muted-foreground">
-                  Bảng điểm: {mapping.scoreSheetId ?? mapping.scoreSheetAssessmentId}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
       {oldState && (
-        <div>
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Thông tin trước khi gán</div>
-          <div className="flex flex-col gap-1">
+        <div className="rounded-md border border-amber-200 bg-amber-50/70 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/20">
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+            Thông tin trước khi gán
+          </div>
+          <div className="flex flex-col gap-2">
             {oldState.sessions.map((session) => (
-              <div key={session.classSessionId} className="rounded border border-border/50 px-3 py-2 text-xs">
-                <span className="font-medium">Lịch lớp buổi {session.classSessionIndex ?? "?"}: </span>
-                {session.contents.map((content) => content.title).join(" · ") || "Không có nội dung"}
-                <span className="ml-2 break-all text-muted-foreground">
-                  {session.programId ? `Chương trình cũ ${session.programId}` : "Chưa gán chương trình"}
-                </span>
+              <div key={session.classSessionId} className="rounded border border-amber-200/70 bg-background/70 px-3 py-2 text-xs dark:border-amber-800/60">
+                <div className="font-semibold">Lịch lớp buổi {session.classSessionIndex ?? "?"}</div>
+                <div className="mt-1">
+                  <span className="font-medium">Chương trình cũ: </span>
+                  {session.programName
+                    ? `${session.programName}${session.programCode ? ` (${session.programCode})` : ""}`
+                    : session.programId
+                      ? "Đã gán chương trình (nhật ký cũ chưa lưu tên)"
+                      : "Chưa gán chương trình"}
+                </div>
+                <div className="mt-1 text-muted-foreground">
+                  <span className="font-medium">Nội dung cũ: </span>
+                  {session.contents.map((content) => content.title).join(" · ") || "Không có nội dung"}
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
+      <div className="rounded-md border border-blue-200 bg-blue-50/70 px-4 py-3 dark:border-blue-800 dark:bg-blue-950/20">
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-blue-800 dark:text-blue-300">
+          Thông tin sau khi gán
+        </div>
+        <div className="mb-3 flex flex-wrap gap-x-8 gap-y-1 text-xs">
+          <span><span className="text-muted-foreground">Chương trình: </span><strong>{p.programName}{p.programCode ? ` (${p.programCode})` : ""}</strong></span>
+          <span><span className="text-muted-foreground">Nội dung bắt đầu: </span><strong>Buổi {p.programStartSessionNumber}</strong></span>
+          <span><span className="text-muted-foreground">Phạm vi lịch lớp: </span><strong>{p.fromSessionIndex}–{p.toSessionIndex}</strong></span>
+          <span><span className="text-muted-foreground">Số buổi đã gán: </span><strong>{p.sessionCount}</strong></span>
+        </div>
+        <div className="flex flex-col gap-2">
+          {p.mappings.map((mapping) => (
+            <div key={mapping.classSessionId} className="rounded border border-blue-200/70 bg-background/70 p-3 dark:border-blue-800/60">
+              <div className="text-xs font-semibold text-blue-700">
+                Nội dung buổi {mapping.programSessionNumber} → Lịch lớp buổi {mapping.classSessionIndex ?? "?"}
+              </div>
+              <div className="mt-1 text-xs">
+                <span className="font-medium">Tên nội dung nguồn: </span>
+                {mapping.sourceContents.map((content) => content.title).join(" · ") || "Không có nội dung được cấu hình"}
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                <span className="font-medium">Tên nội dung sau khi gán: </span>
+                {mapping.appliedContents?.map((content) => content.title).join(" · ") || "Không có nội dung buổi"}
+              </div>
+              {(mapping.scoreSheetId || mapping.scoreSheetAssessmentId) && (
+                <div className="mt-1 text-xs text-muted-foreground">Bảng điểm: Đã cập nhật</div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

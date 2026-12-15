@@ -9360,6 +9360,14 @@ export function registerClassesRoutes(app: Express): void {
           .from(baseProgramContents)
           .where(baseEq(baseProgramContents.programId, programId)),
       ]);
+      const oldProgramIds = Array.from(new Set(sessions
+        .map((session) => session.programId)
+        .filter((id): id is string => Boolean(id))));
+      const oldProgramRows = oldProgramIds.length > 0
+        ? await baseDb.select({ id: basePrograms.id, name: basePrograms.name, code: basePrograms.code })
+            .from(basePrograms)
+            .where(baseInArray(basePrograms.id, oldProgramIds))
+        : [];
       const oldState = {
         fromSessionIndex: Number(fromSessionIndex),
         toSessionIndex: Number(toSessionIndex),
@@ -9367,6 +9375,8 @@ export function registerClassesRoutes(app: Express): void {
           classSessionId: session.id,
           classSessionIndex: session.sessionIndex,
           programId: session.programId,
+          programName: oldProgramRows.find((programRow) => programRow.id === session.programId)?.name ?? null,
+          programCode: oldProgramRows.find((programRow) => programRow.id === session.programId)?.code ?? null,
           scoreSheetId: session.scoreSheetId,
           scoreSheetAssessmentId: session.scoreSheetAssessmentId,
           contents: oldContentRows
