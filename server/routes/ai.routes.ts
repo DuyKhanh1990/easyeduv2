@@ -51,7 +51,10 @@ import {
   reconcileIELTSListeningTextSlots,
   validateIELTSListeningQuestionInventory,
 } from "../lib/ielts-listening-slot-integrity";
-import { normalizeIELTSWritingImport } from "../lib/ielts-writing-import";
+import {
+  countIELTSWritingPrompts,
+  normalizeIELTSWritingImport,
+} from "../lib/ielts-writing-import";
 
 const QUESTION_TYPE_INSTRUCTIONS: Record<string, string> = {
   single_choice: `Tạo câu hỏi trắc nghiệm một đáp án đúng. Mỗi câu hỏi có:
@@ -1284,10 +1287,12 @@ function normalizeIELTSImport(
         });
       }
 
-      const answerSlotCount = questions.reduce(
-        (total, question) => total + getIELTSAnswerSlotCount(question),
-        0,
-      );
+      const answerSlotCount = sectionType === "writing"
+        ? countIELTSWritingPrompts(questions)
+        : questions.reduce(
+            (total, question) => total + getIELTSAnswerSlotCount(question),
+            0,
+          );
       if (answerSlotStart !== null && answerSlotEnd !== null) {
         const expectedSlotCount = answerSlotEnd - answerSlotStart + 1;
         if (answerSlotCount !== expectedSlotCount) {

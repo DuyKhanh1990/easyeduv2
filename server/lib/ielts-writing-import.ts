@@ -7,6 +7,12 @@ export type IELTSWritingSourceTask = {
   prompt: string;
 };
 
+export function countIELTSWritingPrompts(
+  questions: Array<{ type?: unknown }>,
+): number {
+  return questions.filter((question) => question.type === "essay").length;
+}
+
 type WritingCandidateGroup = {
   key: string;
   taskNumber: WritingTaskNumber | null;

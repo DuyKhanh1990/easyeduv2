@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countIELTSWritingPrompts,
   extractIELTSWritingSourceTasks,
   normalizeIELTSWritingImport,
 } from "../server/lib/ielts-writing-import";
@@ -12,6 +13,14 @@ const visibleWritingText = [
 ].join("\n");
 
 describe("IELTS Writing import", () => {
+  it("counts essay prompts without requiring numbered answer slots", () => {
+    expect(countIELTSWritingPrompts([
+      { type: "essay", questionNumbers: [] },
+      { type: "essay", questionNumbers: [] },
+      { type: "single_choice" },
+    ])).toBe(2);
+  });
+
   it("finds Task 1 and Task 2 across pages in the same dated set", () => {
     expect(extractIELTSWritingSourceTasks(visibleWritingText)).toEqual([
       {
