@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { MoreHorizontal, Pencil, ReceiptText, Trash2, ChevronDown, MessageCircle, CheckCircle2, XCircle, CalendarPlus, Star, AlertTriangle, Clock, Facebook, PhoneCall, PauseCircle, RefreshCw } from "lucide-react";
+import { MoreHorizontal, Pencil, ReceiptText, Trash2, ChevronDown, MessageCircle, CheckCircle2, XCircle, CalendarPlus, Star, AlertTriangle, Clock, Facebook, PhoneCall, PauseCircle, RefreshCw, Copy } from "lucide-react";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
@@ -228,6 +228,38 @@ type Voip24hCallerResponse = {
   available: boolean;
   locations: Voip24hCallerLocation[];
 };
+
+function CopyContactButton({ value, label }: { value: string; label: string }) {
+  const { toast } = useToast();
+
+  async function handleCopy(event: React.MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(value);
+      toast({ title: `Đã sao chép ${label}.` });
+    } catch {
+      toast({
+        title: `Không thể sao chép ${label}.`,
+        description: "Trình duyệt không cho phép truy cập clipboard.",
+        variant: "destructive",
+      });
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      onMouseDown={(event) => event.stopPropagation()}
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-sky-700"
+      aria-label={`Sao chép ${label}`}
+      title={`Sao chép ${label}`}
+    >
+      <Copy className="h-3 w-3" />
+    </button>
+  );
+}
 
 function CustomerPhoneCallMenu({ student, compact = false }: { student: any; compact?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -699,8 +731,17 @@ export function CustomersTable({
               </div>
             )}
             {student.phone && (
-              <div className="truncate" title={student.phone}>
-                <CustomerPhoneCallMenu student={student} compact />
+              <div className="flex min-w-0 items-center gap-1" title={student.phone}>
+                <span className="min-w-0 truncate">
+                  <CustomerPhoneCallMenu student={student} compact />
+                </span>
+                <CopyContactButton value={student.phone} label="SĐT" />
+              </div>
+            )}
+            {student.email && (
+              <div className="flex min-w-0 items-center gap-1" title={student.email}>
+                <span className="min-w-0 truncate text-slate-600">{student.email}</span>
+                <CopyContactButton value={student.email} label="email" />
               </div>
             )}
             {dateOfBirth && (
