@@ -5,6 +5,7 @@ import { AlertCircle, BookOpen, Crop, Eye, FileText, ImagePlus, Loader2, Sparkle
 import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
+  choosePdfImageForGroupOnSourcePage,
   choosePdfImageForGroup,
   extractPdfImagesFromPages,
   extractPdfPageImages,
@@ -41,6 +42,7 @@ import {
   type IELTSAnswerChoice,
 } from "./IELTSAnswerKeyControls";
 import { IELTSListeningFullPreview } from "./IELTSListeningFullPreview";
+import { IELTSWritingFullPreview } from "./IELTSWritingFullPreview";
 import { PdfPageCropDialog } from "./PdfPageCropDialog";
 import { IELTSQuestionContent, type IELTSContentMarker } from "@/pages/courses/IELTSQuestionContent";
 
@@ -812,7 +814,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           if (!group.requiresVisualSupport) return group;
           const key = `${part.partNumber}-${groupIndex}`;
           autoSelectedModes[key] = "pdf_image";
-          const selectedImage = choosePdfImageForGroup(group.sourcePage, imagesByPage);
+          const selectedImage = part.sectionType === "writing"
+            ? choosePdfImageForGroupOnSourcePage(group.sourcePage, imagesByPage)
+            : choosePdfImageForGroup(group.sourcePage, imagesByPage);
           if (!selectedImage) return group;
           autoSelectedImages[key] = selectedImage.image;
           return { ...group, sourcePage: selectedImage.pageNumber };
@@ -1154,8 +1158,14 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                 {selectedSkill && <Badge variant="outline">Kỹ năng: {sectionTypeLabel(selectedSkill)}</Badge>}
                 <Badge variant="outline">{parts.length} phần</Badge>
                 <Badge variant="outline">
-                  {currentAnswerSlotCount}
-                  {sourceQuestionNumbers?.length ? ` / ${sourceQuestionNumbers.length} ô theo PDF` : " ô trả lời"}
+                  {selectedSkill === "writing"
+                    ? `${parts.reduce((total, part) => total + part.groups.reduce(
+                        (partTotal, group) => partTotal + group.questions.filter((question) => question.type === "essay").length,
+                        0,
+                      ), 0)} Task`
+                    : `${currentAnswerSlotCount}${sourceQuestionNumbers?.length
+                      ? ` / ${sourceQuestionNumbers.length} ô theo PDF`
+                      : " ô trả lời"}`}
                 </Badge>
                 {providerUsed && <Badge variant="outline">AI: {providerUsed === "openai" ? "OpenAI" : "Gemini"}</Badge>}
                 <div className="ml-auto flex flex-wrap gap-1.5">
@@ -1171,7 +1181,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </Button>
                   ) : (
                     <>
-                      {selectedSkill === "listening" && (
+                      {(selectedSkill === "listening" || selectedSkill === "writing") && (
                         <Button
                           type="button"
                           variant="outline"
@@ -1211,13 +1221,18 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
               {!showFullExamPreview && (
                 <div className="flex flex-wrap gap-1.5">
                   {parts.map((part) => {
-                    const count = part.groups.reduce(
-                      (total, group) => total + group.questions.reduce(
-                        (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
-                        0,
-                      ),
-                      0,
-                    );
+                    const count = part.sectionType === "writing"
+                      ? part.groups.reduce(
+                          (total, group) => total + group.questions.filter((question) => question.type === "essay").length,
+                          0,
+                        )
+                      : part.groups.reduce(
+                          (total, group) => total + group.questions.reduce(
+                            (groupTotal, question) => groupTotal + getIELTSQuestionSlotCount(question),
+                            0,
+                          ),
+                          0,
+                        );
                     return (
                       <Button
                         key={part.partNumber}
@@ -1227,7 +1242,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                         className="h-7 px-2.5"
                         onClick={() => setActivePartNumber(part.partNumber)}
                       >
-                        Part {part.partNumber} · {sectionTypeLabel(part.sectionType)} · {count} câu
+                        Part {part.partNumber} · {sectionTypeLabel(part.sectionType)} · {count}{part.sectionType === "writing" ? " Task" : " câu"}
                       </Button>
                     );
                   })}
@@ -1353,6 +1368,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   fileName={file?.name ?? "IELTS Listening"}
                   parts={parts}
                   partAudioFiles={partAudioFiles}
+                  groupPreviewImages={getFullPreviewGroupImages()}
+                  onEditGroup={editPreviewGroup}
+                />
+              ) : showFullExamPreview && selectedSkill === "writing" ? (
+                <IELTSWritingFullPreview
+                  fileName={file?.name ?? "IELTS Writing"}
+                  parts={parts}
                   groupPreviewImages={getFullPreviewGroupImages()}
                   onEditGroup={editPreviewGroup}
                 />
@@ -1510,6 +1532,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                               pageNumber: group.sourcePage as number,
                               previewUrl: pageImagePreviewUrls[imageIndex],
                             }))
+                            : currentPart.sectionType === "writing" && group.sourcePage
+                              ? []
                             : Object.entries(pdfImagesByPage).flatMap(([pageNumber, images]) =>
                               images.map((image, imageIndex) => ({
                                 image,

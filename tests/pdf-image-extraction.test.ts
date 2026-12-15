@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  choosePdfImageForGroupOnSourcePage,
   choosePdfImageForGroup,
   getPdfCropPixelBounds,
+  isPdfImageVisibleInViewport,
   pdfImageDataToRgba,
 } from "../client/src/lib/pdf-image-extraction";
 
@@ -65,6 +67,39 @@ describe("PDF embedded image pixel conversion", () => {
     const secondImage = { name: "second.png" } as File;
     expect(choosePdfImageForGroup(null, { 3: [firstImage], 4: [secondImage] })).toBeNull();
     expect(choosePdfImageForGroup(3, { 3: [firstImage, secondImage] })).toBeNull();
+  });
+
+  it("does not auto-select a Writing image from a different page", () => {
+    const imageOnPageOne = { name: "task-1-map.png" } as File;
+    expect(choosePdfImageForGroupOnSourcePage(2, { 1: [imageOnPageOne] })).toBeNull();
+    expect(choosePdfImageForGroupOnSourcePage(null, { 1: [imageOnPageOne] })).toBeNull();
+    expect(choosePdfImageForGroupOnSourcePage(1, { 1: [imageOnPageOne] })).toEqual({
+      pageNumber: 1,
+      image: imageOnPageOne,
+    });
+  });
+
+  it("filters embedded images outside the visible PDF crop", () => {
+    const pageOneViewport = {
+      transform: [0.5, 0, 0, -0.5, 0, 300.358275],
+      width: 297.65,
+      height: 290.358275,
+    };
+    const pageTwoViewport = {
+      transform: [0.5, 0, 0, -0.5, 0, 378.95],
+      width: 297.65,
+      height: 15.731225,
+    };
+    const hiddenLogo: [number, number, number, number, number, number] =
+      [86.76, 0, 0, 34.08, 90, 770.86];
+    const visibleTaskMap: [number, number, number, number, number, number] =
+      [415.2, 0, 0, 259.56, 90, 161.98];
+    const imageOutsidePageTwoCrop: [number, number, number, number, number, number] =
+      [415.2, 0, 0, 276.72, 90, 353.98];
+
+    expect(isPdfImageVisibleInViewport(hiddenLogo, pageOneViewport)).toBe(false);
+    expect(isPdfImageVisibleInViewport(visibleTaskMap, pageOneViewport)).toBe(true);
+    expect(isPdfImageVisibleInViewport(imageOutsidePageTwoCrop, pageTwoViewport)).toBe(false);
   });
 
   it("maps a normalized crop selection to bounded canvas pixels", () => {

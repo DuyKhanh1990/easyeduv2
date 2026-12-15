@@ -9,6 +9,9 @@ type PdfImageData = {
 export type PdfJsImageApi = {
   getDocument: (options: { data: Uint8Array }) => { promise: Promise<any> };
   OPS: {
+    save: number;
+    restore: number;
+    transform: number;
     paintImageXObject: number;
     paintInlineImageXObject: number;
   };
@@ -16,6 +19,44 @@ export type PdfJsImageApi = {
 
 const MAX_IMAGE_PIXELS = 20_000_000;
 const MAX_IMAGES_PER_PAGE = 12;
+type PdfTransform = [number, number, number, number, number, number];
+
+function multiplyTransforms(left: PdfTransform, right: PdfTransform): PdfTransform {
+  return [
+    left[0] * right[0] + left[2] * right[1],
+    left[1] * right[0] + left[3] * right[1],
+    left[0] * right[2] + left[2] * right[3],
+    left[1] * right[2] + left[3] * right[3],
+    left[0] * right[4] + left[2] * right[5] + left[4],
+    left[1] * right[4] + left[3] * right[5] + left[5],
+  ];
+}
+
+export function isPdfImageVisibleInViewport(
+  imageTransform: PdfTransform,
+  viewport: { transform: number[]; width: number; height: number },
+): boolean {
+  if (viewport.transform.length < 6 || ![...imageTransform, ...viewport.transform].every(Number.isFinite)) {
+    return true;
+  }
+
+  const viewportTransform = viewport.transform.slice(0, 6) as PdfTransform;
+  const transform = multiplyTransforms(viewportTransform, imageTransform);
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ].map(([x, y]) => [
+    transform[0] * x + transform[2] * y + transform[4],
+    transform[1] * x + transform[3] * y + transform[5],
+  ]);
+  const xs = corners.map(([x]) => x);
+  const ys = corners.map(([, y]) => y);
+  const overlapWidth = Math.min(Math.max(...xs), viewport.width) - Math.max(Math.min(...xs), 0);
+  const overlapHeight = Math.min(Math.max(...ys), viewport.height) - Math.max(Math.min(...ys), 0);
+  return overlapWidth > 0.5 && overlapHeight > 0.5;
+}
 
 export function pdfImageDataToRgba(image: PdfImageData): Uint8ClampedArray {
   const { width, height, data } = image;
@@ -123,19 +164,41 @@ function getPdfObject(objects: any, objectId: string): Promise<PdfImageData | un
 
 async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJsImageApi): Promise<File[]> {
   const operators = await page.getOperatorList();
+  const viewport = page.getViewport({ scale: 0.5 });
   const imageIds = new Set<string>();
   const inlineImages: PdfImageData[] = [];
+  const transformStack: PdfTransform[] = [];
+  let currentTransform: PdfTransform = [1, 0, 0, 1, 0, 0];
 
   for (let index = 0; index < operators.fnArray.length; index += 1) {
     const operation = operators.fnArray[index];
     const args = operators.argsArray[index];
-    if (operation === pdfjs.OPS.paintImageXObject && typeof args?.[0] === "string") {
+    if (operation === pdfjs.OPS.save) {
+      transformStack.push(currentTransform);
+    } else if (operation === pdfjs.OPS.restore) {
+      currentTransform = transformStack.pop() ?? currentTransform;
+    } else if (
+      operation === pdfjs.OPS.transform &&
+      Array.isArray(args) &&
+      args.length >= 6 &&
+      args.slice(0, 6).every((value) => Number.isFinite(Number(value)))
+    ) {
+      currentTransform = multiplyTransforms(
+        currentTransform,
+        args.slice(0, 6).map(Number) as PdfTransform,
+      );
+    } else if (
+      operation === pdfjs.OPS.paintImageXObject &&
+      typeof args?.[0] === "string" &&
+      isPdfImageVisibleInViewport(currentTransform, viewport)
+    ) {
       imageIds.add(args[0]);
     } else if (
       operation === pdfjs.OPS.paintInlineImageXObject &&
       args?.[0] &&
       typeof args[0] === "object" &&
-      "data" in args[0]
+      "data" in args[0] &&
+      isPdfImageVisibleInViewport(currentTransform, viewport)
     ) {
       inlineImages.push(args[0] as PdfImageData);
     }
@@ -144,7 +207,6 @@ async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJs
   if (imageIds.size === 0 && inlineImages.length === 0) return [];
 
   // PDF.js resolves embedded image objects while painting the page.
-  const viewport = page.getViewport({ scale: 0.5 });
   const renderCanvas = document.createElement("canvas");
   renderCanvas.width = Math.max(1, Math.ceil(viewport.width));
   renderCanvas.height = Math.max(1, Math.ceil(viewport.height));
@@ -284,6 +346,15 @@ export function choosePdfImageForGroup(
     images.map((image) => ({ pageNumber: Number(pageNumber), image })),
   );
   return allImages.length === 1 ? allImages[0] : null;
+}
+
+export function choosePdfImageForGroupOnSourcePage(
+  sourcePage: number | null,
+  imagesByPage: Record<number, File[]>,
+): { pageNumber: number; image: File } | null {
+  if (!sourcePage) return null;
+  const images = imagesByPage[sourcePage] ?? [];
+  return images.length === 1 ? { pageNumber: sourcePage, image: images[0] } : null;
 }
 
 export async function extractPdfImagesFromPages(
