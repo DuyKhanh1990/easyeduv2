@@ -541,13 +541,18 @@ export function classifyIELTSReadingQuestionRanges(
     const sectionEnd = nextHeading?.index ?? sourceText.length;
     const sectionText = sourceText.slice(rangeEnd, sectionEnd);
     const classification = classifyQuestionRange(start, end, sectionText);
-    const expectedChoiceCount = getDeclaredChoiceCount(sectionText);
+    const answerFormat = getCanonicalAnswerFormat(classification, sectionText);
+    const extractedBankCount = answerFormat.choiceSource === "shared_bank"
+      ? extractIELTSReadingLetterBank(sourceText, start, end).length
+      : 0;
+    const expectedChoiceCount = getDeclaredChoiceCount(sectionText) ??
+      (extractedBankCount > 0 ? extractedBankCount : null);
     const answerBoxRange = getPrintedAnswerBoxRange(sectionText);
     return {
       ...classification,
       ...(expectedChoiceCount !== null ? { expectedChoiceCount } : {}),
       ...(answerBoxRange ? { answerBoxRange } : {}),
-      answerFormat: getCanonicalAnswerFormat(classification, sectionText),
+      answerFormat,
     };
   });
 }

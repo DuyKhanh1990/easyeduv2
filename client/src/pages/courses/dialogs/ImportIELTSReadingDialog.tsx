@@ -381,6 +381,33 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     ),
     [parts],
   );
+  const readingRecognitionSummary = useMemo(() => {
+    if (selectedSkill !== "reading") return null;
+    const counts: Record<IELTSAnswerFormat["responseType"], number> = {
+      single_select: 0,
+      multi_select: 0,
+      text_entry: 0,
+      matching: 0,
+      unknown: 0,
+    };
+    for (const part of parts) {
+      for (const group of part.groups) {
+        const firstQuestion = group.questions[0];
+        const answerFormat = group.answerFormat ??
+          firstQuestion?.answerFormat ??
+          (firstQuestion
+            ? inferIELTSAnswerFormat(firstQuestion, (group.choiceBank?.length ?? 0) > 0)
+            : null);
+        if (!answerFormat) continue;
+        const slotCount = group.questions.reduce(
+          (count, question) => count + getIELTSQuestionSlotCount(question),
+          0,
+        );
+        counts[answerFormat.responseType] += slotCount;
+      }
+    }
+    return counts;
+  }, [parts, selectedSkill]);
   const sourceQuestionWarnings = useMemo(() => {
     if ((selectedSkill !== "reading" && selectedSkill !== "listening") || !sourceQuestionNumbers?.length) return [];
     const assignedNumbers = parts.flatMap((part) => part.groups.flatMap((group) => {
@@ -1218,6 +1245,21 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                   )}
                 </div>
               </div>
+              {!showFullExamPreview && selectedSkill === "reading" && readingRecognitionSummary && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Tổng hợp phân loại Reading">
+                  <span className="font-medium text-muted-foreground">Nhận diện theo PDF:</span>
+                  {([
+                    ["single_select", "Chọn một"],
+                    ["multi_select", "Chọn nhiều"],
+                    ["text_entry", "Điền từ"],
+                    ["unknown", "Cần rà soát"],
+                  ] as const).map(([type, label]) => readingRecognitionSummary[type] > 0 && (
+                    <Badge key={type} variant={type === "unknown" ? "destructive" : "outline"}>
+                      {label}: {readingRecognitionSummary[type]} câu
+                    </Badge>
+                  ))}
+                </div>
+              )}
               {!showFullExamPreview && (
                 <div className="flex flex-wrap gap-1.5">
                   {parts.map((part) => {

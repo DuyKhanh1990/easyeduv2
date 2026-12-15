@@ -22,9 +22,14 @@ import {
   repairReadingDropdownQuestionMarkers,
   repairReadingChoiceBankSummary,
   repairReadingFillBlankQuestions,
+  repairReadingIndependentTextEntryQuestions,
   replaceNumberedBlankMarkersWithDropdownMarkers,
 } from "../lib/ielts-reading-repair";
 import { getIELTSReadingQuestionInventory } from "../lib/ielts-reading-question-inventory";
+import {
+  assignIELTSReadingQuestionNumbers,
+  validateIELTSReadingQuestionInventory,
+} from "../lib/ielts-reading-slot-integrity";
 import {
   classifyIELTSReadingQuestionRanges,
   buildIELTSMultiSelectQuestion,
@@ -723,7 +728,37 @@ function normalizeIELTSImport(
       let normalizedInstructionsText = instructionsText;
       const isClassifiedTextSummary = sourceClassification?.family === "text_completion" &&
         sourceClassification.layout === "continuous_text";
+      const isClassifiedTextIndependent = sourceClassification?.family === "text_completion" &&
+        sourceClassification.layout === "independent_items";
       const isClassifiedMultipleSelection = sourceClassification?.family === "multiple_selection";
+      if (
+        sectionType === "reading" &&
+        isClassifiedTextIndependent &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const sourceStems = extractIELTSReadingIndependentQuestionStems(
+          sourceText,
+          answerSlotStart,
+          answerSlotEnd,
+        );
+        const repair = repairReadingIndependentTextEntryQuestions(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          sourceStems,
+        );
+        if (repair.safe && repair.repaired) {
+          rawQuestions = repair.questions;
+          warnings.push(
+            `Đã chuẩn hóa Questions ${answerSlotStart}–${answerSlotEnd} thành ô điền riêng theo số câu và nội dung PDF; hãy rà soát trước khi lưu.`,
+          );
+        } else if (!repair.safe) {
+          const warning =
+            `Không trích được đủ từng câu tự điền trong Questions ${answerSlotStart}–${answerSlotEnd}; cần rà soát thủ công.`;
+          warnings.push(warning);
+          questionNumberingWarnings.push(warning);
+        }
+      }
       if (
         sectionType === "reading" &&
         answerSlotStart !== null &&
@@ -1087,6 +1122,28 @@ function normalizeIELTSImport(
           correctAnswer: question.type === "single_choice" ? question.correctAnswer : null,
         }));
       }
+      if (
+        sourceClassification?.answerFormat.responseType === "single_select" &&
+        sourceClassification.answerFormat.choiceSource === "per_question" &&
+        sourceClassification.answerFormat.control === "radio" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null &&
+        questions.length === answerSlotEnd - answerSlotStart + 1 &&
+        questions.every((question) =>
+          (question.type === "single_choice" || question.type === "multiple_choice") &&
+          Array.isArray(question.options) &&
+          question.options.length >= 2,
+        )
+      ) {
+        questions = questions.map((question) => ({
+          ...question,
+          type: "single_choice",
+          displayMode: "radio",
+          correctAnswer: question.correctAnswer && !question.correctAnswer.includes(",")
+            ? question.correctAnswer
+            : null,
+        }));
+      }
 
       if (
         isClassifiedMultipleSelection &&
@@ -1288,6 +1345,42 @@ function normalizeIELTSImport(
         });
       }
 
+      if (
+        sectionType === "reading" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const assignment = assignIELTSReadingQuestionNumbers(
+          questions,
+          { start: answerSlotStart, end: answerSlotEnd },
+          getIELTSAnswerSlotCount,
+        );
+        if (assignment.safe) {
+          questions = assignment.questions.map((question) => {
+            if (
+              (question.type !== "fill_blank" && question.type !== "dropdown") ||
+              !Array.isArray(question.options) ||
+              question.options.length !== question.questionNumbers.length
+            ) {
+              return question;
+            }
+            const options = question.options.map((option: any, index: number) => ({
+              ...option,
+              id: String(question.questionNumbers[index]),
+            }));
+            const markers = [...question.content.matchAll(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi)];
+            let markerIndex = 0;
+            const content = markers.length === question.questionNumbers.length
+              ? question.content.replace(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, () => {
+                  const number = question.questionNumbers[markerIndex++];
+                  return question.type === "dropdown" ? `[[select:${number}]]` : `{${number}}`;
+                })
+              : question.content;
+            return { ...question, options, content };
+          });
+        }
+      }
+
       const answerSlotCount = sectionType === "writing"
         ? countIELTSWritingPrompts(questions)
         : questions.reduce(
@@ -1306,12 +1399,13 @@ function normalizeIELTSImport(
             `Nhóm ${rangeTitle} ở Part ${partNumber} có ${answerSlotCount} ô trả lời, nhưng phạm vi yêu cầu ${expectedSlotCount}; cần kiểm tra trước khi lưu.`,
           );
         }
-        const declaredQuestionNumbers = rawQuestions.flatMap((question: any) =>
+        const questionNumberSource = sectionType === "reading" ? questions : rawQuestions;
+        const declaredQuestionNumbers = questionNumberSource.flatMap((question: any) =>
           Array.isArray(question?.questionNumbers)
             ? question.questionNumbers.map(Number).filter((value: number) => Number.isInteger(value))
             : [],
         );
-        const everyQuestionHasDeclaredNumbers = rawQuestions.every((question: any) =>
+        const everyQuestionHasDeclaredNumbers = questionNumberSource.every((question: any) =>
           Array.isArray(question?.questionNumbers),
         );
         if (everyQuestionHasDeclaredNumbers) {
@@ -1322,7 +1416,7 @@ function normalizeIELTSImport(
           const hasExactDeclaredNumbers = declaredQuestionNumbers.length === expectedSlotCount &&
             new Set(declaredQuestionNumbers).size === expectedSlotCount &&
             expectedNumbers.every((number) => declaredQuestionNumbers.includes(number));
-          const fillBlankNumbersMatch = rawQuestions.every((question: any) => {
+          const fillBlankNumbersMatch = questionNumberSource.every((question: any) => {
             if (question?.type !== "fill_blank") return true;
             const optionNumbers = Array.isArray(question?.options)
               ? question.options.map((option: any) => Number(option?.id))
@@ -1371,6 +1465,21 @@ function normalizeIELTSImport(
             );
           }
         }
+      }
+      if (
+        sectionType === "reading" &&
+        sourceClassification &&
+        questions.some((question) =>
+          !isIELTSAnswerFormatCompatible(
+            sourceClassification.answerFormat,
+            question,
+            choiceBank.length > 0,
+          ),
+        )
+      ) {
+        const warning =
+          `Cấu trúc câu Reading Questions ${answerSlotStart}–${answerSlotEnd} chưa khớp loại đã nhận diện từ PDF; cần rà soát trước khi lưu.`;
+        warnings.push(warning);
       }
       if (
         sectionType === "listening" &&
@@ -1582,6 +1691,32 @@ function normalizeIELTSImport(
           `Part ${partNumber} thường có 10 câu (${expectedNumbers[0]}–${expectedNumbers[9]}); PDF hiện có ${partNumbers.length} số câu được nhận diện.`,
         );
       }
+    }
+  }
+  if (selectedSkill === "reading" && sourceQuestionNumbers?.length) {
+    const assignedReadingQuestionNumbers = parts.flatMap((part) =>
+      part.groups.flatMap((group) =>
+        group.questions.flatMap((question) =>
+          Array.isArray(question.questionNumbers)
+            ? question.questionNumbers.map(Number).filter(Number.isInteger)
+            : [],
+        ),
+      ),
+    );
+    const inventory = validateIELTSReadingQuestionInventory(
+      sourceQuestionNumbers,
+      assignedReadingQuestionNumbers,
+    );
+    if (!inventory.valid) {
+      const details = [
+        inventory.duplicated.length ? `trùng ${inventory.duplicated.join(", ")}` : "",
+        inventory.unexpected.length ? `ngoài dải ${inventory.unexpected.join(", ")}` : "",
+        inventory.missing.length ? `thiếu ${inventory.missing.join(", ")}` : "",
+      ].filter(Boolean).join("; ");
+      const warning =
+        `Số câu Reading sau chuẩn hóa chưa khớp đầy đủ với PDF${details ? ` (${details})` : ""}; cần rà soát trước khi lưu.`;
+      warnings.push(warning);
+      questionNumberingWarnings.push(warning);
     }
   }
   if (unansweredCount > 0) {
@@ -1835,6 +1970,7 @@ Giữ đúng thứ tự Speaking Part 1, Part 2, Part 3 và các câu hỏi/cue 
 function buildIELTSImportSystemPrompt(
   skill: IELTSImportSkill,
   sourceQuestionNumbers: number[] | null = null,
+  readingClassifications: IELTSReadingQuestionClassification[] = [],
   listeningClassifications: IELTSListeningQuestionClassification[] = [],
 ): string {
   if (skill === "writing") {
@@ -1848,7 +1984,14 @@ Trong mỗi question, thêm "questionNumbers": mảng số nguyên gồm đúng 
 Với fill_blank, questionNumbers phải khớp chính xác options[].id; với matching, mỗi cặp nối là một slot và số tương ứng nằm trong questionNumbers.
 Số đáp án lựa chọn trong choiceBank/options không phải số câu hỏi.`
       : `\n\nNếu PDF không có danh sách số câu do hệ thống trích được, hãy bám chính xác các dải câu in trong PDF. Mỗi question cần có "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot.`;
-    return `${IELTS_READING_ONLY_IMPORT_SYSTEM_PROMPT}${inventoryInstructions}`;
+    const classificationInstructions = readingClassifications.length
+      ? `\n\nPHÂN LOẠI READING ĐÃ ĐỐI CHIẾU VỚI CHỈ DẪN TRÊN PDF (ưu tiên bảng này hơn suy đoán):
+${readingClassifications.map(({ start, end, family, answerFormat, selectionCount, expectedChoiceCount, confidence, evidence }) =>
+  `Questions ${start}–${end}: ${answerFormat.responseType}/${answerFormat.control}/${answerFormat.layout}; nguồn lựa chọn=${answerFormat.choiceSource}; dạng=${family}; ${answerFormat.reusePolicy === "not_applicable" ? "không áp dụng tái sử dụng" : `tái sử dụng=${answerFormat.reusePolicy}`}${selectionCount ? `; chọn ${selectionCount}` : ""}${expectedChoiceCount ? `; ngân hàng có ${expectedChoiceCount} lựa chọn` : ""}; độ tin cậy=${confidence}; căn cứ=${evidence}`,
+).join("\n")}
+Mỗi group phải theo đúng loại/control/layout ở dòng tương ứng. Mỗi câu text_entry độc lập phải là một fill_blank riêng, có placeholder {N} ở nội dung và options[].id=N. Không biến câu chọn một thành điền từ, không biến danh sách dùng chung thành phương án riêng từng câu. Nếu một dòng ghi unknown hoặc độ tin cậy thấp, giữ nội dung/số câu đọc được và ghi cảnh báo, không tự đoán loại.`
+      : "\n\nKhông trích được nhóm phân loại Reading đáng tin cậy; hãy dựa vào từng hướng dẫn in trên PDF và ghi cảnh báo nếu chưa xác định chắc.";
+    return `${IELTS_READING_ONLY_IMPORT_SYSTEM_PROMPT}${inventoryInstructions}${classificationInstructions}`;
   }
   if (skill === "listening") {
     const inventoryInstructions = sourceQuestionNumbers
@@ -2661,6 +2804,7 @@ export function registerAIRoutes(app: Express) {
         const systemPrompt = buildIELTSImportSystemPrompt(
           selectedSkill,
           sourceQuestionNumbers,
+          sourceQuestionClassifications,
           listeningClassifications,
         );
         console.info("[IELTS Import] Document routing:", {
@@ -2673,6 +2817,7 @@ export function registerAIRoutes(app: Express) {
             family: classification.family,
             responseMode: classification.responseMode,
             layout: classification.layout,
+            expectedChoiceCount: classification.expectedChoiceCount ?? null,
             confidence: classification.confidence,
           })),
           listeningClassifications: listeningClassifications.map((classification) => ({

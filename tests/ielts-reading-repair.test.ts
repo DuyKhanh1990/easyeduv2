@@ -3,6 +3,7 @@ import {
   repairReadingChoiceBankSummary,
   repairReadingDropdownQuestionMarkers,
   repairReadingFillBlankQuestions,
+  repairReadingIndependentTextEntryQuestions,
 } from "../server/lib/ielts-reading-repair";
 
 describe("repairReadingFillBlankQuestions", () => {
@@ -105,6 +106,53 @@ describe("repairReadingFillBlankQuestions", () => {
     expect(result.questions[0].content.match(/\{(?:10|11|12|13)\}/g)).toHaveLength(4);
     expect((result.questions[0].options as Array<{ id: string }>).map((option) => option.id))
       .toEqual(["10", "11", "12", "13"]);
+  });
+});
+
+describe("repairReadingIndependentTextEntryQuestions", () => {
+  it("rebuilds one text-input question per printed short-answer number", () => {
+    const stems = [
+      { questionNumber: 6, content: "The first question from the passage." },
+      { questionNumber: 7, content: "The second question from the passage." },
+      { questionNumber: 8, content: "The third question from the passage." },
+      { questionNumber: 9, content: "The fourth question from the passage." },
+    ];
+    const result = repairReadingIndependentTextEntryQuestions(
+      [
+        { type: "single_choice", content: "AI incorrectly treated these as options." },
+      ],
+      { start: 6, end: 9 },
+      stems,
+    );
+
+    expect(result).toMatchObject({ repaired: true, safe: true });
+    expect(result.questions).toHaveLength(4);
+    expect(result.questions.map((question) => question.type)).toEqual([
+      "fill_blank", "fill_blank", "fill_blank", "fill_blank",
+    ]);
+    expect(result.questions.map((question) => question.questionNumbers)).toEqual([
+      [6], [7], [8], [9],
+    ]);
+    expect(result.questions.map((question) => question.content)).toEqual([
+      "The first question from the passage. {6}",
+      "The second question from the passage. {7}",
+      "The third question from the passage. {8}",
+      "The fourth question from the passage. {9}",
+    ]);
+    expect(result.questions.map((question) =>
+      (question.options as Array<{ id: string }>)[0].id,
+    )).toEqual(["6", "7", "8", "9"]);
+  });
+
+  it("does not invent missing printed stems", () => {
+    const questions = [{ type: "essay", content: "keep the AI result" }];
+    const result = repairReadingIndependentTextEntryQuestions(
+      questions,
+      { start: 6, end: 9 },
+      [{ questionNumber: 6, content: "Only one source stem." }],
+    );
+
+    expect(result).toEqual({ questions, repaired: false, safe: false });
   });
 });
 

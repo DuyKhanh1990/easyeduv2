@@ -467,6 +467,61 @@ describe("classifyIELTSReadingQuestionRanges", () => {
     });
   });
 
+  it("classifies all question groups in the supplied Reading Test 02 and 03 PDFs", () => {
+    const test02 = [
+      "Questions 1-5 Do the following statements agree with the information? TRUE FALSE NOT GIVEN.",
+      "Questions 6-9 Complete the sentences below. Choose NO MORE THAN TWO WORDS from the passage.",
+      "6 A short answer prompt. 7 Another short answer prompt. 8 A third prompt. 9 A fourth prompt.",
+      "Questions 10-13 Complete the summary below. Choose ONE WORD from the passage.",
+      "The first result 10........ then 11........, followed by 12........ and 13........",
+      "Questions 14-18 Choose the correct heading for each paragraph from the list of headings below.",
+      "i First heading ii Second heading iii Third heading iv Fourth heading v Fifth heading vi Sixth heading vii Seventh heading viii Eighth heading ix Ninth heading.",
+      "Questions 19-24 Match each researcher with the correct finding. A. Researcher one B. Researcher two C. Researcher three D. Researcher four.",
+      "Questions 25-26 Choose the correct letter, A, B, C or D, for each question.",
+      "25 First question? A. One B. Two C. Three D. Four. 26 Second question? A. One B. Two C. Three D. Four.",
+      "Questions 27-31 Choose the correct letter, A, B, C or D, for each question.",
+      "27 Question? A. One B. Two C. Three D. Four. 28 Question? A. One B. Two C. Three D. Four.",
+      "Questions 32-40 Answer the questions below. Choose NO MORE THAN THREE WORDS from the passage.",
+      "32 First prompt. 33 Second prompt. 34 Third prompt. 35 Fourth prompt. 36 Fifth prompt. 37 Sixth prompt. 38 Seventh prompt. 39 Eighth prompt. 40 Ninth prompt.",
+    ].join("\n");
+    const test03 = [
+      "Questions 1-3 Choose the correct letter, A, B, C or D, for each question.",
+      "Questions 4-8 Match each statement with the correct visitor category. Please choose A, B or C for each statement. A. Festival visitors B. Picnic visitors C. Both groups.",
+      "4 First statement. 5 Second statement. 6 Third statement. 7 Fourth statement. 8 Fifth statement.",
+      "Questions 9-13 Complete the sentences below. Choose NO MORE THAN TWO WORDS from the passage.",
+      "9 First prompt. 10 Second prompt. 11 Third prompt. 12 Fourth prompt. 13 Fifth prompt.",
+      "Questions 14-19 Do the following statements agree with the information? YES NO NOT GIVEN.",
+      "Questions 20-23 Answer the questions below. Choose NO MORE THAN TWO WORDS from the passage.",
+      "Questions 24-26 Choose the correct letter, A, B, C or D, for each question.",
+      "Questions 27-30 Choose the correct heading for each paragraph from the list of headings below. i First heading ii Second heading iii Third heading iv Fourth heading v Fifth heading vi Sixth heading vii Seventh heading.",
+      "Questions 31-35 Match each statement with the correct visitor category. Please choose A, B or C for each answer. A. Category one B. Category two C. Both categories.",
+      "Questions 36-40 Complete the summary below. Choose the correct letter, A-K, for each answer.",
+      "The process 36........ begins with 37........ and continues through 38........, 39........ and 40......... A. First B. Second C. Third D. Fourth E. Fifth F. Sixth G. Seventh H. Eighth I. Ninth J. Tenth K. Eleventh.",
+    ].join("\n");
+
+    const classifications02 = classifyIELTSReadingQuestionRanges(test02);
+    const classifications03 = classifyIELTSReadingQuestionRanges(test03);
+
+    expect(classifications02.map(({ start, end }) => `${start}-${end}`)).toEqual([
+      "1-5", "6-9", "10-13", "14-18", "19-24", "25-26", "27-31", "32-40",
+    ]);
+    expect(classifications02.map(({ answerFormat }) => answerFormat.responseType)).toEqual([
+      "single_select", "text_entry", "text_entry", "single_select",
+      "single_select", "single_select", "single_select", "text_entry",
+    ]);
+    expect(classifications02[3].expectedChoiceCount).toBe(9);
+    expect(classifications02[4].expectedChoiceCount).toBe(4);
+
+    expect(classifications03.map(({ start, end }) => `${start}-${end}`)).toEqual([
+      "1-3", "4-8", "9-13", "14-19", "20-23", "24-26", "27-30", "31-35", "36-40",
+    ]);
+    expect(classifications03.map(({ answerFormat }) => answerFormat.responseType)).toEqual([
+      "single_select", "single_select", "text_entry", "single_select",
+      "text_entry", "single_select", "single_select", "single_select", "single_select",
+    ]);
+    expect(classifications03.find(({ start }) => start === 31)?.expectedChoiceCount).toBe(3);
+  });
+
   it("keeps each printed answer slot single-select when two letters are requested", () => {
     const sourceText = [
       "Questions 25-26 Choose TWO letters, A-E, for the two answers.",

@@ -23,6 +23,98 @@ export type ReadingChoiceBankSummaryRepair = {
   repaired: boolean;
 };
 
+export type ReadingIndependentQuestionStem = {
+  questionNumber: number;
+  content: string;
+};
+
+export type ReadingIndependentTextEntryRepair = {
+  questions: RawFillBlankQuestion[];
+  repaired: boolean;
+  safe: boolean;
+};
+
+/**
+ * Rebuilds individually numbered short-answer items as text inputs when the
+ * printed question stems and their complete range were extracted from the PDF.
+ */
+export function repairReadingIndependentTextEntryQuestions(
+  rawQuestions: RawFillBlankQuestion[],
+  range: QuestionRange,
+  stems: ReadingIndependentQuestionStem[],
+): ReadingIndependentTextEntryRepair {
+  const expectedIds = Array.from(
+    { length: range.end - range.start + 1 },
+    (_, index) => range.start + index,
+  );
+  if (
+    expectedIds.length < 1 ||
+    stems.length !== expectedIds.length ||
+    stems.some((stem, index) =>
+      stem.questionNumber !== expectedIds[index] || !stem.content.trim(),
+    )
+  ) {
+    return { questions: rawQuestions, repaired: false, safe: false };
+  }
+
+  const alreadyValid = rawQuestions.length === expectedIds.length &&
+    rawQuestions.every((question, index) => {
+      const expectedId = String(expectedIds[index]);
+      const optionIds = Array.isArray(question.options)
+        ? question.options.map((option: any) => String(option?.id ?? ""))
+        : [];
+      const questionNumbers = Array.isArray(question.questionNumbers)
+        ? question.questionNumbers.map(String)
+        : [];
+      return question.type === "fill_blank" &&
+        questionNumbers.join(",") === expectedId &&
+        optionIds.join(",") === expectedId &&
+        typeof question.content === "string" &&
+        new RegExp(`\\{${expectedId}\\}`).test(question.content);
+    });
+  if (alreadyValid) {
+    return { questions: rawQuestions, repaired: false, safe: true };
+  }
+
+  const questions = stems.map((stem, index) => {
+    const expectedId = String(expectedIds[index]);
+    const template = rawQuestions[index] ?? {
+      type: "fill_blank",
+      title: null,
+      content: "",
+      options: [],
+      correctAnswer: null,
+      score: "1",
+      difficulty: null,
+      explanation: null,
+      reviewNotes: [],
+    };
+    const existingOption = template.type === "fill_blank" &&
+      Array.isArray(template.options)
+      ? template.options.find((option: any) => String(option?.id ?? "") === expectedId)
+      : null;
+    const answers = Array.isArray(existingOption?.answers)
+      ? existingOption.answers.filter((answer: unknown) => typeof answer === "string")
+      : [];
+
+    return {
+      ...template,
+      type: "fill_blank",
+      title: null,
+      content: `${stem.content.trim()} {${expectedId}}`,
+      questionNumbers: [expectedIds[index]],
+      options: [{
+        id: expectedId,
+        score: Number(existingOption?.score) > 0 ? Number(existingOption.score) : 1,
+        answers,
+      }],
+      correctAnswer: null,
+      score: "1",
+    };
+  });
+  return { questions, repaired: true, safe: true };
+}
+
 export function replaceNumberedBlankMarkersWithDropdownMarkers(content: string): string {
   return content.replace(/\{\d+\}/g, "[[select]]");
 }
