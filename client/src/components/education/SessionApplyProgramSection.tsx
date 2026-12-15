@@ -267,7 +267,7 @@ export function SessionApplyProgramSection({
     <>
       {/* Apply Program Dialog */}
       <Dialog open={isApplyProgramOpen} onOpenChange={setIsApplyProgramOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="w-[80vw] max-w-[80vw]">
           <DialogHeader>
             <DialogTitle>Áp dụng chương trình học</DialogTitle>
             <DialogDescription>Chọn chương trình và phạm vi buổi học để áp dụng nội dung</DialogDescription>
@@ -341,10 +341,10 @@ export function SessionApplyProgramSection({
                   <SelectTrigger data-testid="select-apply-program-content-start">
                     <SelectValue placeholder={applyProgramId ? "Chọn buổi nội dung..." : "Chọn chương trình trước"} />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-w-[76vw]">
                     {programSessionOptions.map(({ sessionNumber, titles }) => (
                       <SelectItem key={sessionNumber} value={String(sessionNumber)}>
-                        <span className="truncate">
+                        <span className="block max-w-[70vw] truncate">
                           Buổi {sessionNumber}{titles.length > 0 ? ` — ${titles.join(" · ")}` : " — Chưa có tiêu đề"}
                         </span>
                       </SelectItem>
