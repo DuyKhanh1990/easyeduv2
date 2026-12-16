@@ -18,7 +18,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from "@/components/ui/select";
 import {
-  Settings2, Plus, Trash2, Pencil, Tag, TrendingUp, TrendingDown,
+  Settings2, Plus, Trash2, Pencil, Tag, TrendingUp, TrendingDown, Folder, FolderPlus,
   Percent, DollarSign, Lock, Loader2, Bell, BellRing, Clock, Save, Search, Eye,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -1576,30 +1576,50 @@ function DebtReminderTab() {
 type FinanceFundRow = {
   id: string;
   locationId: string;
-  parentFundId: string | null;
+  groupId: string | null;
   locationName: string;
   code: string;
   name: string;
   isActive: boolean;
+  balance: string;
   createdByName: string | null;
 };
 
-type FinanceFundForm = Omit<FinanceFundRow, "id" | "locationName" | "createdByName">;
+type FinanceFundGroupRow = {
+  id: string;
+  name: string;
+  isSystem: boolean;
+  sortOrder: number;
+};
+
+type FinanceFundForm = {
+  locationId: string;
+  groupId: string | null;
+  code: string;
+  name: string;
+  isActive: boolean;
+};
 
 const emptyFundForm: FinanceFundForm = {
   locationId: "",
-  parentFundId: null,
+  groupId: null,
   code: "",
   name: "",
   isActive: true,
 };
 
+const UNGROUPED_FUNDS_ID = "__ungrouped__";
+
 function FundsTab({ perm }: { perm: ConfigTabPerm }) {
   const { t } = useLanguage();
   const { toast } = useToast();
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [fundDialogOpen, setFundDialogOpen] = useState(false);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [editingFund, setEditingFund] = useState<FinanceFundRow | null>(null);
+  const [editingGroup, setEditingGroup] = useState<FinanceFundGroupRow | null>(null);
   const [form, setForm] = useState<FinanceFundForm>(emptyFundForm);
+  const [groupName, setGroupName] = useState("");
+  const [selectedGroupId, setSelectedGroupId] = useState("");
   const canAdd = perm.canAdd;
   const canEdit = perm.canEdit;
   const canDelete = perm.canDelete;
@@ -1607,22 +1627,40 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
   const { data: funds = [], isLoading } = useQuery<FinanceFundRow[]>({
     queryKey: ["/api/finance/funds"],
   });
+  const { data: groups = [], isLoading: groupsLoading } = useQuery<FinanceFundGroupRow[]>({
+    queryKey: ["/api/finance/fund-groups"],
+  });
   const { data: locations = [] } = useQuery<Location[]>({
     queryKey: ["/api/locations"],
   });
 
-  const closeDialog = (force = false) => {
+  useEffect(() => {
+    if (!selectedGroupId && groups.length) setSelectedGroupId(groups[0].id);
+    if (selectedGroupId && selectedGroupId !== UNGROUPED_FUNDS_ID
+      && groups.length && !groups.some(group => group.id === selectedGroupId)) {
+      setSelectedGroupId(groups[0].id);
+    }
+  }, [groups, selectedGroupId]);
+
+  const closeFundDialog = (force = false) => {
     if (!force && (createMutation.isPending || updateMutation.isPending)) return;
-    setDialogOpen(false);
+    setFundDialogOpen(false);
     setEditingFund(null);
     setForm(emptyFundForm);
+  };
+
+  const closeGroupDialog = (force = false) => {
+    if (!force && (createGroupMutation.isPending || updateGroupMutation.isPending)) return;
+    setGroupDialogOpen(false);
+    setEditingGroup(null);
+    setGroupName("");
   };
 
   const createMutation = useMutation({
     mutationFn: (data: FinanceFundForm) => apiRequest("POST", "/api/finance/funds", data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
-      closeDialog(true);
+      closeFundDialog(true);
       toast({ title: t("financeConfig.fundAdded") });
     },
     onError: (error: any) => toast({
@@ -1637,7 +1675,7 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
       apiRequest("PUT", `/api/finance/funds/${id}`, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/finance/funds"] });
-      closeDialog(true);
+      closeFundDialog(true);
       toast({ title: t("financeConfig.fundUpdated") });
     },
     onError: (error: any) => toast({
@@ -1660,171 +1698,355 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
     }),
   });
 
-  const openCreate = () => {
+  const createGroupMutation = useMutation({
+    mutationFn: async (name: string): Promise<FinanceFundGroupRow> => {
+      const response = await apiRequest("POST", "/api/finance/fund-groups", { name });
+      return response.json();
+    },
+    onSuccess: (group: FinanceFundGroupRow) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-groups"] });
+      setSelectedGroupId(group.id);
+      closeGroupDialog(true);
+      toast({ title: t("financeConfig.fundGroupAdded") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const updateGroupMutation = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      apiRequest("PUT", `/api/finance/fund-groups/${id}`, { name }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-groups"] });
+      closeGroupDialog(true);
+      toast({ title: t("financeConfig.fundGroupUpdated") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/finance/fund-groups/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/fund-groups"] });
+      setSelectedGroupId(groups[0]?.id ?? "");
+      toast({ title: t("financeConfig.fundGroupDeleted") });
+    },
+    onError: (error: any) => toast({
+      title: t("financeConfig.error"),
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
+
+  const selectedGroup = groups.find(group => group.id === selectedGroupId) ?? null;
+  const ungroupedFunds = funds.filter(fund => !fund.groupId);
+  const visibleFunds = funds
+    .filter(fund => selectedGroupId === UNGROUPED_FUNDS_ID
+      ? !fund.groupId
+      : Boolean(selectedGroupId && fund.groupId === selectedGroupId))
+    .sort((a, b) => a.locationName.localeCompare(b.locationName, "vi") || a.code.localeCompare(b.code, "vi"));
+  const isSavingFund = createMutation.isPending || updateMutation.isPending;
+  const isSavingGroup = createGroupMutation.isPending || updateGroupMutation.isPending;
+  const canSaveFund = Boolean(
+    form.locationId
+    && (form.groupId || (editingFund && !editingFund.groupId))
+    && form.code.trim()
+    && form.name.trim(),
+  ) && !isSavingFund;
+  const canSaveGroup = Boolean(groupName.trim()) && !isSavingGroup;
+
+  const openCreateFund = () => {
     setEditingFund(null);
-    setForm({ ...emptyFundForm, locationId: locations[0]?.id ?? "" });
-    setDialogOpen(true);
+    setForm({
+      ...emptyFundForm,
+      locationId: locations[0]?.id ?? "",
+      groupId: selectedGroup?.id ?? null,
+    });
+    setFundDialogOpen(true);
   };
 
   const openEdit = (fund: FinanceFundRow) => {
     setEditingFund(fund);
     setForm({
       locationId: fund.locationId,
-      parentFundId: fund.parentFundId,
+      groupId: fund.groupId,
       code: fund.code,
       name: fund.name,
       isActive: fund.isActive,
     });
-    setDialogOpen(true);
+    setFundDialogOpen(true);
   };
 
-  const isSaving = createMutation.isPending || updateMutation.isPending;
-  const canSave = Boolean(form.locationId && form.code.trim() && form.name.trim()) && !isSaving;
-  const descendantFundIds = new Set<string>();
-  if (editingFund) {
-    const pendingIds = [editingFund.id];
-    while (pendingIds.length) {
-      const currentId = pendingIds.pop()!;
-      for (const fund of funds) {
-        if (fund.parentFundId === currentId && !descendantFundIds.has(fund.id)) {
-          descendantFundIds.add(fund.id);
-          pendingIds.push(fund.id);
-        }
-      }
-    }
-  }
-  const parentOptions = funds.filter(fund =>
-    fund.locationId === form.locationId
-    && fund.id !== editingFund?.id
-    && !descendantFundIds.has(fund.id),
-  );
+  const openCreateGroup = () => {
+    setEditingGroup(null);
+    setGroupName("");
+    setGroupDialogOpen(true);
+  };
+
+  const openEditGroup = (group: FinanceFundGroupRow) => {
+    setEditingGroup(group);
+    setGroupName(group.name);
+    setGroupDialogOpen(true);
+  };
 
   const handleSave = () => {
-    if (!canSave) return;
+    if (!canSaveFund) return;
     const payload = { ...form, code: form.code.trim(), name: form.name.trim() };
     if (editingFund) updateMutation.mutate({ id: editingFund.id, data: payload });
     else createMutation.mutate(payload);
   };
 
+  const handleSaveGroup = () => {
+    if (!canSaveGroup) return;
+    if (editingGroup) updateGroupMutation.mutate({ id: editingGroup.id, name: groupName.trim() });
+    else createGroupMutation.mutate(groupName.trim());
+  };
+
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <CardTitle className="text-base">{t("financeConfig.tab.funds")}</CardTitle>
+    <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <Card className="h-fit">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <CardTitle className="text-base">{t("financeConfig.fundGroups")}</CardTitle>
           {canAdd && (
-            <Button size="sm" onClick={openCreate} data-testid="button-add-finance-fund">
-              <Plus className="mr-1 h-4 w-4" />
-              {t("financeConfig.addNew")}
+            <Button size="sm" variant="outline" onClick={openCreateGroup} data-testid="button-add-fund-group">
+              <FolderPlus className="mr-1 h-4 w-4" />
+              {t("financeConfig.addFundGroup")}
             </Button>
           )}
-        </div>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : funds.length === 0 ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">
-            {t("financeConfig.noData")}
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-md border">
-            <table className="w-full min-w-[760px] text-sm">
-              <thead className="bg-muted/50 text-left">
-                <tr>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.code")}</th>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.fundName")}</th>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.fundParent")}</th>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.location")}</th>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.status")}</th>
-                  <th className="px-4 py-3 font-medium">{t("financeConfig.createdBy")}</th>
-                  <th className="px-4 py-3 text-right font-medium">{t("financeConfig.management")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {funds.map((fund) => (
-                  <tr key={fund.id} className="hover:bg-muted/30" data-testid={`finance-fund-row-${fund.id}`}>
-                    <td className="px-4 py-3 font-mono">{fund.code}</td>
-                    <td className="px-4 py-3 font-medium">{fund.name}</td>
-                    <td className="px-4 py-3">{fund.parentFundId
-                      ? funds.find(parent => parent.id === fund.parentFundId)?.name ?? "—"
-                      : "—"}</td>
-                    <td className="px-4 py-3">{fund.locationName}</td>
-                    <td className="px-4 py-3">
-                      <Badge className={fund.isActive
-                        ? "bg-green-100 text-green-700 hover:bg-green-100"
-                        : "bg-muted text-muted-foreground hover:bg-muted"}>
-                        {fund.isActive ? t("financeConfig.active") : t("financeConfig.inactive")}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{fund.createdByName || "—"}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1">
-                        {canEdit && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            aria-label={t("financeConfig.editFund", { code: fund.code })}
-                            onClick={() => openEdit(fund)}
-                            data-testid={`button-edit-finance-fund-${fund.id}`}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                        )}
-                        {canDelete && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 hover:text-destructive"
-                            aria-label={t("financeConfig.deleteFund", { code: fund.code })}
-                            onClick={() => {
-                              if (window.confirm(t("financeConfig.confirmDeleteFund", { code: fund.code }))) {
-                                deleteMutation.mutate(fund.id);
-                              }
-                            }}
-                            disabled={deleteMutation.isPending}
-                            data-testid={`button-delete-finance-fund-${fund.id}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </CardContent>
+        </CardHeader>
+        <CardContent className="space-y-1 px-3">
+          {groupsLoading ? (
+            <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : (
+            <>
+              {groups.map(group => {
+                const childCount = funds.filter(fund => fund.groupId === group.id).length;
+                const isSelected = selectedGroupId === group.id;
+                return (
+                  <div
+                    key={group.id}
+                    className={cn(
+                      "group flex items-center gap-1 rounded-md border border-transparent px-2 py-2",
+                      isSelected ? "border-primary/20 bg-primary/5" : "hover:bg-muted/60",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupId(group.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      aria-current={isSelected ? "true" : undefined}
+                      data-testid={`button-select-fund-group-${group.id}`}
+                    >
+                      <Folder className={cn("h-4 w-4 shrink-0", isSelected ? "text-primary" : "text-muted-foreground")} />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{group.name}</span>
+                      <Badge variant="secondary" className="shrink-0">{childCount}</Badge>
+                    </button>
+                    {!group.isSystem && canEdit && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0"
+                        aria-label={t("financeConfig.editFundGroup", { name: group.name })}
+                        onClick={() => openEditGroup(group)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {!group.isSystem && canDelete && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 shrink-0 hover:text-destructive"
+                        aria-label={t("financeConfig.deleteFundGroup", { name: group.name })}
+                        onClick={() => {
+                          if (window.confirm(t("financeConfig.confirmDeleteFundGroup", { name: group.name }))) {
+                            deleteGroupMutation.mutate(group.id);
+                          }
+                        }}
+                        disabled={deleteGroupMutation.isPending}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+              {ungroupedFunds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroupId(UNGROUPED_FUNDS_ID)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-md border px-2 py-2 text-left",
+                    selectedGroupId === UNGROUPED_FUNDS_ID
+                      ? "border-primary/20 bg-primary/5"
+                      : "border-transparent hover:bg-muted/60",
+                  )}
+                >
+                  <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{t("financeConfig.ungroupedFunds")}</span>
+                  <Badge variant="secondary">{ungroupedFunds.length}</Badge>
+                </button>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) closeDialog(); }}>
+      <Card className="min-w-0">
+        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0 pb-3">
+          <div className="min-w-0">
+            <CardTitle className="truncate text-base">
+              {selectedGroup?.name ?? (selectedGroupId === UNGROUPED_FUNDS_ID
+                ? t("financeConfig.ungroupedFunds")
+                : t("financeConfig.selectFundGroup"))}
+            </CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t("financeConfig.fundCount", { count: visibleFunds.length })}
+            </p>
+          </div>
+          {canAdd && selectedGroup && (
+            <Button size="sm" onClick={openCreateFund} data-testid="button-add-child-fund">
+              <Plus className="mr-1 h-4 w-4" />
+              {t("financeConfig.addChildFund")}
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent>
+          {isLoading || groupsLoading ? (
+            <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : !selectedGroupId ? (
+            <div className="py-12 text-center text-sm text-muted-foreground">{t("financeConfig.selectFundGroup")}</div>
+          ) : visibleFunds.length === 0 ? (
+            <div className="rounded-md border border-dashed py-12 text-center">
+              <Folder className="mx-auto mb-2 h-8 w-8 text-muted-foreground/50" />
+              <p className="text-sm text-muted-foreground">{t("financeConfig.noChildFunds")}</p>
+              {canAdd && selectedGroup && (
+                <Button className="mt-3" size="sm" onClick={openCreateFund}>
+                  <Plus className="mr-1 h-4 w-4" />
+                  {t("financeConfig.addChildFund")}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full min-w-[900px] text-sm">
+                <thead className="bg-muted/50 text-left">
+                  <tr>
+                    <th className="w-14 px-3 py-3 text-center font-medium">#</th>
+                    <th className="px-3 py-3 font-medium">{t("financeConfig.fundCode")}</th>
+                    <th className="px-3 py-3 font-medium">{t("financeConfig.fundName")}</th>
+                    <th className="px-3 py-3 font-medium">{t("financeConfig.location")}</th>
+                    <th className="px-3 py-3 text-right font-medium">{t("financeConfig.fundBalance")}</th>
+                    <th className="px-3 py-3 font-medium">{t("financeConfig.status")}</th>
+                    <th className="px-3 py-3 font-medium">{t("financeConfig.createdBy")}</th>
+                    <th className="px-3 py-3 text-right font-medium">{t("financeConfig.management")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {visibleFunds.map((fund, index) => (
+                    <tr key={fund.id} className="hover:bg-muted/30" data-testid={`finance-fund-row-${fund.id}`}>
+                      <td className="px-3 py-3 text-center font-mono text-muted-foreground">{index + 1}</td>
+                      <td className="px-3 py-3 font-mono">{fund.code}</td>
+                      <td className="px-3 py-3 font-medium">{fund.name}</td>
+                      <td className="px-3 py-3">{fund.locationName}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        {Number(fund.balance || 0).toLocaleString("vi-VN")} ₫
+                      </td>
+                      <td className="px-3 py-3">
+                        <Badge className={fund.isActive
+                          ? "bg-green-100 text-green-700 hover:bg-green-100"
+                          : "bg-muted text-muted-foreground hover:bg-muted"}>
+                          {fund.isActive ? t("financeConfig.active") : t("financeConfig.inactive")}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-3 text-muted-foreground">{fund.createdByName || "—"}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex justify-end gap-1">
+                          {canEdit && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              aria-label={t("financeConfig.editFund", { code: fund.code })}
+                              onClick={() => openEdit(fund)}
+                              data-testid={`button-edit-finance-fund-${fund.id}`}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {canDelete && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 hover:text-destructive"
+                              aria-label={t("financeConfig.deleteFund", { code: fund.code })}
+                              onClick={() => {
+                                if (window.confirm(t("financeConfig.confirmDeleteFund", { code: fund.code }))) {
+                                  deleteMutation.mutate(fund.id);
+                                }
+                              }}
+                              disabled={deleteMutation.isPending}
+                              data-testid={`button-delete-finance-fund-${fund.id}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={fundDialogOpen} onOpenChange={(open) => { if (!open) closeFundDialog(); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>
-              {editingFund ? t("financeConfig.editFundTitle") : t("financeConfig.addFundTitle")}
-            </DialogTitle>
+            <DialogTitle>{editingFund ? t("financeConfig.editFundTitle") : t("financeConfig.addChildFund")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">{t("financeConfig.fundGroup")}</label>
+              <Select
+                value={form.groupId ?? "__none__"}
+                onValueChange={(groupId) => setForm(current => ({
+                  ...current,
+                  groupId: groupId === "__none__" ? null : groupId,
+                }))}
+                disabled={groupsLoading}
+              >
+                <SelectTrigger data-testid="select-finance-fund-group">
+                  <SelectValue placeholder={t("financeConfig.selectFundGroup")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {editingFund && !editingFund.groupId && (
+                    <SelectItem value="__none__">{t("financeConfig.noFundGroup")}</SelectItem>
+                  )}
+                  {groups.map(group => <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">
                 {t("financeConfig.location")} <span className="text-destructive">*</span>
               </label>
               <Select
                 value={form.locationId}
-                onValueChange={(locationId) => setForm((current) => ({
-                  ...current,
-                  locationId,
-                  parentFundId: locationId === current.locationId ? current.parentFundId : null,
-                }))}
+                onValueChange={(locationId) => setForm(current => ({ ...current, locationId }))}
               >
-                <SelectTrigger data-testid="select-finance-fund-location">
-                  <SelectValue placeholder={t("financeConfig.selectLocation")} />
-                </SelectTrigger>
+                <SelectTrigger data-testid="select-finance-fund-location"><SelectValue placeholder={t("financeConfig.selectLocation")} /></SelectTrigger>
                 <SelectContent>
-                  {locations.map((location) => (
+                  {locations.map(location => (
                     <SelectItem key={location.id} value={location.id}>{location.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1836,30 +2058,10 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
               </label>
               <Input
                 value={form.code}
-                onChange={(event) => setForm((current) => ({ ...current, code: event.target.value }))}
+                onChange={event => setForm(current => ({ ...current, code: event.target.value }))}
                 maxLength={80}
                 data-testid="input-finance-fund-code"
               />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">{t("financeConfig.fundParent")}</label>
-              <Select
-                value={form.parentFundId ?? "__none__"}
-                onValueChange={(value) => setForm((current) => ({
-                  ...current,
-                  parentFundId: value === "__none__" ? null : value,
-                }))}
-              >
-                <SelectTrigger data-testid="select-finance-fund-parent">
-                  <SelectValue placeholder={t("financeConfig.noParentFund")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">{t("financeConfig.noParentFund")}</SelectItem>
-                  {parentOptions.map((fund) => (
-                    <SelectItem key={fund.id} value={fund.id}>{fund.code} · {fund.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">
@@ -1867,18 +2069,16 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
               </label>
               <Input
                 value={form.name}
-                onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+                onChange={event => setForm(current => ({ ...current, name: event.target.value }))}
                 maxLength={255}
                 data-testid="input-finance-fund-name"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">
-                {t("financeConfig.status")} <span className="text-destructive">*</span>
-              </label>
+              <label className="text-sm font-medium">{t("financeConfig.status")}</label>
               <Select
                 value={form.isActive ? "active" : "inactive"}
-                onValueChange={(value) => setForm((current) => ({ ...current, isActive: value === "active" }))}
+                onValueChange={value => setForm(current => ({ ...current, isActive: value === "active" }))}
               >
                 <SelectTrigger data-testid="select-finance-fund-status"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -1889,15 +2089,39 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => closeDialog()} disabled={isSaving}>
-              {t("financeConfig.cancel")}
-            </Button>
-            <Button onClick={handleSave} disabled={!canSave} data-testid="button-save-finance-fund">
-              {isSaving ? t("financeConfig.saving") : t("financeConfig.save")}
+            <Button variant="outline" onClick={() => closeFundDialog()} disabled={isSavingFund}>{t("financeConfig.cancel")}</Button>
+            <Button onClick={handleSave} disabled={!canSaveFund} data-testid="button-save-finance-fund">
+              {isSavingFund ? t("financeConfig.saving") : t("financeConfig.save")}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </Card>
+
+      <Dialog open={groupDialogOpen} onOpenChange={open => { if (!open) closeGroupDialog(); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{editingGroup ? t("financeConfig.editFundGroupTitle") : t("financeConfig.addFundGroupTitle")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-1.5 py-2">
+            <label className="text-sm font-medium">
+              {t("financeConfig.fundGroupName")} <span className="text-destructive">*</span>
+            </label>
+            <Input
+              autoFocus
+              value={groupName}
+              onChange={event => setGroupName(event.target.value)}
+              maxLength={255}
+              data-testid="input-finance-fund-group-name"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => closeGroupDialog()} disabled={isSavingGroup}>{t("financeConfig.cancel")}</Button>
+            <Button onClick={handleSaveGroup} disabled={!canSaveGroup} data-testid="button-save-fund-group">
+              {isSavingGroup ? t("financeConfig.saving") : t("financeConfig.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
