@@ -482,17 +482,30 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }
     return warnings;
   }, [currentAnswerSlotCount, parts, selectedSkill, sourceQuestionNumbers]);
+  const readingInventoryWarning =
+    selectedSkill === "reading" && !sourceQuestionNumbers?.length
+      ? ["Không trích được danh sách số câu từ PDF; cần phân tích lại trước khi lưu Reading."]
+      : [];
   const blockingQuestionWarnings = [
     ...slotValidationWarnings,
     ...sourceQuestionWarnings,
     ...questionNumberingWarnings,
   ];
-  const hasBlockingListeningNumberError =
-    selectedSkill === "listening" && blockingQuestionWarnings.length > 0;
+  const hasBlockingQuestionNumberError =
+    (selectedSkill === "listening" && blockingQuestionWarnings.length > 0) ||
+    (selectedSkill === "reading" &&
+      (!sourceQuestionNumbers?.length ||
+        slotValidationWarnings.length > 0 ||
+        sourceQuestionWarnings.length > 0));
   const audioAttachmentWarnings = parts
     .filter((part) => part.sectionType === "listening" && !partAudioFiles[part.partNumber])
     .map((part) => `Part ${part.partNumber} là Listening nhưng chưa có audio; bạn có thể đính kèm tại đây hoặc bổ sung sau trong phần chỉnh sửa Session.`);
-  const displayWarnings = [...new Set([...warnings, ...blockingQuestionWarnings, ...audioAttachmentWarnings])];
+  const displayWarnings = [...new Set([
+    ...warnings,
+    ...blockingQuestionWarnings,
+    ...readingInventoryWarning,
+    ...audioAttachmentWarnings,
+  ])];
   const isDraft = examStatus === "draft";
   const getGroupImageKey = (partNumber: number, groupIndex: number) => `${partNumber}-${groupIndex}`;
   function getGroupVisualSourceMode(partNumber: number, groupIndex: number, group: IELTSQuestionGroup): VisualSourceMode | null {
@@ -1032,9 +1045,9 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       return;
     }
 
-    if (hasBlockingListeningNumberError) {
+    if (hasBlockingQuestionNumberError) {
       toast({
-        title: "Không thể lưu vì số câu Listening chưa khớp PDF.",
+        title: `Không thể lưu vì số câu ${selectedSkill === "reading" ? "Reading" : "Listening"} chưa được xác minh khớp PDF.`,
         description: "Phân tích lại hoặc sửa các dải số để mỗi câu xuất hiện đúng một lần.",
         variant: "destructive",
       });
@@ -1138,7 +1151,11 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         };
       }));
 
-      const response = await apiRequest("POST", `/api/exams/${examId}/import-ielts-reading`, { parts: partsWithAudio });
+      const response = await apiRequest("POST", `/api/exams/${examId}/import-ielts-reading`, {
+        selectedSkill,
+        sourceQuestionNumbers,
+        parts: partsWithAudio,
+      });
       const result = await response.json();
       onImported(result.sectionIds ?? []);
       toast({ title: `Đã nhập ${parts.length} phần và ${result.questionCount ?? questionCount} câu hỏi vào bài thi.` });
@@ -2248,7 +2265,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
             <Button
               type="button"
               onClick={() => void saveImport()}
-              disabled={!isDraft || isBusy || hasBlockingListeningNumberError}
+              disabled={!isDraft || isBusy || hasBlockingQuestionNumberError}
             >
               {isSaving ? (
                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang lưu đề...</>
@@ -2263,12 +2280,16 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     <AlertDialog open={warningConfirmationOpen} onOpenChange={setWarningConfirmationOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Vẫn lưu đề với cảnh báo này?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {hasBlockingQuestionNumberError
+              ? "Cần sửa số câu trước khi lưu"
+              : "Vẫn lưu đề với cảnh báo này?"}
+          </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="max-h-56 space-y-2 overflow-y-auto text-left">
               <p>
-                {hasBlockingListeningNumberError
-                  ? "Các lỗi số câu Listening bên dưới phải được sửa trước khi lưu."
+                {hasBlockingQuestionNumberError
+                  ? `Các lỗi số câu ${selectedSkill === "reading" ? "Reading" : "Listening"} bên dưới phải được sửa trước khi lưu.`
                   : "Hãy rà soát các vấn đề dưới đây. Bạn vẫn có thể lưu nếu đã kiểm tra và đồng ý tiếp tục:"}
               </p>
               <ul className="list-disc space-y-1 pl-5">
@@ -2282,7 +2303,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isSaving}>Quay lại kiểm tra</AlertDialogCancel>
           <AlertDialogAction
-            disabled={isSaving || hasBlockingListeningNumberError}
+            disabled={isSaving || hasBlockingQuestionNumberError}
             onClick={(event) => {
               event.preventDefault();
               setWarningConfirmationOpen(false);

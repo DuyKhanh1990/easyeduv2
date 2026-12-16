@@ -47,4 +47,14 @@ describe("IELTS Reading question number integrity", () => {
       unexpected: [4],
     });
   });
+
+  it("accepts a complete forty-question source inventory", () => {
+    const numbers = Array.from({ length: 40 }, (_, index) => index + 1);
+    expect(validateIELTSReadingQuestionInventory(numbers, numbers)).toEqual({
+      valid: true,
+      duplicated: [],
+      missing: [],
+      unexpected: [],
+    });
+  });
 });

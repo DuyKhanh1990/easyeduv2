@@ -16,6 +16,7 @@ import {
   getIELTSQuestionAnswerSlotCount,
   ieltsAnswerFormatSchema,
 } from "@shared/ielts-import";
+import { validateIELTSReadingQuestionInventory } from "../lib/ielts-reading-slot-integrity";
 
 const ieltsImportedQuestionSchema = z.object({
   type: z.enum(["single_choice", "multiple_choice", "fill_blank", "dropdown", "essay", "matching"]),
@@ -34,6 +35,8 @@ const ieltsImportedQuestionSchema = z.object({
 });
 
 const ieltsImportSchema = z.object({
+  selectedSkill: z.enum(["reading", "listening", "writing", "speaking"]).optional(),
+  sourceQuestionNumbers: z.array(z.number().int().positive()).max(200).nullable().optional(),
   parts: z.array(z.object({
     partNumber: z.number().int().min(1).max(4),
     sectionType: z.enum(["reading", "listening", "writing", "speaking"]).default("reading"),
@@ -185,6 +188,40 @@ export function registerExamSectionRoutes(app: Express): void {
       }
 
       const input = ieltsImportSchema.parse(req.body);
+      if (
+        input.selectedSkill === "reading" ||
+        input.parts.some((part) => part.sectionType === "reading")
+      ) {
+        const sourceNumbers = input.sourceQuestionNumbers ?? [];
+        if (!sourceNumbers.length || new Set(sourceNumbers).size !== sourceNumbers.length) {
+          return res.status(422).json({
+            message: "Không thể xác minh danh sách câu hỏi Reading từ PDF; hãy phân tích lại trước khi lưu.",
+          });
+        }
+        const readingQuestions = input.parts
+          .filter((part) => part.sectionType === "reading")
+          .flatMap((part) => part.groups.flatMap((group) => group.questions));
+        const hasUnnumberedSlots = readingQuestions.some((question) =>
+          getIELTSQuestionAnswerSlotCount(question) !== (question.questionNumbers?.length ?? 0),
+        );
+        if (hasUnnumberedSlots) {
+          return res.status(422).json({
+            message: "Số ô trả lời Reading chưa được gắn đủ số câu từ PDF; không lưu đề.",
+          });
+        }
+        const assignedNumbers = readingQuestions.flatMap((question) => question.questionNumbers ?? []);
+        const inventory = validateIELTSReadingQuestionInventory(sourceNumbers, assignedNumbers);
+        if (!inventory.valid) {
+          const details = [
+            inventory.duplicated.length ? `trùng ${inventory.duplicated.join(", ")}` : "",
+            inventory.unexpected.length ? `ngoài dải ${inventory.unexpected.join(", ")}` : "",
+            inventory.missing.length ? `thiếu ${inventory.missing.join(", ")}` : "",
+          ].filter(Boolean).join("; ");
+          return res.status(422).json({
+            message: `Số câu Reading không khớp danh sách trong PDF${details ? ` (${details})` : ""}; không lưu đề.`,
+          });
+        }
+      }
       const result = await importIELTSParts(
         req.params.examId,
         input.parts.map((part) => ({
