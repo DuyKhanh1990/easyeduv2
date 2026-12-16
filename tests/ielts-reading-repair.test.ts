@@ -158,6 +158,20 @@ describe("repairReadingIndependentTextEntryQuestions", () => {
 });
 
 describe("repairReadingDiagramTextEntries", () => {
+  it("reduces extra blanks inside each explicitly numbered diagram row", () => {
+    const result = repairReadingDiagramTextEntries([
+      { type: "fill_blank", content: "17. {17} {18} as a substrate", options: [{ id: "17" }, { id: "18" }] },
+      { type: "fill_blank", content: "18. {18} {20}", options: [{ id: "18" }, { id: "20" }] },
+      { type: "fill_blank", content: "19. {19} {22} for drainage", options: [{ id: "19" }, { id: "22" }] },
+    ], { start: 17, end: 19 });
+
+    expect(result.safe).toBe(true);
+    expect(result.repaired).toBe(true);
+    expect(result.questions).toHaveLength(3);
+    expect(result.questions.map((question) => question.options?.[0]?.id)).toEqual(["17", "18", "19"]);
+    expect(result.questions[0].content).toBe("{17} as a substrate");
+  });
+
   it("keeps only source-numbered diagram slots and drops AI rows outside the printed range", () => {
     const result = repairReadingDiagramTextEntries([
       { type: "fill_blank", title: "17", content: "17. {17} as a substrate", options: [{ id: "17", answers: ["sand"] }] },

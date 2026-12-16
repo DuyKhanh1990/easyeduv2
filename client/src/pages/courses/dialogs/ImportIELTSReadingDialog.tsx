@@ -472,7 +472,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         duplicatedSlots.length ? `trùng ${duplicatedSlots.slice(0, 8).join(", ")}` : "",
         unexpectedSlots.length ? `ngoài dải ${unexpectedSlots.slice(0, 8).join(", ")}` : "",
       ].filter(Boolean).join("; ");
-      warnings.push(`Các số gắn vào ô trả lời Listening chưa khớp PDF${details ? ` (${details})` : ""}.`);
+      const skillLabel = selectedSkill === "reading" ? "Reading" : "Listening";
+      warnings.push(`Các số gắn vào ô trả lời ${skillLabel} chưa khớp PDF${details ? ` (${details})` : ""}.`);
     }
     if (currentAnswerSlotCount !== sourceQuestionNumbers.length) {
       warnings.push(

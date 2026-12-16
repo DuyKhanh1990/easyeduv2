@@ -572,14 +572,17 @@ export function repairReadingDiagramTextEntries(
   );
   if (
     expectedNumbers.length < 1 ||
-    rawQuestions.length <= expectedNumbers.length ||
-    rawQuestions.some((question) => question.type !== "fill_blank")
+    rawQuestions.length < expectedNumbers.length ||
+    rawQuestions.some((question) => question.type === "essay")
   ) {
     return {
       questions: rawQuestions,
       repaired: false,
       safe: rawQuestions.length === expectedNumbers.length,
     };
+  }
+  if (hasExactNumberedFillBlankMapping(rawQuestions, range)) {
+    return { questions: rawQuestions, repaired: false, safe: true };
   }
 
   const grouped = new Map<number, RawFillBlankQuestion[]>(

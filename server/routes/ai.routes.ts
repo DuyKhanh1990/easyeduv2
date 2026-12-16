@@ -2009,14 +2009,15 @@ function buildIELTSImportSystemPrompt(
 Mọi answer slot phải gắn đúng một số trong danh sách này, không được thiếu, trùng hoặc tự thêm số.
 Trong mỗi question, thêm "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot của question đó.
 Với fill_blank, questionNumbers phải khớp chính xác options[].id; với matching, mỗi cặp nối là một slot và số tương ứng nằm trong questionNumbers.
-Số đáp án lựa chọn trong choiceBank/options không phải số câu hỏi.`
+Số đáp án lựa chọn trong choiceBank/options không phải số câu hỏi.
+Riêng Diagram/Map: số slot bắt buộc là số câu in trong dải của nhóm; mỗi số in (ví dụ 17, 18, 19) chỉ tạo đúng một slot. Không biến từng nhãn, đường kẻ, lớp vật liệu hoặc chú thích thành slot mới; bỏ qua mọi số AI tự tạo ngoài inventory.`
       : `\n\nNếu PDF không có danh sách số câu do hệ thống trích được, hãy bám chính xác các dải câu in trong PDF. Mỗi question cần có "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot.`;
     const classificationInstructions = readingClassifications.length
       ? `\n\nPHÂN LOẠI READING ĐÃ ĐỐI CHIẾU VỚI CHỈ DẪN TRÊN PDF (ưu tiên bảng này hơn suy đoán):
 ${readingClassifications.map(({ start, end, family, answerFormat, selectionCount, expectedChoiceCount, confidence, evidence }) =>
   `Questions ${start}–${end}: ${answerFormat.responseType}/${answerFormat.control}/${answerFormat.layout}; nguồn lựa chọn=${answerFormat.choiceSource}; dạng=${family}; ${answerFormat.reusePolicy === "not_applicable" ? "không áp dụng tái sử dụng" : `tái sử dụng=${answerFormat.reusePolicy}`}${selectionCount ? `; chọn ${selectionCount}` : ""}${expectedChoiceCount ? `; ngân hàng có ${expectedChoiceCount} lựa chọn` : ""}; độ tin cậy=${confidence}; căn cứ=${evidence}`,
 ).join("\n")}
-Mỗi group phải theo đúng loại/control/layout ở dòng tương ứng. Mỗi câu text_entry độc lập phải là một fill_blank riêng, có placeholder {N} ở nội dung và options[].id=N. Không biến câu chọn một thành điền từ, không biến danh sách dùng chung thành phương án riêng từng câu. Nếu một dòng ghi unknown hoặc độ tin cậy thấp, giữ nội dung/số câu đọc được và ghi cảnh báo, không tự đoán loại.`
+Mỗi group phải theo đúng loại/control/layout ở dòng tương ứng. Mỗi câu text_entry độc lập phải là một fill_blank riêng, có placeholder {N} ở nội dung và options[].id=N. Với sơ đồ có dải Questions N–M, chỉ tạo đúng M−N+1 slot, một slot cho mỗi số in N…M; các nhãn, đường kẻ, lớp/vật liệu và chú thích không phải câu trả lời riêng. Không biến câu chọn một thành điền từ, không biến danh sách dùng chung thành phương án riêng từng câu. Nếu một dòng ghi unknown hoặc độ tin cậy thấp, giữ nội dung/số câu đọc được và ghi cảnh báo, không tự đoán loại.`
       : "\n\nKhông trích được nhóm phân loại Reading đáng tin cậy; hãy dựa vào từng hướng dẫn in trên PDF và ghi cảnh báo nếu chưa xác định chắc.";
     return `${IELTS_READING_ONLY_IMPORT_SYSTEM_PROMPT}${inventoryInstructions}${classificationInstructions}`;
   }
