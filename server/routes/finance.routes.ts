@@ -29,6 +29,7 @@ import {
   invoices,
   invoicePaymentSchedule,
   students,
+  studentLocations,
   classSessions,
   courseFeePackages,
   financeFunds,
@@ -3368,6 +3369,53 @@ export function registerFinanceRoutes(app: Express): void {
         .catch(err => console.error("[InvoiceNotify] POST error:", err));
     } catch (err: any) {
       res.status(400).json({ message: err.message });
+    }
+  });
+
+  // Resolve only the references present in an uploaded invoice file. This keeps
+  // the external-import UI from needing broad student/staff directory access.
+  app.post("/api/finance/invoices/import-lookups", async (req, res) => {
+    try {
+      const invPerms = await getInvoicePermissions(req);
+      if (!invPerms.canCreate) return res.status(403).json({ message: "Bạn không có quyền tạo hoá đơn." });
+      const parsed = z.object({
+        personCodes: z.array(z.string().trim().min(1).max(80)).max(1000).default([]),
+        invoiceCodes: z.array(z.string().trim().min(1).max(80)).max(1000).default([]),
+      }).safeParse(req.body ?? {});
+      if (!parsed.success) return res.status(400).json({ message: "Danh sách mã trong file không hợp lệ." });
+
+      const personCodes = [...new Set(parsed.data.personCodes)];
+      const invoiceCodes = [...new Set(parsed.data.invoiceCodes)];
+      const allowedLocationIds: string[] = req.allowedLocationIds ?? [];
+      const [studentRows, staffRows, existingInvoices] = await Promise.all([
+        personCodes.length && (req.isSuperAdmin || allowedLocationIds.length > 0)
+          ? db.selectDistinct({ id: students.id, code: students.code, name: students.fullName })
+              .from(students)
+              .innerJoin(studentLocations, eq(studentLocations.studentId, students.id))
+              .where(and(
+                inArray(students.code, personCodes),
+                ...(req.isSuperAdmin ? [] : [inArray(studentLocations.locationId, allowedLocationIds)]),
+              ))
+          : Promise.resolve([]),
+        personCodes.length
+          ? db.select({ id: staff.id, code: staff.code, name: staff.fullName })
+              .from(staff).where(inArray(staff.code, personCodes))
+          : Promise.resolve([]),
+        invoiceCodes.length
+          ? db.select({ code: invoices.code, type: invoices.type, locationId: invoices.locationId })
+              .from(invoices).where(inArray(invoices.code, invoiceCodes))
+          : Promise.resolve([]),
+      ]);
+
+      res.json({
+        people: [
+          ...studentRows.map((row) => ({ ...row, kind: "student" as const })),
+          ...staffRows.map((row) => ({ ...row, kind: "staff" as const })),
+        ],
+        existingInvoices,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message ?? "Không thể đối chiếu dữ liệu file." });
     }
   });
 

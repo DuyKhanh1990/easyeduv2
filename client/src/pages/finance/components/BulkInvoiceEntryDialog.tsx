@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import * as XLSX from "xlsx";
+import { ExternalInvoiceImportTab } from "./ExternalInvoiceImportTab";
 
 const DRAFTS_KEY = "bulk-invoice-entry-drafts-v1";
 const MAX_ROWS = 300;
@@ -148,6 +149,7 @@ export function BulkInvoiceEntryDialog({
 }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<RowData[]>([newRow()]);
+  const [entryTab, setEntryTab] = useState<"manual" | "external">("manual");
   const [draftCount, setDraftCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitElapsedSec, setSubmitElapsedSec] = useState(0);
@@ -873,7 +875,13 @@ export function BulkInvoiceEntryDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setEntryTab("manual");
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent className="max-w-none w-[98vw] h-[98vh] flex flex-col p-0 gap-0" data-testid="dialog-bulk-invoice-entry">
         <DialogHeader className="px-6 py-4 border-b">
           <div className="flex items-center justify-between gap-4">
@@ -882,7 +890,7 @@ export function BulkInvoiceEntryDialog({
                Nhập trực tiếp hoá đơn
                <span className="text-xs font-normal text-muted-foreground">(tối đa {MAX_ROWS} hoá đơn/lần)</span>
             </DialogTitle>
-            <div className="flex items-center gap-2">
+            <div className={entryTab === "manual" ? "flex items-center gap-2" : "hidden"}>
               <span className="text-xs text-muted-foreground">Tải học viên từ lớp:</span>
               <Popover open={classPickerOpen} onOpenChange={setClassPickerOpen}>
                 <PopoverTrigger asChild>
@@ -1059,6 +1067,41 @@ export function BulkInvoiceEntryDialog({
           )}
         </DialogHeader>
 
+        <div className="flex shrink-0 items-center gap-2 border-b px-6 py-2" role="tablist" aria-label="Cách nhập hóa đơn">
+          <Button
+            type="button"
+            size="sm"
+            variant={entryTab === "manual" ? "default" : "outline"}
+            onClick={() => setEntryTab("manual")}
+            role="tab"
+            aria-selected={entryTab === "manual"}
+            data-testid="tab-invoice-manual-entry"
+          >
+            Nhập trực tiếp
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={entryTab === "external" ? "default" : "outline"}
+            onClick={() => setEntryTab("external")}
+            role="tab"
+            aria-selected={entryTab === "external"}
+            data-testid="tab-invoice-external-import"
+          >
+            Import file hệ thống khác
+          </Button>
+        </div>
+
+        {entryTab === "external" ? (
+          <ExternalInvoiceImportTab
+            locations={locations}
+            categories={categories}
+            classes={classes}
+            promotionOptions={promotionOptions}
+            surchargeOptions={surchargeOptions}
+          />
+        ) : (
+          <>
         {submitting && (
           <div
             className="mx-6 mt-3 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2.5 text-xs text-purple-900 dark:border-purple-900 dark:bg-purple-950/30 dark:text-purple-100"
@@ -1262,6 +1305,8 @@ export function BulkInvoiceEntryDialog({
             </Button>
           </div>
         </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

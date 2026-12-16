@@ -1,0 +1,190 @@
+import * as XLSX from "xlsx";
+
+export type ExternalInvoiceRecord = Record<string, unknown>;
+
+export type ExternalInvoiceMatch = {
+  id: string;
+  code: string;
+  name: string;
+  kind: "student" | "staff";
+};
+
+export type ExternalInvoiceExistingCode = {
+  code: string | null;
+  type: string;
+  locationId: string | null;
+};
+
+export type ExternalInvoiceLookup = {
+  people: ExternalInvoiceMatch[];
+  existingInvoices: ExternalInvoiceExistingCode[];
+};
+
+export type AdjustmentResolution = {
+  amount: number;
+  keys: string[];
+  error?: string;
+  warning?: string;
+};
+
+export const normalizeImportText = (value: unknown) =>
+  String(value ?? "")
+    .replace(/[đĐ]/g, "d")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+
+export function readExternalCell(record: ExternalInvoiceRecord, aliases: string[]) {
+  const wanted = new Set(aliases.map(normalizeImportText));
+  const found = Object.entries(record).find(([key]) => wanted.has(normalizeImportText(key)));
+  return found?.[1] ?? "";
+}
+
+export function parseImportMoney(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.round(value);
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/[^\d-]/g, "");
+  if (!cleaned || cleaned === "-") return null;
+  const parsed = Number.parseInt(cleaned, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function parseImportDate(value: unknown): string | null {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const parts = [
+      value.getFullYear(),
+      String(value.getMonth() + 1).padStart(2, "0"),
+      String(value.getDate()).padStart(2, "0"),
+      String(value.getHours()).padStart(2, "0"),
+      String(value.getMinutes()).padStart(2, "0"),
+    ];
+    return `${parts[0]}-${parts[1]}-${parts[2]}T${parts[3]}:${parts[4]}:00+07:00`;
+  }
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const ymd = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (ymd) {
+    const [, y, m, d, hh = "0", mm = "0", ss = "0"] = ymd;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}T${hh.padStart(2, "0")}:${mm.padStart(2, "0")}:${ss.padStart(2, "0")}+07:00`;
+  }
+  const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (dmy) {
+    const [, d, m, y, hh = "0", mm = "0", ss = "0"] = dmy;
+    return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}T${hh.padStart(2, "0")}:${mm.padStart(2, "0")}:${ss.padStart(2, "0")}+07:00`;
+  }
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    const parsed = XLSX.SSF.parse_date_code(Number(raw));
+    if (parsed) {
+      return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}T${String(parsed.H ?? 0).padStart(2, "0")}:${String(parsed.M ?? 0).padStart(2, "0")}:${String(Math.floor(parsed.S ?? 0)).padStart(2, "0")}+07:00`;
+    }
+  }
+  return null;
+}
+
+export function mapInvoiceType(value: unknown): "Thu" | "Chi" | null {
+  const normalized = normalizeImportText(value);
+  if (["phieuthu", "thu", "income", "receipt"].includes(normalized)) return "Thu";
+  if (["phieuchi", "chi", "expense", "payment"].includes(normalized)) return "Chi";
+  return null;
+}
+
+export function mapPaymentMethod(value: unknown): "cash" | "transfer" | "deposit_wallet" | "card" | "installment" | null {
+  const normalized = normalizeImportText(value);
+  if (!normalized) return null;
+  if (normalized.includes("chuyenkhoan") || ["transfer", "bank"].includes(normalized)) return "transfer";
+  if (normalized.includes("tienmat") || normalized === "cash") return "cash";
+  if (normalized.includes("vidatcoc") || normalized === "depositwallet") return "deposit_wallet";
+  if (normalized.includes("quetthe") || ["card", "creditcard"].includes(normalized)) return "card";
+  if (normalized.includes("tragop") || normalized.includes("installment")) return "installment";
+  return null;
+}
+
+export function mapInvoiceStatus(value: unknown): "paid" | "confirmed" | "unpaid" | null {
+  const normalized = normalizeImportText(value);
+  if (normalized === "dathanhtoan" || normalized === "paid") return "paid";
+  if (normalized === "daxacnhan" || normalized === "confirmed") return "confirmed";
+  if (normalized === "chuathanhtoan" || normalized === "unpaid") return "unpaid";
+  return null;
+}
+
+function configuredAmount(option: any, baseAmount: number) {
+  const value = Number.parseFloat(String(option?.valueAmount ?? "0")) || 0;
+  return normalizeImportText(option?.valueType) === "percent"
+    ? Math.round(baseAmount * value / 100)
+    : Math.round(value);
+}
+
+export function resolveImportedAdjustment(
+  value: unknown,
+  options: any[],
+  baseAmount: number,
+): AdjustmentResolution {
+  const raw = String(value ?? "").trim();
+  if (!raw) return { amount: 0, keys: [] };
+
+  const segments = raw.split(/[,;\n]+/).map(part => part.trim()).filter(Boolean);
+  const matched = new Map<string, { option: any; amount: number }>();
+  const unresolved: string[] = [];
+  const codes: string[] = [];
+
+  for (const segment of segments) {
+    const normalizedSegment = normalizeImportText(segment);
+    const option = [...options].sort((a, b) =>
+      normalizeImportText(b?.name).length - normalizeImportText(a?.name).length,
+    ).find((item) => {
+      const name = normalizeImportText(item?.name);
+      return name && normalizedSegment.includes(name);
+    });
+    if (!option) {
+      if (/^[\d\s.,₫đ-]+$/i.test(segment)) codes.push(segment);
+      else unresolved.push(segment);
+      continue;
+    }
+
+    const inside = segment.match(/\(([^)]*)\)/)?.[1];
+    const numeric = inside ? parseImportMoney(inside) : null;
+    const configured = configuredAmount(option, baseAmount);
+    let amount = configured;
+    if (numeric !== null) {
+      const configuredValue = Number.parseFloat(String(option?.valueAmount ?? "0")) || 0;
+      const isSmallQuantity = numeric >= 0 && numeric <= 100
+        && normalizeImportText(option?.valueType) !== "percent"
+        && configuredValue > 1000;
+      amount = isSmallQuantity ? configured * numeric : numeric;
+    }
+    const previous = matched.get(String(option.id));
+    matched.set(String(option.id), { option, amount: (previous?.amount ?? 0) + amount });
+  }
+
+  if (unresolved.length > 0) {
+    return {
+      amount: 0,
+      keys: [],
+      error: `Không đối chiếu được cấu hình: ${unresolved.join(", ")}`,
+    };
+  }
+
+  const amount = [...matched.values()].reduce((sum, entry) => sum + entry.amount, 0);
+  if (matched.size > 0) {
+    return {
+      amount,
+      keys: [...matched.keys()].filter(Boolean),
+      warning: codes.length ? `Bỏ qua phần không phải tên cấu hình: ${codes.join(", ")}` : undefined,
+    };
+  }
+
+  if (segments.length === 1) {
+    const directAmount = parseImportMoney(segments[0]);
+    if (directAmount !== null) {
+      return {
+        amount: directAmount,
+        keys: [],
+        warning: "Đã đọc số tiền trực tiếp; không gắn với cấu hình khuyến mãi/phụ thu.",
+      };
+    }
+  }
+
+  return { amount: 0, keys: [], error: `Không nhận diện được dữ liệu: ${raw}` };
+}
