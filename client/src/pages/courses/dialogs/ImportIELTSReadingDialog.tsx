@@ -42,6 +42,7 @@ import {
   type IELTSAnswerChoice,
 } from "./IELTSAnswerKeyControls";
 import { IELTSListeningFullPreview } from "./IELTSListeningFullPreview";
+import { IELTSReadingFullPreview } from "./IELTSReadingFullPreview";
 import { IELTSWritingFullPreview } from "./IELTSWritingFullPreview";
 import { PdfPageCropDialog } from "./PdfPageCropDialog";
 import { IELTSQuestionContent, type IELTSContentMarker } from "@/pages/courses/IELTSQuestionContent";
@@ -549,7 +550,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
       return next;
     });
     try {
-      const images = await extractPdfPageImages(file, pageNumber, pdfjsLib);
+      const images = await extractPdfPageImages(file, pageNumber, pdfjsLib, selectedSkill === "reading");
       setPdfImagesByPage((current) => ({ ...current, [pageNumber]: images }));
       if (images.length === 0) {
         setPdfImageExtractionErrors((current) => ({
@@ -808,7 +809,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
         .filter((page): page is number => typeof page === "number" && Number.isInteger(page) && page > 0)))]
         .slice(0, 6);
       const initialExtractions = sourcePages.length
-        ? await extractPdfImagesFromPages(nextFile, sourcePages, pdfjsLib)
+        ? await extractPdfImagesFromPages(nextFile, sourcePages, pdfjsLib, selectedSkill === "reading")
         : {};
       const hasVisualGroupWithoutImage = detectedParts.some((part) => part.groups.some((group) =>
         group.requiresVisualSupport &&
@@ -819,7 +820,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
           .filter((pageNumber) => !sourcePages.includes(pageNumber))
         : [];
       const fallbackExtractions = fallbackPages.length
-        ? await extractPdfImagesFromPages(nextFile, fallbackPages, pdfjsLib)
+        ? await extractPdfImagesFromPages(nextFile, fallbackPages, pdfjsLib, selectedSkill === "reading")
         : {};
       const pageExtractions = { ...initialExtractions, ...fallbackExtractions };
       const imagesByPage = Object.fromEntries(
@@ -1208,7 +1209,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </Button>
                   ) : (
                     <>
-                      {(selectedSkill === "listening" || selectedSkill === "writing") && (
+                      {(selectedSkill === "reading" || selectedSkill === "listening" || selectedSkill === "writing") && (
                         <Button
                           type="button"
                           variant="outline"
@@ -1405,6 +1406,13 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
                     </Button>
                   )}
                 </div>
+              ) : showFullExamPreview && selectedSkill === "reading" ? (
+                <IELTSReadingFullPreview
+                  fileName={file?.name ?? "IELTS Reading"}
+                  parts={parts}
+                  groupPreviewImages={getFullPreviewGroupImages()}
+                  onEditGroup={editPreviewGroup}
+                />
               ) : showFullExamPreview && selectedSkill === "listening" ? (
                 <IELTSListeningFullPreview
                   fileName={file?.name ?? "IELTS Listening"}

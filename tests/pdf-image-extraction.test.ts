@@ -3,6 +3,7 @@ import {
   choosePdfImageForGroupOnSourcePage,
   choosePdfImageForGroup,
   getPdfCropPixelBounds,
+  isLikelyDecorativeHeaderImage,
   isPdfImageVisibleInViewport,
   pdfImageDataToRgba,
 } from "../client/src/lib/pdf-image-extraction";
@@ -100,6 +101,21 @@ describe("PDF embedded image pixel conversion", () => {
     expect(isPdfImageVisibleInViewport(hiddenLogo, pageOneViewport)).toBe(false);
     expect(isPdfImageVisibleInViewport(visibleTaskMap, pageOneViewport)).toBe(true);
     expect(isPdfImageVisibleInViewport(imageOutsidePageTwoCrop, pageTwoViewport)).toBe(false);
+  });
+
+  it("filters small publisher logos in the page header but keeps question diagrams", () => {
+    const viewport = {
+      transform: [0.5, 0, 0, -0.5, 0, 150],
+      width: 300,
+      height: 300,
+    };
+    const headerLogo: [number, number, number, number, number, number] =
+      [120, 0, 0, 40, 40, 230];
+    const questionDiagram: [number, number, number, number, number, number] =
+      [150, 0, 0, 120, 70, 100];
+
+    expect(isLikelyDecorativeHeaderImage(headerLogo, viewport)).toBe(true);
+    expect(isLikelyDecorativeHeaderImage(questionDiagram, viewport)).toBe(false);
   });
 
   it("maps a normalized crop selection to bounded canvas pixels", () => {

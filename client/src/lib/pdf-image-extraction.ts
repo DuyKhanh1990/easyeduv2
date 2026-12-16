@@ -58,6 +58,45 @@ export function isPdfImageVisibleInViewport(
   return overlapWidth > 0.5 && overlapHeight > 0.5;
 }
 
+export function isLikelyDecorativeHeaderImage(
+  imageTransform: PdfTransform,
+  viewport: { transform: number[]; width: number; height: number },
+): boolean {
+  if (viewport.transform.length < 6 || ![...imageTransform, ...viewport.transform].every(Number.isFinite)) {
+    return false;
+  }
+
+  const transform = multiplyTransforms(
+    viewport.transform.slice(0, 6) as PdfTransform,
+    imageTransform,
+  );
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ].map(([x, y]) => [
+    transform[0] * x + transform[2] * y + transform[4],
+    transform[1] * x + transform[3] * y + transform[5],
+  ]);
+  const xs = corners.map(([x]) => x);
+  const ys = corners.map(([, y]) => y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const width = Math.max(...xs) - left;
+  const height = Math.max(...ys) - top;
+  const topFraction = top / viewport.height;
+  const widthFraction = width / viewport.width;
+  const heightFraction = height / viewport.height;
+
+  // Small images tucked into the page header are typically publisher logos,
+  // not IELTS question material. Keep larger diagrams and body illustrations.
+  return topFraction <= 0.16 &&
+    widthFraction <= 0.45 &&
+    heightFraction <= 0.16 &&
+    widthFraction * heightFraction <= 0.045;
+}
+
 export function pdfImageDataToRgba(image: PdfImageData): Uint8ClampedArray {
   const { width, height, data } = image;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
@@ -162,7 +201,12 @@ function getPdfObject(objects: any, objectId: string): Promise<PdfImageData | un
   }
 }
 
-async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJsImageApi): Promise<File[]> {
+async function extractImagesFromPage(
+  page: any,
+  pageNumber: number,
+  pdfjs: PdfJsImageApi,
+  excludeDecorativeHeaderImages = false,
+): Promise<File[]> {
   const operators = await page.getOperatorList();
   const viewport = page.getViewport({ scale: 0.5 });
   const imageIds = new Set<string>();
@@ -190,7 +234,8 @@ async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJs
     } else if (
       operation === pdfjs.OPS.paintImageXObject &&
       typeof args?.[0] === "string" &&
-      isPdfImageVisibleInViewport(currentTransform, viewport)
+      isPdfImageVisibleInViewport(currentTransform, viewport) &&
+      (!excludeDecorativeHeaderImages || !isLikelyDecorativeHeaderImage(currentTransform, viewport))
     ) {
       imageIds.add(args[0]);
     } else if (
@@ -198,7 +243,8 @@ async function extractImagesFromPage(page: any, pageNumber: number, pdfjs: PdfJs
       args?.[0] &&
       typeof args[0] === "object" &&
       "data" in args[0] &&
-      isPdfImageVisibleInViewport(currentTransform, viewport)
+      isPdfImageVisibleInViewport(currentTransform, viewport) &&
+      (!excludeDecorativeHeaderImages || !isLikelyDecorativeHeaderImage(currentTransform, viewport))
     ) {
       inlineImages.push(args[0] as PdfImageData);
     }
@@ -361,6 +407,7 @@ export async function extractPdfImagesFromPages(
   file: File,
   pageNumbers: number[],
   pdfjs: PdfJsImageApi,
+  excludeDecorativeHeaderImages = false,
 ): Promise<Record<number, PdfPageImageExtractionResult>> {
   const requestedPages = [...new Set(pageNumbers)].sort((a, b) => a - b);
   const documentProxy = await pdfjs.getDocument({
@@ -379,7 +426,7 @@ export async function extractPdfImagesFromPages(
         }
         const page = await documentProxy.getPage(pageNumber);
         results[pageNumber] = {
-          images: await extractImagesFromPage(page, pageNumber, pdfjs),
+          images: await extractImagesFromPage(page, pageNumber, pdfjs, excludeDecorativeHeaderImages),
           error: null,
         };
       } catch (error) {
@@ -399,8 +446,9 @@ export async function extractPdfPageImages(
   file: File,
   pageNumber: number,
   pdfjs: PdfJsImageApi,
+  excludeDecorativeHeaderImages = false,
 ): Promise<File[]> {
-  const results = await extractPdfImagesFromPages(file, [pageNumber], pdfjs);
+  const results = await extractPdfImagesFromPages(file, [pageNumber], pdfjs, excludeDecorativeHeaderImages);
   const result = results[pageNumber];
   if (result?.error) throw new Error(result.error);
   return result?.images ?? [];
