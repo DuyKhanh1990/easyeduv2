@@ -2023,7 +2023,7 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
                   ...current,
                   groupId: groupId === "__none__" ? null : groupId,
                 }))}
-                disabled={groupsLoading}
+                disabled={groupsLoading || (!editingFund && Boolean(selectedGroup))}
               >
                 <SelectTrigger data-testid="select-finance-fund-group">
                   <SelectValue placeholder={t("financeConfig.selectFundGroup")} />

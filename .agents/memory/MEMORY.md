@@ -177,6 +177,7 @@
 - [BIDV PAYBILL checksum scope](bidv-paybill-checksum-scope.md) — checksum covers transaction ID and amount only; do not use its presence alone to bypass the IP allowlist.
 - [Bulk invoice payment eligibility](bulk-invoice-payment-eligibility.md) — bulk VAT checks the selected child invoice's own status; only `unpaid` is eligible, never the parent status.
 - [Fund transaction workflows](fund-transaction-manual-entry.md) — nhập/xuất thủ công, chuyển quỹ hai phía đồng bộ và bản in chứng từ đơn sắc.
+- [Fund group hierarchy](finance-fund-groups.md) — parent groups are global folders; each child fund belongs to a location and owns its own transactions and balance.
 - [IELTS Reading import mapping](ielts-reading-import-mapping.md) — require explicit Reading/Listening/Writing/Speaking selection before upload; validate numbered Reading slots.
 - [IELTS Listening import mapping](ielts-listening-import-mapping.md) — detect explicit or unlabelled keys after Q40, including grouped slots and gaps; map by number.
 - [IELTS Writing import](ielts-writing-import.md) — keep Writing task recognition and validation separate from Listening rules while sharing common PDF/image infrastructure.
