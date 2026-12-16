@@ -27,12 +27,65 @@ describe("external invoice import mapping", () => {
     const result = resolveImportedAdjustment(
       "KM 10% (100000), 900001",
       [{ id: "promo-1", name: "KM 10%", valueType: "percent", valueAmount: "10" }],
+      2_000_000,
+    );
+
+    expect(result.amount).toBe(1_000_001);
+    expect(result.keys).toEqual([]);
+    expect(result.manualRows).toEqual([{
+      id: "manual-adjustment-1",
+      name: "KM 10%",
+      valueType: "amount",
+      value: 100_000,
+    }, {
+      id: "manual-adjustment-2",
+      name: "Nhập tay",
+      valueType: "amount",
+      value: 900_001,
+    }]);
+    expect(result.warning).toContain("số tiền ghi trực tiếp");
+  });
+
+  it("sums multiple configured entries and separate manual amounts", () => {
+    const result = resolveImportedAdjustment(
+      "Phu thu B (200000), Phu thu A (100000); 900001",
+      [
+        { id: "surcharge-a", name: "Phu thu A", valueType: "vnd", valueAmount: "100000" },
+        { id: "surcharge-b", name: "Phu thu B", valueType: "vnd", valueAmount: "200000" },
+      ],
       1_000_000,
     );
 
-    expect(result.amount).toBe(100_000);
-    expect(result.keys).toEqual(["promo-1"]);
-    expect(result.warning).toContain("900001");
+    expect(result.amount).toBe(1_200_001);
+    expect(result.keys).toEqual(["surcharge-b", "surcharge-a"]);
+    expect(result.manualRows?.map(row => [row.name, row.value])).toEqual([["Nhập tay", 900_001]]);
+  });
+
+  it("keeps quantity-style preset entries linked to their configured option", () => {
+    const result = resolveImportedAdjustment(
+      "Quà tặng 02 (1)",
+      [{ id: "gift-2", name: "Quà tặng 02", valueType: "vnd", valueAmount: "25000" }],
+      100_000,
+    );
+
+    expect(result.amount).toBe(25_000);
+    expect(result.keys).toEqual(["gift-2"]);
+    expect(result.manualRows).toEqual([]);
+  });
+
+  it("keeps explicit per-entry prices for repeated configured packages", () => {
+    const result = resolveImportedAdjustment(
+      "Phu thu B (200000), Phu thu B (150000)，Phu thu A (100000)",
+      [
+        { id: "surcharge-a", name: "Phu thu A", valueType: "vnd", valueAmount: "100000" },
+        { id: "surcharge-b", name: "Phu thu B", valueType: "vnd", valueAmount: "200000" },
+      ],
+      1_000_000,
+    );
+
+    expect(result.amount).toBe(450_000);
+    expect(result.keys).toEqual(["surcharge-b", "surcharge-a"]);
+    expect(result.manualRows?.map(row => [row.name, row.value])).toEqual([["Phu thu B", 150_000]]);
   });
 
   it("uses configured surcharge value for quantity-style source cells", () => {

@@ -289,16 +289,27 @@ function lookupAdjustments(
   base: number,
   fallbackTotal: number,
   fallbackLabel: string,
+  manualRows: any[] = [],
 ): Array<{ name: string; amount: number }> {
   const list = (keys ?? [])
     .map((k) => options.find((o) => o.id === k))
     .filter(Boolean) as PromoOption[];
-  if (list.length > 0) {
-    return list.map((o) => ({
-      name: o.name || fallbackLabel,
-      amount: calcAdjustmentAmount(o, base),
+  const configuredRows = list.map((o) => ({
+    name: o.name || fallbackLabel,
+    amount: calcAdjustmentAmount(o, base),
+  }));
+  const manualAdjustmentRows = manualRows
+    .filter((row) => (Number(row?.value) || 0) > 0)
+    .map((row) => ({
+      name: String(row?.name ?? "").trim() || fallbackLabel,
+      amount: Number(row.value) || 0,
     }));
-  }
+  const representedAmount = [...configuredRows, ...manualAdjustmentRows]
+    .reduce((sum, row) => sum + row.amount, 0);
+  const unrepresentedAmount = Math.max(0, fallbackTotal - representedAmount);
+  const rows = [...configuredRows, ...manualAdjustmentRows];
+  if (unrepresentedAmount > 0.01) rows.push({ name: fallbackLabel, amount: unrepresentedAmount });
+  if (rows.length > 0) return rows;
   if (fallbackTotal > 0) return [{ name: fallbackLabel, amount: fallbackTotal }];
   return [];
 }
@@ -359,10 +370,10 @@ function renderVatReceiptItemsHtml(
     }
 
     promotions.push(...lookupAdjustments(
-      item.promotionKeys, promotionOptions, amount, itemPromotion, "Khuyến mãi",
+      item.promotionKeys, promotionOptions, amount, itemPromotion, "Khuyến mãi", item.manualPromotionRows,
     ).filter((adjustment) => adjustment.amount > 0));
     surcharges.push(...lookupAdjustments(
-      item.surchargeKeys, surchargeOptions, amount, itemSurcharge, "Phụ thu",
+      item.surchargeKeys, surchargeOptions, amount, itemSurcharge, "Phụ thu", item.manualSurchargeRows,
     ).filter((adjustment) => adjustment.amount > 0));
   });
 
@@ -478,7 +489,7 @@ function renderItemsHtml(
           <td style="${cell("right")}"><b>${fmtMoney(itemBase)}</b></td>
         </tr>`);
 
-    const kmList = lookupAdjustments(item.promotionKeys, promotionOptions, itemBase, itemKm, "Khuyến mãi");
+    const kmList = lookupAdjustments(item.promotionKeys, promotionOptions, itemBase, itemKm, "Khuyến mãi", item.manualPromotionRows);
     kmList.forEach((adj) => {
       if (adj.amount <= 0) return;
       bodyRows.push(includeVat
@@ -500,7 +511,7 @@ function renderItemsHtml(
           </tr>`);
     });
 
-    const ptList = lookupAdjustments(item.surchargeKeys, surchargeOptions, itemBase, itemPt, "Phụ thu");
+    const ptList = lookupAdjustments(item.surchargeKeys, surchargeOptions, itemBase, itemPt, "Phụ thu", item.manualSurchargeRows);
     ptList.forEach((adj) => {
       if (adj.amount <= 0) return;
       bodyRows.push(includeVat

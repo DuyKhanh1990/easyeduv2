@@ -23,6 +23,7 @@ export type ExternalInvoiceLookup = {
 export type AdjustmentResolution = {
   amount: number;
   keys: string[];
+  manualRows?: { id: string; optionKey?: string; name: string; valueType: "amount"; value: number }[];
   error?: string;
   warning?: string;
 };
@@ -122,12 +123,15 @@ export function resolveImportedAdjustment(
   baseAmount: number,
 ): AdjustmentResolution {
   const raw = String(value ?? "").trim();
-  if (!raw) return { amount: 0, keys: [] };
+  if (!raw) return { amount: 0, keys: [], manualRows: [] };
 
-  const segments = raw.split(/[,;\n]+/).map(part => part.trim()).filter(Boolean);
+  const wholeValueIsNumeric = /^[\d\s.,₫đ-]+$/i.test(raw);
+  const segments = (wholeValueIsNumeric ? [raw] : raw.split(/[,，;；|\n]+/))
+    .map(part => part.trim())
+    .filter(Boolean);
   const matched = new Map<string, { option: any; amount: number }>();
   const unresolved: string[] = [];
-  const codes: string[] = [];
+  const manualRows: { id: string; optionKey?: string; name: string; valueType: "amount"; value: number }[] = [];
 
   for (const segment of segments) {
     const normalizedSegment = normalizeImportText(segment);
@@ -138,8 +142,17 @@ export function resolveImportedAdjustment(
       return name && normalizedSegment.includes(name);
     });
     if (!option) {
-      if (/^[\d\s.,₫đ-]+$/i.test(segment)) codes.push(segment);
-      else unresolved.push(segment);
+      if (/^[\d\s.,₫đ-]+$/i.test(segment)) {
+        const manualAmount = parseImportMoney(segment);
+        if (manualAmount !== null && manualAmount > 0) {
+          manualRows.push({
+            id: `manual-adjustment-${manualRows.length + 1}`,
+            name: "Nhập tay",
+            valueType: "amount",
+            value: manualAmount,
+          });
+        }
+      } else unresolved.push(segment);
       continue;
     }
 
@@ -152,10 +165,32 @@ export function resolveImportedAdjustment(
       const isSmallQuantity = numeric >= 0 && numeric <= 100
         && normalizeImportText(option?.valueType) !== "percent"
         && configuredValue > 1000;
-      amount = isSmallQuantity ? configured * numeric : numeric;
+      if (!isSmallQuantity) {
+        if (numeric !== configured) {
+          manualRows.push({
+            id: `manual-adjustment-${manualRows.length + 1}`,
+            name: String(option.name ?? "Điều chỉnh"),
+            valueType: "amount",
+            value: numeric,
+          });
+          continue;
+        }
+        amount = numeric;
+      } else {
+        amount = configured * numeric;
+      }
     }
     const previous = matched.get(String(option.id));
-    matched.set(String(option.id), { option, amount: (previous?.amount ?? 0) + amount });
+    if (previous) {
+      manualRows.push({
+        id: `manual-adjustment-${manualRows.length + 1}`,
+        name: String(option.name ?? "Điều chỉnh"),
+        valueType: "amount",
+        value: amount,
+      });
+    } else {
+      matched.set(String(option.id), { option, amount });
+    }
   }
 
   if (unresolved.length > 0) {
@@ -167,23 +202,14 @@ export function resolveImportedAdjustment(
   }
 
   const amount = [...matched.values()].reduce((sum, entry) => sum + entry.amount, 0);
-  if (matched.size > 0) {
+  const manualAmount = manualRows.reduce((sum, row) => sum + row.value, 0);
+  if (matched.size > 0 || manualRows.length > 0) {
     return {
-      amount,
+      amount: amount + manualAmount,
       keys: [...matched.keys()].filter(Boolean),
-      warning: codes.length ? `Bỏ qua phần không phải tên cấu hình: ${codes.join(", ")}` : undefined,
+      manualRows,
+      warning: manualRows.length ? "Đã giữ riêng các khoản có số tiền ghi trực tiếp trong file." : undefined,
     };
-  }
-
-  if (segments.length === 1) {
-    const directAmount = parseImportMoney(segments[0]);
-    if (directAmount !== null) {
-      return {
-        amount: directAmount,
-        keys: [],
-        warning: "Đã đọc số tiền trực tiếp; không gắn với cấu hình khuyến mãi/phụ thu.",
-      };
-    }
   }
 
   return { amount: 0, keys: [], error: `Không nhận diện được dữ liệu: ${raw}` };
