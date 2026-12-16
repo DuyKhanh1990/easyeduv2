@@ -3,6 +3,7 @@ import {
   mapInvoiceStatus,
   mapInvoiceType,
   normalizeImportText,
+  calculateImportedInvoiceAllocation,
   parseImportDate,
   parseImportMoney,
   resolveImportedAdjustment,
@@ -37,11 +38,13 @@ describe("external invoice import mapping", () => {
       name: "KM 10%",
       valueType: "amount",
       value: 100_000,
+      manualType: "named",
     }, {
       id: "manual-adjustment-2",
       name: "Nhập tay",
       valueType: "amount",
       value: 900_001,
+      manualType: "direct",
     }]);
     expect(result.warning).toContain("số tiền ghi trực tiếp");
   });
@@ -58,7 +61,7 @@ describe("external invoice import mapping", () => {
 
     expect(result.amount).toBe(1_200_001);
     expect(result.keys).toEqual(["surcharge-b", "surcharge-a"]);
-    expect(result.manualRows?.map(row => [row.name, row.value])).toEqual([["Nhập tay", 900_001]]);
+    expect(result.manualRows?.map(row => [row.name, row.value, row.manualType])).toEqual([["Nhập tay", 900_001, "direct"]]);
   });
 
   it("keeps quantity-style preset entries linked to their configured option", () => {
@@ -85,7 +88,7 @@ describe("external invoice import mapping", () => {
 
     expect(result.amount).toBe(450_000);
     expect(result.keys).toEqual(["surcharge-b", "surcharge-a"]);
-    expect(result.manualRows?.map(row => [row.name, row.value])).toEqual([["Phu thu B", 150_000]]);
+    expect(result.manualRows?.map(row => [row.name, row.value, row.manualType])).toEqual([["Phu thu B", 150_000, "named"]]);
   });
 
   it("uses configured surcharge value for quantity-style source cells", () => {
@@ -131,5 +134,21 @@ describe("external invoice import mapping", () => {
     expect(result.baseAmount).toBe(1_000);
     expect(result.promotion.amount).toBe(100);
     expect(result.baseAmount - result.promotion.amount + result.surcharge.amount).toBe(900);
+  });
+
+  it("stores direct surcharge entries as unit-price lines without adding them twice", () => {
+    const allocation = calculateImportedInvoiceAllocation(
+      3_000_000,
+      1_000_000,
+      200_000,
+      [900_001, 150_000],
+    );
+
+    expect(allocation.totalAmount).toBe(3_800_000);
+    expect(allocation.mainItemAmount).toBe(2_749_999);
+    expect(
+      allocation.mainItemAmount - 1_000_000 + 200_000 + 900_001 + 150_000,
+    ).toBe(3_000_000);
+    expect(allocation.error).toBeUndefined();
   });
 });

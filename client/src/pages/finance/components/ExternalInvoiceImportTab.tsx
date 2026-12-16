@@ -10,6 +10,7 @@ import {
   mapInvoiceType,
   mapPaymentMethod,
   normalizeImportText,
+  calculateImportedInvoiceAllocation,
   parseImportDate,
   parseImportMoney,
   readExternalCell,
@@ -148,8 +149,18 @@ export function ExternalInvoiceImportTab({
     if (surcharge.warning) warnings.push(`Phụ phí: ${surcharge.warning}`);
 
     const grandTotal = Math.max(0, amount ?? 0);
-    const baseAmount = adjustments.baseAmount;
-    if (baseAmount < 0) errors.push("Không thể tính số tiền trước giảm trừ/phụ phí.");
+    const surchargeLineRows = surcharge.manualRows ?? [];
+    const surchargeLineTotal = surchargeLineRows.reduce((sum, row) => sum + row.value, 0);
+    const configuredSurchargeAmount = Math.max(0, surcharge.amount - surchargeLineTotal);
+    const allocation = calculateImportedInvoiceAllocation(
+      grandTotal,
+      promotion.amount,
+      configuredSurchargeAmount,
+      surchargeLineRows.map(row => row.value),
+    );
+    const baseAmount = allocation.totalAmount;
+    const mainItemBase = allocation.mainItemAmount;
+    if (allocation.error) errors.push(allocation.error);
 
     const statusLabel = String(readExternalCell(record, ["Trạng thái", "status"]) ?? "").trim();
     let status = mapInvoiceStatus(statusLabel);
@@ -224,7 +235,7 @@ export function ExternalInvoiceImportTab({
       paidAt: status === "unpaid" ? null : (paidAt ?? createdAt ?? undefined),
       totalAmount: String(baseAmount),
       totalPromotion: String(promotion.amount),
-      totalSurcharge: String(surcharge.amount),
+      totalSurcharge: String(configuredSurchargeAmount),
       invoicePromotionName: null,
       invoicePromotionAmount: "0",
       invoicePromotionKeys: [],
@@ -235,18 +246,32 @@ export function ExternalInvoiceImportTab({
       paidAmount: String(totalPaid),
       remainingAmount: String(Math.max(0, grandTotal - totalPaid)),
       status: status ?? "unpaid",
-      items: [{
-        packageName: description || category?.name || "Hóa đơn nhập từ file",
-        unitPrice: String(baseAmount),
-        quantity: 1,
-        promotionKeys: promotion.keys,
-        manualPromotionRows: promotion.manualRows ?? [],
-        surchargeKeys: surcharge.keys,
-        promotionAmount: String(promotion.amount),
-        surchargeAmount: String(surcharge.amount),
-        subtotal: String(grandTotal),
-        category: category?.name ?? categoryRaw ?? null,
-      }],
+      items: [
+        {
+          packageName: description || category?.name || "Hóa đơn nhập từ file",
+          unitPrice: String(mainItemBase),
+          quantity: 1,
+          promotionKeys: promotion.keys,
+          manualPromotionRows: promotion.manualRows ?? [],
+          surchargeKeys: surcharge.keys,
+          promotionAmount: String(promotion.amount),
+          surchargeAmount: String(configuredSurchargeAmount),
+          subtotal: String(Math.max(0, mainItemBase - promotion.amount + configuredSurchargeAmount)),
+          category: category?.name ?? categoryRaw ?? null,
+        },
+        ...surchargeLineRows.map((adjustment) => ({
+          packageName: adjustment.manualType === "named" ? adjustment.name : "Phụ thu",
+          unitPrice: String(adjustment.value),
+          quantity: 1,
+          promotionKeys: [],
+          manualPromotionRows: [],
+          surchargeKeys: [],
+          promotionAmount: "0",
+          surchargeAmount: "0",
+          subtotal: String(adjustment.value),
+          category: "Phụ thu",
+        })),
+      ],
       paymentSchedule: [],
     };
 

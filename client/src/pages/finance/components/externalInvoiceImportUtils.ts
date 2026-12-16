@@ -23,7 +23,14 @@ export type ExternalInvoiceLookup = {
 export type AdjustmentResolution = {
   amount: number;
   keys: string[];
-  manualRows?: { id: string; optionKey?: string; name: string; valueType: "amount"; value: number }[];
+  manualRows?: {
+    id: string;
+    optionKey?: string;
+    name: string;
+    valueType: "amount";
+    value: number;
+    manualType: "direct" | "named";
+  }[];
   error?: string;
   warning?: string;
 };
@@ -131,7 +138,14 @@ export function resolveImportedAdjustment(
     .filter(Boolean);
   const matched = new Map<string, { option: any; amount: number }>();
   const unresolved: string[] = [];
-  const manualRows: { id: string; optionKey?: string; name: string; valueType: "amount"; value: number }[] = [];
+  const manualRows: {
+    id: string;
+    optionKey?: string;
+    name: string;
+    valueType: "amount";
+    value: number;
+    manualType: "direct" | "named";
+  }[] = [];
 
   for (const segment of segments) {
     const normalizedSegment = normalizeImportText(segment);
@@ -150,6 +164,7 @@ export function resolveImportedAdjustment(
             name: "Nhập tay",
             valueType: "amount",
             value: manualAmount,
+            manualType: "direct",
           });
         }
       } else unresolved.push(segment);
@@ -172,6 +187,7 @@ export function resolveImportedAdjustment(
             name: String(option.name ?? "Điều chỉnh"),
             valueType: "amount",
             value: numeric,
+            manualType: "named",
           });
           continue;
         }
@@ -187,6 +203,7 @@ export function resolveImportedAdjustment(
         name: String(option.name ?? "Điều chỉnh"),
         valueType: "amount",
         value: amount,
+        manualType: "named",
       });
     } else {
       matched.set(String(option.id), { option, amount });
@@ -259,4 +276,23 @@ export function resolveImportedAdjustmentsForNetTotal(
     surcharge,
     error: "Không thể ổn định số tiền giảm trừ/phụ phí theo cấu hình phần trăm.",
   };
+}
+
+export function calculateImportedInvoiceAllocation(
+  netTotal: number,
+  promotionAmount: number,
+  configuredSurchargeAmount: number,
+  surchargeLineAmounts: number[],
+) {
+  const totalAmount = Math.round(netTotal + promotionAmount - configuredSurchargeAmount);
+  const surchargeLineTotal = surchargeLineAmounts.reduce((sum, amount) => sum + amount, 0);
+  const mainItemAmount = totalAmount - surchargeLineTotal;
+  const error = totalAmount < 0
+    ? "Không thể tính số tiền trước giảm trừ/phụ phí."
+    : mainItemAmount < 0
+      ? "Phụ phí nhập trực tiếp lớn hơn số tiền gốc sau đối chiếu."
+      : promotionAmount > mainItemAmount
+        ? "Giảm trừ lớn hơn đơn giá của dòng chính sau khi tách phụ phí nhập trực tiếp."
+        : undefined;
+  return { totalAmount, surchargeLineTotal, mainItemAmount, error };
 }
