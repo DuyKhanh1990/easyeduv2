@@ -71,9 +71,18 @@ function isMarkdownTableRow(line: string): boolean {
   return line.includes("|") && splitMarkdownTableRow(line).length > 1;
 }
 
+function isSingleCellMarkdownRow(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith("|") &&
+    trimmed.endsWith("|") &&
+    splitMarkdownTableRow(trimmed).length === 1;
+}
+
 function parseMarkdownTableAlignment(line: string): Array<"left" | "center" | "right"> | null {
   const cells = splitMarkdownTableRow(line);
-  if (!cells.length || !cells.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
+  const isSeparator = (cell: string) =>
+    /^:?-{3,}:?$/.test(cell) || /^:?[—–−]+:?$/.test(cell);
+  if (!cells.length || !cells.every(isSeparator)) return null;
   return cells.map((cell) => {
     const left = cell.startsWith(":");
     const right = cell.endsWith(":");
@@ -97,13 +106,26 @@ export function parseIELTSQuestionContent(content: string): IELTSQuestionContent
       : null;
     if (
       alignments &&
-      isMarkdownTableRow(lines[index]) &&
+      (isMarkdownTableRow(lines[index]) || isSingleCellMarkdownRow(lines[index])) &&
       isMarkdownTableRow(lines[index + 2])
     ) {
+      const firstRow = splitMarkdownTableRow(lines[index]);
+      const nextRow = splitMarkdownTableRow(lines[index + 2]);
+      const captionedTable = firstRow.length === 1 &&
+        Boolean(alignments && alignments.length > 1) &&
+        nextRow.length === alignments?.length;
+      const headers = captionedTable ? nextRow : firstRow;
+      if (!alignments || headers.length !== alignments.length) {
+        textLines.push(lines[index]);
+        index += 1;
+        continue;
+      }
       flushText();
-      const headers = splitMarkdownTableRow(lines[index]);
+      if (captionedTable) {
+        blocks.push({ type: "text", content: firstRow[0] });
+      }
       const rows: string[][] = [];
-      index += 2;
+      index += captionedTable ? 3 : 2;
       while (index < lines.length && isMarkdownTableRow(lines[index])) {
         rows.push(splitMarkdownTableRow(lines[index]));
         index += 1;

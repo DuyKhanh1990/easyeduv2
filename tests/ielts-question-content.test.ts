@@ -59,4 +59,30 @@ describe("IELTS question table rendering", () => {
     expect(selectIndex).toBeLessThan(closingIndex);
     expect(html.slice(tableIndex, closingIndex)).toContain("<td");
   });
+
+  it("renders a PDF table caption and em-dash separator as a real two-column table", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(IELTSQuestionContent, {
+        content: [
+          "| Research programs launched by universities and organizations |",
+          "| — | — |",
+          "| Universities / People | Activity |",
+          "| Test at {23} | Limited ability to have 7-8 footsteps |",
+          "| Walking on the spot at Southampton | Not enough data on {24} |",
+          "| Crowd test conducted by {25} | Aim to verify {26} |",
+        ].join("\n"),
+      }),
+    );
+
+    expect(html).toContain("Research programs launched by universities and organizations");
+    expect(html).toContain("<table");
+    expect(html).toContain("<th");
+    expect(html).toContain("Universities / People");
+    expect(html).toContain("Not enough data on");
+    expect(html).toContain("Câu 23");
+    expect(html).toContain("Câu 24");
+    expect(html).toContain("Câu 25");
+    expect(html).toContain("Câu 26");
+    expect(html.match(/<tr/g)).toHaveLength(4);
+  });
 });

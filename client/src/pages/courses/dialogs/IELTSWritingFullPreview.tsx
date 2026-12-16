@@ -1,6 +1,8 @@
+import React from "react";
 import { BookOpen, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IELTSQuestionContent } from "@/pages/courses/IELTSQuestionContent";
 
 type WritingPreviewGroup = {
   title: string;
@@ -17,6 +19,7 @@ type WritingPreviewPart = {
   partNumber: number;
   sectionType: string;
   passageTitle?: string | null;
+  passageText?: string;
   groups: WritingPreviewGroup[];
 };
 
@@ -68,6 +71,16 @@ export function IELTSWritingFullPreview({
               )}
             </div>
 
+            {part.passageText?.trim() && (
+              <div className="space-y-2 rounded-lg border bg-muted/10 p-4">
+                <h4 className="text-sm font-semibold">Tư liệu đề bài</h4>
+                <IELTSQuestionContent
+                  content={part.passageText}
+                  className="whitespace-pre-wrap text-sm leading-7"
+                />
+              </div>
+            )}
+
             {part.groups.map((group, groupIndex) => {
               const groupImage = groupPreviewImages[`${part.partNumber}-${groupIndex}`];
               return (
@@ -102,7 +115,10 @@ export function IELTSWritingFullPreview({
                       className="space-y-2 text-sm leading-7"
                     >
                       {question.title && <p className="font-medium">{question.title}</p>}
-                      <p className="whitespace-pre-wrap">{question.content}</p>
+                      <IELTSQuestionContent
+                        content={question.content}
+                        className="whitespace-pre-wrap"
+                      />
                     </div>
                   ))}
 

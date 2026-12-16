@@ -179,6 +179,32 @@ describe("IELTS canonical answer format", () => {
     })).toBe(2);
   });
 
+  it("renders a captioned table using single em-dash separators", () => {
+    const content = [
+      "| Research programs launched by universities and organizations |",
+      "| — | — |",
+      "| Universities / People | Activity |",
+      "| Test at {23} | Limited ability to have 7-8 footsteps |",
+      "| Walking on the spot at Southampton | Not enough data on {24} |",
+      "| Crowd test conducted by {25} | Aim to verify {26} |",
+    ].join("\n");
+
+    expect(isIELTSMarkdownTable(content)).toBe(true);
+    expect(parseIELTSQuestionContent(content)).toEqual([
+      { type: "text", content: "Research programs launched by universities and organizations" },
+      {
+        type: "table",
+        headers: ["Universities / People", "Activity"],
+        alignments: ["left", "left"],
+        rows: [
+          ["Test at {23}", "Limited ability to have 7-8 footsteps"],
+          ["Walking on the spot at Southampton", "Not enough data on {24}"],
+          ["Crowd test conducted by {25}", "Aim to verify {26}"],
+        ],
+      },
+    ]);
+  });
+
   it("does not treat ordinary pipe characters as a table without a separator row", () => {
     expect(isIELTSMarkdownTable("Choose A | B or C for the answer.")).toBe(false);
   });
