@@ -17,6 +17,9 @@ type FundReportRow = {
   fundName: string;
   fundCode: string;
   isActive: boolean;
+  groupId: string | null;
+  groupName: string | null;
+  groupSortOrder: number | null;
   locationId: string;
   locationName: string;
   openingBalance: number;
@@ -24,6 +27,24 @@ type FundReportRow = {
   expense: number;
   closingBalance: number;
 };
+
+type FundReportDisplayRow =
+  | {
+      type: "group";
+      key: string;
+      number: string;
+      name: string;
+      openingBalance: number;
+      income: number;
+      expense: number;
+      closingBalance: number;
+    }
+  | {
+      type: "fund";
+      key: string;
+      number: string;
+      fund: FundReportRow;
+    };
 
 type FundTransactionRow = {
   id: string;
@@ -39,6 +60,7 @@ type FundTransactionRow = {
 };
 
 const money = (value: number) => (Number(value) || 0).toLocaleString("vi-VN");
+const UNGROUPED_GROUP_ID = "__ungrouped__";
 const formatDate = (value: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : format(date, "dd/MM/yyyy HH:mm", { locale: vi });
@@ -104,6 +126,54 @@ export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
   });
 
   const rows = reportData?.items ?? [];
+  const displayRows = useMemo<FundReportDisplayRow[]>(() => {
+    const groups = new Map<string, { name: string; sortOrder: number; funds: FundReportRow[] }>();
+    for (const row of rows) {
+      const key = row.groupId ?? UNGROUPED_GROUP_ID;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.funds.push(row);
+      } else {
+        groups.set(key, {
+          name: row.groupName ?? "Chưa phân nhóm",
+          sortOrder: row.groupSortOrder ?? Number.MAX_SAFE_INTEGER,
+          funds: [row],
+        });
+      }
+    }
+
+    return [...groups.entries()]
+      .sort(([leftId, left], [rightId, right]) =>
+        left.sortOrder - right.sortOrder
+        || (leftId === UNGROUPED_GROUP_ID ? 1 : rightId === UNGROUPED_GROUP_ID ? -1 : 0)
+        || left.name.localeCompare(right.name, "vi"),
+      )
+      .flatMap(([groupId, group], groupIndex) => {
+        const prefix = String(groupIndex + 1);
+        const groupTotals = group.funds.reduce((total, fund) => ({
+          openingBalance: total.openingBalance + fund.openingBalance,
+          income: total.income + fund.income,
+          expense: total.expense + fund.expense,
+          closingBalance: total.closingBalance + fund.closingBalance,
+        }), { openingBalance: 0, income: 0, expense: 0, closingBalance: 0 });
+        return [
+          {
+            type: "group" as const,
+            key: `group-${groupId}`,
+            number: prefix,
+            name: group.name,
+            ...groupTotals,
+          },
+          ...group.funds.map((fund, fundIndex) => ({
+            type: "fund" as const,
+            key: fund.fundId,
+            number: `${prefix}.${fundIndex + 1}`,
+            fund,
+          })),
+        ];
+      });
+  }, [rows]);
+
   const totals = useMemo(() => rows.reduce((result, row) => ({
     openingBalance: result.openingBalance + row.openingBalance,
     income: result.income + row.income,
@@ -131,6 +201,7 @@ export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
       title: title.trim() || "Báo cáo quỹ",
       subtitle: `${selectedLocation || "Tất cả cơ sở"} · ${dateLabel}`,
       columns: [
+        { header: "STT", width: 10 },
         { header: "Tên quỹ", width: 32 },
         { header: "Cơ sở", width: 26 },
         { header: "Mã số", width: 16 },
@@ -141,21 +212,24 @@ export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
         { header: "Tồn cuối kỳ", width: 20 },
       ],
       rows: [
-        ["Tồn đầu kỳ", "", "", "", totals.openingBalance, "", "", ""],
-        ...rows.map(row => [
-          row.fundName,
-          row.locationName,
-          row.fundCode,
-          row.isActive ? "Hoạt động" : "Ngừng hoạt động",
-          row.openingBalance,
-          row.income,
-          row.expense,
-          row.closingBalance,
-        ]),
+        ["", "Tồn đầu kỳ", "", "", "", totals.openingBalance, "", "", ""],
+        ...displayRows.map(row => row.type === "group"
+          ? [row.number, row.name, "", "", "", row.openingBalance, row.income, row.expense, row.closingBalance]
+          : [
+              row.number,
+              row.fund.fundName,
+              row.fund.locationName,
+              row.fund.fundCode,
+              row.fund.isActive ? "Hoạt động" : "Ngừng hoạt động",
+              row.fund.openingBalance,
+              row.fund.income,
+              row.fund.expense,
+              row.fund.closingBalance,
+            ]),
       ],
       summaryRows: [
-        ["Tổng cộng", "", "", "", totals.openingBalance, totals.income, totals.expense, totals.closingBalance],
-        ["Tồn cuối kỳ", "", "", "", "", "", "", totals.closingBalance],
+        ["", "Tổng cộng", "", "", "", totals.openingBalance, totals.income, totals.expense, totals.closingBalance],
+        ["", "Tồn cuối kỳ", "", "", "", "", "", "", totals.closingBalance],
       ],
     });
   };
@@ -233,6 +307,7 @@ export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
             <table className="w-full min-w-[920px] border-collapse text-sm">
               <thead className="sticky top-0 z-10 bg-[#174b9b] text-white">
                 <tr>
+                  <th className="w-16 px-3 py-2.5 text-center font-semibold">STT</th>
                   <th className="px-3 py-2.5 text-left font-semibold">Tên</th>
                   <th className="px-3 py-2.5 text-left font-semibold">Cơ sở</th>
                   <th className="px-3 py-2.5 text-left font-semibold">Mã số</th>
@@ -246,44 +321,55 @@ export function BaoCaoQuyReport({ onBack, dateFrom, dateTo }: Props) {
               <tbody>
                 {rows.length > 0 && (
                   <tr className="border-b bg-muted/20 font-semibold">
+                    <td />
                     <td className="px-3 py-2.5">Tồn đầu kỳ</td>
                     <td colSpan={3} />
                     <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.openingBalance)}</td>
                     <td colSpan={3} />
                   </tr>
                 )}
-                {rows.map(row => (
-                  <tr key={row.fundId} className="border-b last:border-b-0 hover:bg-muted/30">
-                    <td className="px-3 py-2.5 font-medium">{row.fundName}</td>
-                    <td className="px-3 py-2.5">{row.locationName}</td>
-                    <td className="px-3 py-2.5">{row.fundCode}</td>
-                    <td className="px-3 py-2.5">
-                      <span className={row.isActive
-                        ? "rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700"
-                        : "rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground"}>
-                        {row.isActive ? "Hoạt động" : "Ngừng hoạt động"}
-                      </span>
-                    </td>
+                {displayRows.map(row => row.type === "group" ? (
+                  <tr key={row.key} className="border-b bg-slate-100 font-semibold text-slate-800">
+                    <td className="px-3 py-2.5 text-center tabular-nums">{row.number}</td>
+                    <td colSpan={4} className="px-3 py-2.5">{row.name}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{money(row.openingBalance)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{money(row.income)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{money(row.expense)}</td>
-                    <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(row.closingBalance)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.closingBalance)}</td>
+                  </tr>
+                ) : (
+                  <tr key={row.key} className="border-b last:border-b-0 hover:bg-muted/30">
+                    <td className="px-3 py-2.5 text-center text-muted-foreground tabular-nums">{row.number}</td>
+                    <td className="px-3 py-2.5 pl-6 font-medium">{row.fund.fundName}</td>
+                    <td className="px-3 py-2.5">{row.fund.locationName}</td>
+                    <td className="px-3 py-2.5">{row.fund.fundCode}</td>
+                    <td className="px-3 py-2.5">
+                      <span className={row.fund.isActive
+                        ? "rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700"
+                        : "rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground"}>
+                        {row.fund.isActive ? "Hoạt động" : "Ngừng hoạt động"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.fund.openingBalance)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.fund.income)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{money(row.fund.expense)}</td>
+                    <td className="px-3 py-2.5 text-right font-medium tabular-nums">{money(row.fund.closingBalance)}</td>
                   </tr>
                 ))}
                 {rows.length === 0 && (
-                  <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-muted-foreground">Không có quỹ trong phạm vi đã chọn.</td></tr>
+                  <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-muted-foreground">Không có quỹ trong phạm vi đã chọn.</td></tr>
                 )}
                 {rows.length > 0 && (
                   <>
                     <tr className="border-t-2 bg-muted/40 font-semibold">
-                      <td colSpan={4} className="px-3 py-2.5">Tổng cộng</td>
+                      <td colSpan={5} className="px-3 py-2.5">Tổng cộng</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.openingBalance)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.income)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.expense)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.closingBalance)}</td>
                     </tr>
                     <tr className="bg-muted/20 font-semibold">
-                      <td colSpan={7} className="px-3 py-2.5">Tồn cuối kỳ</td>
+                      <td colSpan={8} className="px-3 py-2.5">Tồn cuối kỳ</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{money(totals.closingBalance)}</td>
                     </tr>
                   </>

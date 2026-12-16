@@ -2741,6 +2741,9 @@ export function registerFinanceRoutes(app: Express): void {
         fundName: financeFunds.name,
         fundCode: financeFunds.code,
         isActive: financeFunds.isActive,
+        groupId: financeFundGroups.id,
+        groupName: financeFundGroups.name,
+        groupSortOrder: financeFundGroups.sortOrder,
         locationId: locations.id,
         locationName: locations.name,
         openingBalance: sql<string>`COALESCE(SUM(
@@ -2777,6 +2780,7 @@ export function registerFinanceRoutes(app: Express): void {
         ), 0)::text`,
       })
         .from(financeFunds)
+        .leftJoin(financeFundGroups, eq(financeFundGroups.id, financeFunds.groupId))
         .innerJoin(locations, eq(locations.id, financeFunds.locationId))
         .leftJoin(financeFundTransactions, and(
           or(
@@ -2789,8 +2793,24 @@ export function registerFinanceRoutes(app: Express): void {
           eq(financeFundTransactions.status, "confirmed"),
         ))
         .where(fundScope.length ? and(...fundScope) : undefined)
-        .groupBy(financeFunds.id, financeFunds.name, financeFunds.code, financeFunds.isActive, locations.id, locations.name)
-        .orderBy(asc(locations.name), asc(financeFunds.code), asc(financeFunds.name));
+        .groupBy(
+          financeFunds.id,
+          financeFunds.name,
+          financeFunds.code,
+          financeFunds.isActive,
+          financeFundGroups.id,
+          financeFundGroups.name,
+          financeFundGroups.sortOrder,
+          locations.id,
+          locations.name,
+        )
+        .orderBy(
+          asc(financeFundGroups.sortOrder),
+          asc(financeFundGroups.name),
+          asc(locations.name),
+          asc(financeFunds.code),
+          asc(financeFunds.name),
+        );
 
       res.json({
         items: rows.map(row => {
