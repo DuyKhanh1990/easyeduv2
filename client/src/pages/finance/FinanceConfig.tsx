@@ -1576,6 +1576,7 @@ function DebtReminderTab() {
 type FinanceFundRow = {
   id: string;
   locationId: string;
+  parentFundId: string | null;
   locationName: string;
   code: string;
   name: string;
@@ -1587,6 +1588,7 @@ type FinanceFundForm = Omit<FinanceFundRow, "id" | "locationName" | "createdByNa
 
 const emptyFundForm: FinanceFundForm = {
   locationId: "",
+  parentFundId: null,
   code: "",
   name: "",
   isActive: true,
@@ -1668,6 +1670,7 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
     setEditingFund(fund);
     setForm({
       locationId: fund.locationId,
+      parentFundId: fund.parentFundId,
       code: fund.code,
       name: fund.name,
       isActive: fund.isActive,
@@ -1677,6 +1680,24 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const canSave = Boolean(form.locationId && form.code.trim() && form.name.trim()) && !isSaving;
+  const descendantFundIds = new Set<string>();
+  if (editingFund) {
+    const pendingIds = [editingFund.id];
+    while (pendingIds.length) {
+      const currentId = pendingIds.pop()!;
+      for (const fund of funds) {
+        if (fund.parentFundId === currentId && !descendantFundIds.has(fund.id)) {
+          descendantFundIds.add(fund.id);
+          pendingIds.push(fund.id);
+        }
+      }
+    }
+  }
+  const parentOptions = funds.filter(fund =>
+    fund.locationId === form.locationId
+    && fund.id !== editingFund?.id
+    && !descendantFundIds.has(fund.id),
+  );
 
   const handleSave = () => {
     if (!canSave) return;
@@ -1714,6 +1735,7 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
                 <tr>
                   <th className="px-4 py-3 font-medium">{t("financeConfig.code")}</th>
                   <th className="px-4 py-3 font-medium">{t("financeConfig.fundName")}</th>
+                  <th className="px-4 py-3 font-medium">{t("financeConfig.fundParent")}</th>
                   <th className="px-4 py-3 font-medium">{t("financeConfig.location")}</th>
                   <th className="px-4 py-3 font-medium">{t("financeConfig.status")}</th>
                   <th className="px-4 py-3 font-medium">{t("financeConfig.createdBy")}</th>
@@ -1725,6 +1747,9 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
                   <tr key={fund.id} className="hover:bg-muted/30" data-testid={`finance-fund-row-${fund.id}`}>
                     <td className="px-4 py-3 font-mono">{fund.code}</td>
                     <td className="px-4 py-3 font-medium">{fund.name}</td>
+                    <td className="px-4 py-3">{fund.parentFundId
+                      ? funds.find(parent => parent.id === fund.parentFundId)?.name ?? "—"
+                      : "—"}</td>
                     <td className="px-4 py-3">{fund.locationName}</td>
                     <td className="px-4 py-3">
                       <Badge className={fund.isActive
@@ -1789,7 +1814,11 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
               </label>
               <Select
                 value={form.locationId}
-                onValueChange={(locationId) => setForm((current) => ({ ...current, locationId }))}
+                onValueChange={(locationId) => setForm((current) => ({
+                  ...current,
+                  locationId,
+                  parentFundId: locationId === current.locationId ? current.parentFundId : null,
+                }))}
               >
                 <SelectTrigger data-testid="select-finance-fund-location">
                   <SelectValue placeholder={t("financeConfig.selectLocation")} />
@@ -1811,6 +1840,26 @@ function FundsTab({ perm }: { perm: ConfigTabPerm }) {
                 maxLength={80}
                 data-testid="input-finance-fund-code"
               />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">{t("financeConfig.fundParent")}</label>
+              <Select
+                value={form.parentFundId ?? "__none__"}
+                onValueChange={(value) => setForm((current) => ({
+                  ...current,
+                  parentFundId: value === "__none__" ? null : value,
+                }))}
+              >
+                <SelectTrigger data-testid="select-finance-fund-parent">
+                  <SelectValue placeholder={t("financeConfig.noParentFund")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">{t("financeConfig.noParentFund")}</SelectItem>
+                  {parentOptions.map((fund) => (
+                    <SelectItem key={fund.id} value={fund.id}>{fund.code} · {fund.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className="text-sm font-medium">

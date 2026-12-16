@@ -1,4 +1,4 @@
-import { pgTable, text, varchar, timestamp, boolean, uuid, decimal, date, integer, jsonb, json, numeric, index, uniqueIndex, unique, serial, primaryKey, time } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, uuid, decimal, date, integer, jsonb, json, numeric, index, uniqueIndex, unique, serial, primaryKey, time, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -1621,6 +1621,7 @@ export type InsertFinancePromotion = z.infer<typeof insertFinancePromotionSchema
 export const financeFunds = pgTable("finance_funds", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   locationId: uuid("location_id").notNull().references(() => locations.id),
+  parentFundId: uuid("parent_fund_id").references((): AnyPgColumn => financeFunds.id, { onDelete: "restrict" }),
   code: varchar("code", { length: 80 }).notNull(),
   name: varchar("name", { length: 255 }).notNull(),
   isActive: boolean("is_active").notNull().default(true),
@@ -1630,6 +1631,7 @@ export const financeFunds = pgTable("finance_funds", {
 }, (table) => ({
   locationCodeIdx: uniqueIndex("finance_funds_location_code_idx").on(table.locationId, table.code),
   locationIdx: index("finance_funds_location_idx").on(table.locationId),
+  parentFundIdx: index("finance_funds_parent_fund_idx").on(table.parentFundId),
 }));
 
 export const insertFinanceFundSchema = createInsertSchema(financeFunds).omit({

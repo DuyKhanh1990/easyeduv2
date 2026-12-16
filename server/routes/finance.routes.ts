@@ -654,6 +654,7 @@ export function registerFinanceRoutes(app: Express): void {
   const financeFundResource = "/finance-config#funds";
   const fundInputSchema = z.object({
     locationId: z.string().uuid(),
+    parentFundId: z.string().uuid().nullable().default(null),
     code: z.string().trim().min(1).max(80),
     name: z.string().trim().min(1).max(255),
     isActive: z.boolean().default(true),
@@ -702,6 +703,7 @@ export function registerFinanceRoutes(app: Express): void {
         .select({
           id: financeFunds.id,
           locationId: financeFunds.locationId,
+          parentFundId: financeFunds.parentFundId,
           locationName: locations.name,
           code: financeFunds.code,
           name: financeFunds.name,
@@ -2233,6 +2235,39 @@ export function registerFinanceRoutes(app: Express): void {
     }
   });
 
+  const validateFundParent = async (parentFundId: string | null, locationId: string, fundId?: string) => {
+    if (!parentFundId) return;
+    if (parentFundId === fundId) {
+      throw Object.assign(new Error("Quỹ không thể là quỹ cha của chính nó."), { status: 400 });
+    }
+    const [parent] = await db.select({
+      id: financeFunds.id,
+      locationId: financeFunds.locationId,
+    }).from(financeFunds).where(eq(financeFunds.id, parentFundId)).limit(1);
+    if (!parent) {
+      throw Object.assign(new Error("Quỹ cha không tồn tại."), { status: 400 });
+    }
+    if (parent.locationId !== locationId) {
+      throw Object.assign(new Error("Quỹ cha phải thuộc cùng cơ sở."), { status: 400 });
+    }
+    if (fundId) {
+      const allFunds = await db.select({
+        id: financeFunds.id,
+        parentFundId: financeFunds.parentFundId,
+      }).from(financeFunds).where(eq(financeFunds.locationId, locationId));
+      const parentById = new Map(allFunds.map(fund => [fund.id, fund.parentFundId]));
+      const visited = new Set<string>();
+      let currentId: string | null = parentFundId;
+      while (currentId && !visited.has(currentId)) {
+        if (currentId === fundId) {
+          throw Object.assign(new Error("Không thể chọn quỹ con làm quỹ cha vì sẽ tạo vòng lặp."), { status: 400 });
+        }
+        visited.add(currentId);
+        currentId = parentById.get(currentId) ?? null;
+      }
+    }
+  };
+
   app.post("/api/finance/funds", async (req, res) => {
     try {
       const permissions = await getFundPermissions(req);
@@ -2241,16 +2276,18 @@ export function registerFinanceRoutes(app: Express): void {
       }
       const parsed = fundInputSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Vui lòng nhập đầy đủ và đúng thông tin quỹ." });
-      const { locationId, code, name, isActive } = parsed.data;
+      const { locationId, parentFundId, code, name, isActive } = parsed.data;
       if (!canAccessFundLocation(req, locationId)) {
         return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
       }
       const [location] = await db.select({ id: locations.id }).from(locations)
         .where(eq(locations.id, locationId)).limit(1);
       if (!location) return res.status(400).json({ message: "Cơ sở không tồn tại." });
+      await validateFundParent(parentFundId, locationId);
 
       const [created] = await db.insert(financeFunds).values({
         locationId,
+        parentFundId,
         code,
         name,
         isActive,
@@ -2276,6 +2313,14 @@ export function registerFinanceRoutes(app: Express): void {
       if (!existing) return res.status(404).json({ message: "Không tìm thấy quỹ." });
       if (!canAccessFundLocation(req, existing.locationId) || !canAccessFundLocation(req, parsed.data.locationId)) {
         return res.status(403).json({ message: "Bạn không có quyền quản lý quỹ tại cơ sở này." });
+      }
+      await validateFundParent(parsed.data.parentFundId, parsed.data.locationId, existing.id);
+      if (existing.locationId !== parsed.data.locationId) {
+        const [child] = await db.select({ id: financeFunds.id }).from(financeFunds)
+          .where(eq(financeFunds.parentFundId, existing.id)).limit(1);
+        if (child) {
+          return res.status(400).json({ message: "Không thể đổi cơ sở vì quỹ này đang có quỹ con." });
+        }
       }
       const [location] = await db.select({ id: locations.id }).from(locations)
         .where(eq(locations.id, parsed.data.locationId)).limit(1);
@@ -2309,6 +2354,11 @@ export function registerFinanceRoutes(app: Express): void {
         .limit(1);
       if (linkedInvoice) {
         return res.status(409).json({ message: "Quỹ đã được gắn với hóa đơn; hãy chuyển sang không hoạt động thay vì xóa." });
+      }
+      const [childFund] = await db.select({ id: financeFunds.id }).from(financeFunds)
+        .where(eq(financeFunds.parentFundId, existing.id)).limit(1);
+      if (childFund) {
+        return res.status(409).json({ message: "Quỹ đang có quỹ con; hãy chuyển quỹ con sang quỹ cha khác trước khi xóa." });
       }
       await db.delete(financeFunds).where(eq(financeFunds.id, existing.id));
       res.status(204).send();
