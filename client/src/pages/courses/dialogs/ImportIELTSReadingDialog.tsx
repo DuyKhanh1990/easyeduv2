@@ -482,9 +482,10 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     }
     return warnings;
   }, [currentAnswerSlotCount, parts, selectedSkill, sourceQuestionNumbers]);
-  const readingInventoryWarning =
-    selectedSkill === "reading" && !sourceQuestionNumbers?.length
-      ? ["Không trích được danh sách số câu từ PDF; cần phân tích lại trước khi lưu Reading."]
+  const sourceInventoryWarning =
+    (selectedSkill === "reading" || selectedSkill === "listening") &&
+    !sourceQuestionNumbers?.length
+      ? [`Không trích được danh sách số câu từ PDF; cần phân tích lại trước khi lưu ${selectedSkill === "reading" ? "Reading" : "Listening"}.`]
       : [];
   const blockingQuestionWarnings = [
     ...slotValidationWarnings,
@@ -492,7 +493,8 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
     ...questionNumberingWarnings,
   ];
   const hasBlockingQuestionNumberError =
-    (selectedSkill === "listening" && blockingQuestionWarnings.length > 0) ||
+    (selectedSkill === "listening" &&
+      (!sourceQuestionNumbers?.length || blockingQuestionWarnings.length > 0)) ||
     (selectedSkill === "reading" &&
       (!sourceQuestionNumbers?.length ||
         slotValidationWarnings.length > 0 ||
@@ -503,7 +505,7 @@ export function ImportIELTSReadingDialog({ open, examId, examStatus, onClose, on
   const displayWarnings = [...new Set([
     ...warnings,
     ...blockingQuestionWarnings,
-    ...readingInventoryWarning,
+    ...sourceInventoryWarning,
     ...audioAttachmentWarnings,
   ])];
   const isDraft = examStatus === "draft";

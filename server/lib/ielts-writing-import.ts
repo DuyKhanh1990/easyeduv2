@@ -266,9 +266,30 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
     const taskCandidates = candidates.filter((candidate) => candidate.taskNumber !== null);
     if (taskCandidates.length) {
       const warnings = Array.isArray(raw?.warnings) ? raw.warnings.slice(0, 20) : [];
+      const uniqueTaskCandidates: WritingCandidateGroup[] = [];
+      const seenTaskKeys = new Set<string>();
+      let duplicateTaskCount = 0;
+      for (const candidate of taskCandidates) {
+        const dateKey = candidate.dateLabel ?? "undated";
+        const taskKey = `${dateKey}:task-${candidate.taskNumber}`;
+        if (seenTaskKeys.has(taskKey)) {
+          duplicateTaskCount += 1;
+          continue;
+        }
+        seenTaskKeys.add(taskKey);
+        uniqueTaskCandidates.push(candidate);
+      }
+      if (duplicateTaskCount > 0) {
+        throw new Error(
+          `Cấu trúc Writing có ${duplicateTaskCount} nhóm AI trùng Task trong cùng bộ đề; không thể xác định Task nguồn một cách chắc chắn.`,
+        );
+      }
+      warnings.push(
+        "Không trích được nhãn Task từ lớp văn bản PDF; Task 1/2 được nhận diện từ nội dung AI và cần rà soát.",
+      );
       return {
         ...raw,
-        parts: taskCandidates.map((candidate, index) => {
+        parts: uniqueTaskCandidates.map((candidate, index) => {
           const requiresVisualSupport = candidate.sourceGroup?.requiresVisualSupport === true ||
             VISUAL_REFERENCE.test(candidate.searchableText);
           const sourcePageValue = Number(candidate.sourceGroup?.sourcePage);
@@ -296,26 +317,11 @@ export function normalizeIELTSWritingImport(raw: any, sourceText: string): any {
     }
 
     const parts = Array.isArray(raw?.parts) ? raw.parts : [];
-    return {
-      ...raw,
-      parts: parts.map((part: any) => ({
-        ...part,
-        passageText: "",
-        groups: (Array.isArray(part?.groups) ? part.groups : []).map((group: any) => {
-          const groupText = [
-            group?.title,
-            group?.instructions,
-            ...(Array.isArray(group?.questions) ? group.questions.map((question: any) => question?.content) : []),
-          ].filter((value) => typeof value === "string").join(" ");
-          const questions = Array.isArray(group?.questions) ? group.questions : [];
-          return {
-            ...group,
-            requiresVisualSupport: group?.requiresVisualSupport === true || VISUAL_REFERENCE.test(groupText),
-            questions: questions.map((question: any) => getEssayQuestion({ questions: [question] }, "")),
-          };
-        }),
-      })),
-    };
+    throw new Error(
+      parts.length
+        ? "AI chưa xác định được nhãn Task 1/Task 2 từ PDF; không dùng nhóm AI tự tạo làm cấu trúc Writing."
+        : "AI chưa nhận diện được Task Writing từ PDF.",
+    );
   }
 
   const usedCandidateKeys = new Set<string>();

@@ -207,4 +207,34 @@ describe("IELTS Writing import", () => {
       questions: [{ type: "essay", correctAnswer: null, options: [] }],
     });
   });
+
+  it("rejects scan-based AI output with duplicate Writing tasks in one set", () => {
+    expect(() => normalizeIELTSWritingImport({
+      parts: [{
+        partNumber: 1,
+        passageTitle: "Ngày 02.01",
+        groups: [
+          { title: "Task 1", questions: [{ type: "essay", content: "Describe a chart." }] },
+          { title: "Task 1", questions: [{ type: "essay", content: "A duplicate chart." }] },
+          { title: "Task 2", questions: [{ type: "essay", content: "Discuss both views." }] },
+        ],
+      }],
+    }, "")).toThrow(
+      "Cấu trúc Writing có 1 nhóm AI trùng Task trong cùng bộ đề; không thể xác định Task nguồn một cách chắc chắn.",
+    );
+  });
+
+  it("rejects AI-created Writing groups without a source Task label", () => {
+    expect(() => normalizeIELTSWritingImport({
+      parts: [{
+        partNumber: 1,
+        groups: [{
+          title: "Extra prompt",
+          questions: [{ type: "essay", content: "An AI-created task." }],
+        }],
+      }],
+    }, "")).toThrow(
+      "AI chưa xác định được nhãn Task 1/Task 2 từ PDF; không dùng nhóm AI tự tạo làm cấu trúc Writing.",
+    );
+  });
 });

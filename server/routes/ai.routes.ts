@@ -652,6 +652,19 @@ function normalizeIELTSImport(
       const rawAnswerSlotEnd = rangeMatch
         ? Number(rangeMatch[2] ?? rangeMatch[3] ?? rangeMatch[1])
         : null;
+      const overlappingReadingClassifications = sectionType === "reading" &&
+        rawAnswerSlotStart !== null &&
+        rawAnswerSlotEnd !== null
+        ? sourceClassifications.filter((item) =>
+            item.start <= rawAnswerSlotEnd && item.end >= rawAnswerSlotStart,
+          )
+        : [];
+      if (overlappingReadingClassifications.length > 1) {
+        throw new Error(
+          `Cấu trúc Reading ${rangeMatch?.[0] ?? "câu hỏi"} gộp nhiều dải nguồn; không tạo bản xem trước để AI không tự gộp nhóm.`,
+        );
+      }
+      const matchingReadingClassification = overlappingReadingClassifications[0] ?? null;
       const matchingListeningClassification = sectionType === "listening" &&
         rawAnswerSlotStart !== null &&
         rawAnswerSlotEnd !== null
@@ -684,18 +697,32 @@ function normalizeIELTSImport(
         rawAnswerSlotEnd !== null &&
         matchingListeningClassification !== null &&
         rawAnswerSlotEnd < matchingListeningClassification.end;
-      const answerSlotStart = rangeReconciliation.range?.start ?? rawAnswerSlotStart;
-      const answerSlotEnd = rangeReconciliation.range?.end ?? rawAnswerSlotEnd;
-      const rangeTitle = sourceRangeOverrun || sourceRangeExpanded
+      const sourceReadingRangeCorrected = Boolean(
+        matchingReadingClassification &&
+        (rawAnswerSlotStart !== matchingReadingClassification.start ||
+          rawAnswerSlotEnd !== matchingReadingClassification.end),
+      );
+      const answerSlotStart = matchingReadingClassification?.start ??
+        rangeReconciliation.range?.start ??
+        rawAnswerSlotStart;
+      const answerSlotEnd = matchingReadingClassification?.end ??
+        rangeReconciliation.range?.end ??
+        rawAnswerSlotEnd;
+      const rangeTitle = sourceRangeOverrun || sourceRangeExpanded || sourceReadingRangeCorrected
         ? `Questions ${answerSlotStart}–${answerSlotEnd}`
         : rangeMatch?.[0] ?? questionRangeTitle ?? groupTitle;
       const sourceClassification = sectionType === "reading" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
-        ? sourceClassifications.find((item) =>
+        ? matchingReadingClassification ?? sourceClassifications.find((item) =>
             item.start === answerSlotStart && item.end === answerSlotEnd,
           ) ?? null
         : null;
+      if (sourceReadingRangeCorrected) {
+        warnings.push(
+          `Đã thay dải AI ${rangeMatch?.[0] ?? "không rõ"} bằng dải câu in trong PDF Questions ${answerSlotStart}–${answerSlotEnd}.`,
+        );
+      }
       const listeningClassification = sectionType === "listening" &&
         answerSlotStart !== null &&
         answerSlotEnd !== null
@@ -1414,9 +1441,9 @@ function normalizeIELTSImport(
       if (answerSlotStart !== null && answerSlotEnd !== null) {
         const expectedSlotCount = answerSlotEnd - answerSlotStart + 1;
         if (answerSlotCount !== expectedSlotCount) {
-          if (sectionType === "listening") {
+          if (sectionType === "listening" || sectionType === "reading") {
             throw new Error(
-              `Cấu trúc Listening Questions ${answerSlotStart}–${answerSlotEnd} vẫn lệch số ô sau khi đối chiếu PDF; không tạo bản xem trước.`,
+              `Cấu trúc ${sectionType === "reading" ? "Reading" : "Listening"} Questions ${answerSlotStart}–${answerSlotEnd} vẫn lệch số ô sau khi đối chiếu PDF; không tạo bản xem trước.`,
             );
           }
           warnings.push(
@@ -1642,9 +1669,9 @@ function normalizeIELTSImport(
     throw new Error("Đề có hơn 100 câu hỏi; vui lòng chia nhỏ file để nhập.");
   }
   if (sourceQuestionNumbers && questionCount !== sourceQuestionNumbers.length) {
-    if (selectedSkill === "listening") {
+    if (selectedSkill === "listening" || selectedSkill === "reading") {
       throw new Error(
-        `Cấu trúc Listening có ${questionCount} ô nhưng PDF có ${sourceQuestionNumbers.length} câu; không tạo bản xem trước để tránh thêm hoặc thiếu câu.`,
+        `Cấu trúc ${selectedSkill === "reading" ? "Reading" : "Listening"} có ${questionCount} ô nhưng PDF có ${sourceQuestionNumbers.length} câu; không tạo bản xem trước để tránh thêm hoặc thiếu câu.`,
       );
     }
     warnings.push(
@@ -1739,8 +1766,7 @@ function normalizeIELTSImport(
       ].filter(Boolean).join("; ");
       const warning =
         `Số câu Reading sau chuẩn hóa chưa khớp đầy đủ với PDF${details ? ` (${details})` : ""}; cần rà soát trước khi lưu.`;
-      warnings.push(warning);
-      questionNumberingWarnings.push(warning);
+      throw new Error(`${warning} Không tạo bản xem trước khi còn thiếu, trùng hoặc thừa số câu.`);
     }
   }
   if (unansweredCount > 0) {
@@ -1933,6 +1959,7 @@ const IELTS_WRITING_ONLY_IMPORT_SYSTEM_PROMPT = `Bạn là bộ trích xuất ri
 
 QUY TẮC WRITING:
 - Gom các Task cùng ngày/bộ đề vào một Part; giữ từng Task 1 và Task 2 thành group riêng theo đúng thứ tự. Không ghép hai đề thành một câu hỏi.
+- Chỉ nhận Task 1/Task 2 có tiêu đề in trên PDF. Mỗi Task xuất hiện tối đa một lần trong cùng một ngày/bộ đề; không tạo nhóm trùng để bù nội dung không đọc được.
 - Mỗi group có đúng một question type "essay", không có đáp án đúng, answer key, lựa chọn hay câu trả lời mẫu. Không tạo question number hoặc answer slot.
 - Chép nguyên văn đề Task vào question.content; không thêm câu hướng dẫn IELTS chuẩn nếu PDF không in câu đó. Để passageText rỗng; ghi ngày/bộ đề ở passageTitle nếu có.
 - Với Task có graph, chart, diagram, map, table, picture hoặc hình tư liệu, đánh dấu requiresVisualSupport=true. sourcePage là trang thật sự chứa hình, không phải mặc định trang có câu mô tả; hình có thể nằm ở trang kế tiếp. Nếu chưa xác định được trang, để sourcePage=null để giáo viên chọn ảnh.
@@ -2006,10 +2033,11 @@ function buildIELTSImportSystemPrompt(
   if (skill === "reading") {
     const inventoryInstructions = sourceQuestionNumbers
       ? `\n\nDANH SÁCH SỐ CÂU DO HỆ THỐNG TRÍCH TỪ PDF (NGUỒN SỰ THẬT): ${sourceQuestionNumbers.join(", ")}.
-Mọi answer slot phải gắn đúng một số trong danh sách này, không được thiếu, trùng hoặc tự thêm số.
-Trong mỗi question, thêm "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot của question đó.
-Với fill_blank, questionNumbers phải khớp chính xác options[].id; với matching, mỗi cặp nối là một slot và số tương ứng nằm trong questionNumbers.
+ Mọi answer slot phải thuộc một số trong danh sách này, không được thiếu, trùng hoặc tự thêm số. AI không quyết định ID cuối; hệ thống sẽ gán lại theo dải nguồn sau khi trích nội dung.
+Trong mỗi question, nếu có thể, thêm "questionNumbers" theo đúng số in để hệ thống đối chiếu; nếu không chắc thì để trống, không tự đánh số.
+Với fill_blank, options chỉ mô tả số ô/nội dung đáp án; hệ thống chuẩn hóa ID và placeholder theo dải nguồn.
 Số đáp án lựa chọn trong choiceBank/options không phải số câu hỏi.
+Danh sách và dải số do hệ thống quyết định; không suy ra số lượng từ số hàng, nhãn hoặc số marker mà AI tự tạo. Chỉ trích nội dung cho các số đã in; nếu không gắn được nội dung vào số cụ thể, ghi reviewNotes thay vì tạo slot mới.
 Riêng Diagram/Map: số slot bắt buộc là số câu in trong dải của nhóm; mỗi số in (ví dụ 17, 18, 19) chỉ tạo đúng một slot. Không biến từng nhãn, đường kẻ, lớp vật liệu hoặc chú thích thành slot mới; bỏ qua mọi số AI tự tạo ngoài inventory.`
       : `\n\nNếu PDF không có danh sách số câu do hệ thống trích được, hãy bám chính xác các dải câu in trong PDF. Mỗi question cần có "questionNumbers": mảng số nguyên gồm đúng một số cho mỗi answer slot.`;
     const classificationInstructions = readingClassifications.length
@@ -2025,8 +2053,8 @@ Mỗi group phải theo đúng loại/control/layout ở dòng tương ứng. M�
     const inventoryInstructions = sourceQuestionNumbers
       ? `\n\nDANH SÁCH SỐ CÂU LISTENING TRÍCH TỪ CÁC DẢI IN TRÊN PDF: ${sourceQuestionNumbers.join(", ")}.
 Đây là inventory duy nhất cho toàn bài: mỗi số phải xuất hiện đúng một lần, không thêm, không bỏ, không lặp số giữa các nhóm.
-Tuân thủ đúng từng dải Part/Questions được liệt kê bên dưới; nhóm Questions A–B phải có chính xác B-A+1 ô. Không lấy số ô từ số dòng, cột, ví dụ, nhãn bảng hoặc hàng số câu in lặp lại dưới bảng.
-Với fill_blank/dropdown, questionNumbers, options[].id và placeholder {N} phải cùng khớp các số trong dải, theo đúng thứ tự. Câu Choose TWO/THREE phải khai báo đúng toàn bộ số ô của dải trong questionNumbers và answerSlotNumbers.
+Tuân thủ từng dải Part/Questions được liệt kê; không lấy số ô từ số dòng, cột, ví dụ, nhãn bảng hoặc hàng số câu lặp lại. Hệ thống quyết định số lượng và gán ID cuối; AI chỉ trích nội dung cho dải đã có.
+Với fill_blank/dropdown, giữ đúng thứ tự ô trong content/options; hệ thống chuẩn hóa questionNumbers, options[].id và placeholder {N}. Câu Choose TWO/THREE phải giữ nguyên số ô in trên đề.
 Nếu nội dung nhìn thấy không khớp dải số, không tự thêm/bớt để bù; ghi cảnh báo và giữ cấu trúc đọc được.`
       : `\n\nKhông trích được inventory số câu tin cậy; bám đúng số và dải câu in trên PDF, ghi cảnh báo nếu không rõ.`;
     const classificationInstructions = listeningClassifications.length
@@ -2968,7 +2996,7 @@ export function registerAIRoutes(app: Express) {
           pageCount,
         });
       } catch (error: any) {
-        if (error instanceof Error && /AI chưa|Cấu trúc|Không có câu hỏi|Đề có hơn/.test(error.message)) {
+        if (error instanceof Error && /AI chưa|Cấu trúc|Số câu Reading|Không có câu hỏi|Đề có hơn/.test(error.message)) {
           const diagnostic = {
             stage: IELTS_IMPORT_STAGE_LABELS[failureStage] ?? "Kiểm tra cấu trúc câu hỏi",
             code: "AI_RESULT_STRUCTURE_INVALID",

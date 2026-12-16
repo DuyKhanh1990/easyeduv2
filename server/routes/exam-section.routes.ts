@@ -40,6 +40,7 @@ const ieltsImportSchema = z.object({
   parts: z.array(z.object({
     partNumber: z.number().int().min(1).max(4),
     sectionType: z.enum(["reading", "listening", "writing", "speaking"]).default("reading"),
+    passageTitle: z.string().max(500).nullable().optional(),
     passageText: z.string().max(100_000).optional().default(""),
     readingPassageUrl: z.string().max(5_000).nullable().optional(),
     readingPassageName: z.string().max(255).nullable().optional(),
@@ -57,6 +58,7 @@ const ieltsImportSchema = z.object({
     if (sorted.some((part, index) => part.partNumber !== index + 1)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Số thứ tự các phần phải liên tục từ 1." });
     }
+    const writingTaskKeys = new Set<string>();
     parts.forEach((part, index) => {
       if (part.sectionType === "reading" && part.passageText.trim().length < 100) {
         ctx.addIssue({
@@ -65,8 +67,31 @@ const ieltsImportSchema = z.object({
           message: `Bài đọc phần ${part.partNumber} cần có ít nhất 100 ký tự.`,
         });
       }
+      if (part.sectionType === "writing") {
+        part.groups.forEach((group, groupIndex) => {
+          const taskMatch = group.title.match(/^task\s*([12])$/i);
+          if (!taskMatch || group.questions.length !== 1 || group.questions[0]?.type !== "essay") {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, "groups", groupIndex],
+              message: "Mỗi nhóm Writing phải là đúng một Task 1/2 với một câu essay.",
+            });
+            return;
+          }
+          const dateKey = part.passageTitle?.trim().toLocaleLowerCase() || "undated";
+          const taskKey = `${dateKey}:task-${taskMatch[1]}`;
+          if (writingTaskKeys.has(taskKey)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: [index, "groups", groupIndex],
+              message: `Task ${taskMatch[1]} bị lặp trong cùng bộ Writing.`,
+            });
+          }
+          writingTaskKeys.add(taskKey);
+        });
+      }
       part.groups.forEach((group, groupIndex) => {
-        if (part.sectionType !== "reading") return;
+        if (part.sectionType !== "reading" && part.sectionType !== "listening") return;
         const range = group.title.match(/questions?\s*(\d{1,3})\s*[–—-]\s*(\d{1,3})/i);
         if (!range) return;
         const start = Number(range[1]);
@@ -189,24 +214,41 @@ export function registerExamSectionRoutes(app: Express): void {
 
       const input = ieltsImportSchema.parse(req.body);
       if (
-        input.selectedSkill === "reading" ||
-        input.parts.some((part) => part.sectionType === "reading")
+        input.selectedSkill &&
+        input.parts.some((part) => part.sectionType !== input.selectedSkill)
+      ) {
+        return res.status(422).json({
+          message: "Loại phần thi phải khớp kỹ năng đã chọn khi nhập IELTS.",
+        });
+      }
+      const hasReadingParts = input.parts.some((part) => part.sectionType === "reading");
+      const hasListeningParts = input.parts.some((part) => part.sectionType === "listening");
+      if (hasReadingParts && hasListeningParts) {
+        return res.status(422).json({
+          message: "Nhập Reading và Listening theo từng kỹ năng riêng để xác minh inventory chính xác.",
+        });
+      }
+      const inventorySkill = input.selectedSkill ??
+        (hasReadingParts ? "reading" : hasListeningParts ? "listening" : null);
+      if (
+        inventorySkill === "reading" ||
+        inventorySkill === "listening"
       ) {
         const sourceNumbers = input.sourceQuestionNumbers ?? [];
         if (!sourceNumbers.length || new Set(sourceNumbers).size !== sourceNumbers.length) {
           return res.status(422).json({
-            message: "Không thể xác minh danh sách câu hỏi Reading từ PDF; hãy phân tích lại trước khi lưu.",
+            message: `Không thể xác minh danh sách câu hỏi ${inventorySkill === "reading" ? "Reading" : "Listening"} từ PDF; hãy phân tích lại trước khi lưu.`,
           });
         }
         const readingQuestions = input.parts
-          .filter((part) => part.sectionType === "reading")
+          .filter((part) => part.sectionType === inventorySkill)
           .flatMap((part) => part.groups.flatMap((group) => group.questions));
         const hasUnnumberedSlots = readingQuestions.some((question) =>
           getIELTSQuestionAnswerSlotCount(question) !== (question.questionNumbers?.length ?? 0),
         );
         if (hasUnnumberedSlots) {
           return res.status(422).json({
-            message: "Số ô trả lời Reading chưa được gắn đủ số câu từ PDF; không lưu đề.",
+            message: `Số ô trả lời ${inventorySkill === "reading" ? "Reading" : "Listening"} chưa được gắn đủ số câu từ PDF; không lưu đề.`,
           });
         }
         const assignedNumbers = readingQuestions.flatMap((question) => question.questionNumbers ?? []);
@@ -218,7 +260,7 @@ export function registerExamSectionRoutes(app: Express): void {
             inventory.missing.length ? `thiếu ${inventory.missing.join(", ")}` : "",
           ].filter(Boolean).join("; ");
           return res.status(422).json({
-            message: `Số câu Reading không khớp danh sách trong PDF${details ? ` (${details})` : ""}; không lưu đề.`,
+            message: `Số câu ${inventorySkill === "reading" ? "Reading" : "Listening"} không khớp danh sách trong PDF${details ? ` (${details})` : ""}; không lưu đề.`,
           });
         }
       }
