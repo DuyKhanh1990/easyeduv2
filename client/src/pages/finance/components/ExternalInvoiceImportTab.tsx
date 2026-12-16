@@ -13,7 +13,7 @@ import {
   parseImportDate,
   parseImportMoney,
   readExternalCell,
-  resolveImportedAdjustment,
+  resolveImportedAdjustmentsForNetTotal,
   type ExternalInvoiceLookup,
   type ExternalInvoiceRecord,
 } from "./externalInvoiceImportUtils";
@@ -127,19 +127,29 @@ export function ExternalInvoiceImportTab({
     if (!personCode && !name && type !== "Chi") errors.push("Thiếu Mã người dùng và Tên.");
 
     const amount = parseImportMoney(readExternalCell(record, ["Số tiền", "Tổng tiền", "totalAmount", "amount"]));
-    if (amount === null || amount < 0) errors.push("Số tiền trống hoặc không hợp lệ.");
+    if (amount === null || amount <= 0) errors.push("Số tiền trống, không hợp lệ hoặc bằng 0.");
 
     const promotionRaw = readExternalCell(record, ["Giảm trừ", "Khuyến mãi", "Khuyến mại", "promotion"]);
     const surchargeRaw = readExternalCell(record, ["Phụ phí", "Phụ thu", "surcharge"]);
-    const promotion = resolveImportedAdjustment(promotionRaw, promotionOptions, amount ?? 0);
-    const surcharge = resolveImportedAdjustment(surchargeRaw, surchargeOptions, amount ?? 0);
+    const adjustments = resolveImportedAdjustmentsForNetTotal(
+      amount ?? 0,
+      promotionRaw,
+      promotionOptions,
+      surchargeRaw,
+      surchargeOptions,
+    );
+    const { promotion, surcharge } = adjustments;
     if (promotion.error) errors.push(`Giảm trừ: ${promotion.error}`);
     if (surcharge.error) errors.push(`Phụ phí: ${surcharge.error}`);
+    if (adjustments.error && !promotion.error && !surcharge.error) {
+      errors.push(`Giảm trừ/Phụ phí: ${adjustments.error}`);
+    }
     if (promotion.warning) warnings.push(`Giảm trừ: ${promotion.warning}`);
     if (surcharge.warning) warnings.push(`Phụ phí: ${surcharge.warning}`);
 
-    const grandTotal = Math.max(0, (amount ?? 0) - promotion.amount + surcharge.amount);
-    if (grandTotal <= 0) errors.push("Tổng tiền sau giảm trừ/phụ phí phải lớn hơn 0.");
+    const grandTotal = Math.max(0, amount ?? 0);
+    const baseAmount = adjustments.baseAmount;
+    if (baseAmount < 0) errors.push("Không thể tính số tiền trước giảm trừ/phụ phí.");
 
     const statusLabel = String(readExternalCell(record, ["Trạng thái", "status"]) ?? "").trim();
     let status = mapInvoiceStatus(statusLabel);
@@ -212,10 +222,10 @@ export function ExternalInvoiceImportTab({
       dueDate,
       createdAt: createdAt ?? undefined,
       paidAt: status === "unpaid" ? null : (paidAt ?? createdAt ?? undefined),
-      totalAmount: String(amount ?? 0),
+      totalAmount: String(baseAmount),
       totalPromotion: String(promotion.amount),
       totalSurcharge: String(surcharge.amount),
-      invoicePromotionName: String(promotionRaw ?? "").trim() || null,
+      invoicePromotionName: promotion.keys.length ? String(promotionRaw ?? "").trim() || null : null,
       invoicePromotionAmount: String(promotion.amount),
       invoicePromotionKeys: promotion.keys,
       invoiceSurchargeKeys: surcharge.keys,
@@ -227,7 +237,7 @@ export function ExternalInvoiceImportTab({
       status: status ?? "unpaid",
       items: [{
         packageName: description || category?.name || "Hóa đơn nhập từ file",
-        unitPrice: String(amount ?? 0),
+        unitPrice: String(baseAmount),
         quantity: 1,
         promotionKeys: promotion.keys,
         surchargeKeys: surcharge.keys,
@@ -360,7 +370,7 @@ export function ExternalInvoiceImportTab({
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Hóa đơn sẽ được tạo như hóa đơn bình thường. Báo cáo dùng <b>Ngày tạo</b> trong file; các cột không hỗ trợ sẽ được cảnh báo và bỏ qua.
+            Cột <b>Số tiền</b> đã gồm khuyến mãi và phụ thu; hệ thống giữ nguyên tổng này, không trừ/cộng lần hai. Hóa đơn được tạo như bình thường và báo cáo dùng <b>Ngày tạo</b> trong file.
           </p>
         </div>
       </div>
@@ -413,10 +423,10 @@ export function ExternalInvoiceImportTab({
                   <th className="p-2 text-left">Loại</th>
                   <th className="p-2 text-left">Cơ sở</th>
                   <th className="p-2 text-left">Danh mục</th>
-                  <th className="p-2 text-right">Số tiền</th>
+                  <th className="p-2 text-right">Số tiền file (đã điều chỉnh)</th>
                   <th className="p-2 text-right">Giảm trừ</th>
                   <th className="p-2 text-right">Phụ phí</th>
-                  <th className="p-2 text-right">Tổng sau điều chỉnh</th>
+                  <th className="p-2 text-right">Tổng sẽ lưu</th>
                   <th className="p-2 text-left">Ngày hóa đơn</th>
                   <th className="p-2 text-left">Trạng thái</th>
                   <th className="p-2 text-left">Kết quả đối chiếu</th>

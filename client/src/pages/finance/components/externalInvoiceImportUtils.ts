@@ -188,3 +188,49 @@ export function resolveImportedAdjustment(
 
   return { amount: 0, keys: [], error: `Không nhận diện được dữ liệu: ${raw}` };
 }
+
+export function resolveImportedAdjustmentsForNetTotal(
+  netTotal: number,
+  promotionValue: unknown,
+  promotionOptions: any[],
+  surchargeValue: unknown,
+  surchargeOptions: any[],
+) {
+  let promotion = resolveImportedAdjustment(promotionValue, promotionOptions, netTotal);
+  let surcharge = resolveImportedAdjustment(surchargeValue, surchargeOptions, netTotal);
+  if (promotion.error || surcharge.error) {
+    return { baseAmount: netTotal, promotion, surcharge, error: promotion.error || surcharge.error };
+  }
+
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const baseAmount = Math.round(netTotal + promotion.amount - surcharge.amount);
+    if (baseAmount < 0) {
+      return {
+        baseAmount,
+        promotion,
+        surcharge,
+        error: "Số tiền sau điều chỉnh không thể quy đổi thành số tiền trước giảm trừ/phụ phí.",
+      };
+    }
+
+    const nextPromotion = resolveImportedAdjustment(promotionValue, promotionOptions, baseAmount);
+    const nextSurcharge = resolveImportedAdjustment(surchargeValue, surchargeOptions, baseAmount);
+    if (nextPromotion.error || nextSurcharge.error) {
+      return { baseAmount, promotion: nextPromotion, surcharge: nextSurcharge, error: nextPromotion.error || nextSurcharge.error };
+    }
+
+    if (nextPromotion.amount === promotion.amount && nextSurcharge.amount === surcharge.amount) {
+      return { baseAmount, promotion: nextPromotion, surcharge: nextSurcharge };
+    }
+
+    promotion = nextPromotion;
+    surcharge = nextSurcharge;
+  }
+
+  return {
+    baseAmount: Math.round(netTotal + promotion.amount - surcharge.amount),
+    promotion,
+    surcharge,
+    error: "Không thể ổn định số tiền giảm trừ/phụ phí theo cấu hình phần trăm.",
+  };
+}

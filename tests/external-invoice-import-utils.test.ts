@@ -6,6 +6,7 @@ import {
   parseImportDate,
   parseImportMoney,
   resolveImportedAdjustment,
+  resolveImportedAdjustmentsForNetTotal,
 } from "../client/src/pages/finance/components/externalInvoiceImportUtils";
 
 describe("external invoice import mapping", () => {
@@ -48,5 +49,34 @@ describe("external invoice import mapping", () => {
   it("does not silently accept a named adjustment without a configured match", () => {
     const result = resolveImportedAdjustment("Khuyến mại cũ (50000)", [], 100_000);
     expect(result.error).toContain("Không đối chiếu được cấu hình");
+  });
+
+  it("keeps the source amount as the final total after discount and surcharge", () => {
+    const result = resolveImportedAdjustmentsForNetTotal(
+      1_000_000,
+      "Giảm 200000",
+      [{ id: "promo-1", name: "Giảm", valueType: "vnd", valueAmount: "200000" }],
+      "Phụ thu (100000)",
+      [{ id: "surcharge-1", name: "Phụ thu", valueType: "vnd", valueAmount: "100000" }],
+    );
+
+    expect(result.baseAmount).toBe(1_100_000);
+    expect(result.promotion.amount).toBe(200_000);
+    expect(result.surcharge.amount).toBe(100_000);
+    expect(result.baseAmount - result.promotion.amount + result.surcharge.amount).toBe(1_000_000);
+  });
+
+  it("resolves percentage adjustments against the pre-adjustment base", () => {
+    const result = resolveImportedAdjustmentsForNetTotal(
+      900,
+      "Discount",
+      [{ id: "promo-percent", name: "Discount", valueType: "percent", valueAmount: "10" }],
+      "",
+      [],
+    );
+
+    expect(result.baseAmount).toBe(1_000);
+    expect(result.promotion.amount).toBe(100);
+    expect(result.baseAmount - result.promotion.amount + result.surcharge.amount).toBe(900);
   });
 });
