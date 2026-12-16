@@ -13,6 +13,12 @@ export type ReadingFillBlankRepair = {
   repaired: boolean;
 };
 
+export type ReadingDiagramRepair = {
+  questions: RawFillBlankQuestion[];
+  repaired: boolean;
+  safe: boolean;
+};
+
 export type ReadingDropdownMarkerRepair = {
   questions: RawFillBlankQuestion[];
   repaired: boolean;
@@ -506,4 +512,121 @@ export function repairReadingFillBlankQuestions(
   }
 
   return { questions: rawQuestions, repaired: false };
+}
+
+function getDiagramQuestionNumber(
+  question: RawFillBlankQuestion,
+): number | null {
+  const asNumber = (value: unknown) => {
+    const number = Number(value);
+    return Number.isInteger(number) && number > 0 ? number : null;
+  };
+  const title = typeof question.title === "string" ? question.title.trim() : "";
+  const titleNumber = title.match(/^(?:questions?|question|q)?\s*(\d{1,3})\.?$/i)?.[1];
+  if (titleNumber) return asNumber(titleNumber);
+
+  const content = typeof question.content === "string" ? question.content : "";
+  const contentNumber = content.match(/^\s*(?:questions?|question|q)?\s*(\d{1,3})[.)](?:\s|$)/im)?.[1];
+  if (contentNumber) return asNumber(contentNumber);
+
+  const declaredNumbers = Array.isArray(question.questionNumbers)
+    ? question.questionNumbers.map(asNumber).filter((number): number is number => number !== null)
+    : [];
+  if (declaredNumbers.length === 1) return declaredNumbers[0];
+
+  const optionNumbers = Array.isArray(question.options)
+    ? question.options.map((option: any) => asNumber(option?.id)).filter((number): number is number => number !== null)
+    : [];
+  return optionNumbers.length === 1 ? optionNumbers[0] : null;
+}
+
+function normalizeDiagramQuestionContent(content: string, number: number): string {
+  const withoutQuestionPrefix = content.replace(
+    new RegExp(`^\\s*(?:questions?|question|q)?\\s*${number}[.)]?\\s*`, "i"),
+    "",
+  );
+  let hasMarker = false;
+  const normalized = withoutQuestionPrefix
+    .replace(/\{\d+\}|\[\[\s*select(?:\s*:\s*\d+)?\s*\]\]/gi, () => {
+      if (hasMarker) return "";
+      hasMarker = true;
+      return `{${number}}`;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+  return hasMarker ? normalized : `${normalized} {${number}}`.trim();
+}
+
+/**
+ * Diagram labels are often split into multiple AI rows even though the PDF
+ * prints one numbered answer slot per label. Reconcile only when every row can
+ * be mapped to an explicit printed number and every number has source content.
+ */
+export function repairReadingDiagramTextEntries(
+  rawQuestions: RawFillBlankQuestion[],
+  range: QuestionRange,
+): ReadingDiagramRepair {
+  const expectedNumbers = Array.from(
+    { length: range.end - range.start + 1 },
+    (_, index) => range.start + index,
+  );
+  if (
+    expectedNumbers.length < 1 ||
+    rawQuestions.length <= expectedNumbers.length ||
+    rawQuestions.some((question) => question.type !== "fill_blank")
+  ) {
+    return {
+      questions: rawQuestions,
+      repaired: false,
+      safe: rawQuestions.length === expectedNumbers.length,
+    };
+  }
+
+  const grouped = new Map<number, RawFillBlankQuestion[]>(
+    expectedNumbers.map((number) => [number, []]),
+  );
+  const unexpectedNumbers: number[] = [];
+  for (const question of rawQuestions) {
+    const number = getDiagramQuestionNumber(question);
+    if (number === null) return { questions: rawQuestions, repaired: false, safe: false };
+    if (grouped.has(number)) grouped.get(number)!.push(question);
+    else unexpectedNumbers.push(number);
+  }
+  if (
+    expectedNumbers.some((number) => !grouped.get(number)?.length) ||
+    unexpectedNumbers.some((number) => number >= range.start && number <= range.end)
+  ) {
+    return { questions: rawQuestions, repaired: false, safe: false };
+  }
+
+  const questions = expectedNumbers.map((number) => {
+    const candidates = grouped.get(number)!;
+    const template = candidates[0];
+    const content = candidates
+      .map((question) => typeof question.content === "string" ? question.content.trim() : "")
+      .filter(Boolean)
+      .map((value) => normalizeDiagramQuestionContent(value, number))
+      .sort((left, right) => right.length - left.length)[0] ?? `{${number}}`;
+    const optionCandidates = candidates.flatMap((question) =>
+      Array.isArray(question.options) ? question.options as any[] : [],
+    );
+    const matchingOption = optionCandidates.find((option) => String(option?.id ?? "") === String(number)) ??
+      optionCandidates[0];
+    return {
+      ...template,
+      type: "fill_blank",
+      title: null,
+      content,
+      questionNumbers: [number],
+      options: [{
+        id: String(number),
+        score: Number(matchingOption?.score) > 0 ? Number(matchingOption.score) : 1,
+        answers: Array.isArray(matchingOption?.answers)
+          ? matchingOption.answers.filter((answer: unknown) => typeof answer === "string")
+          : [],
+      }],
+    };
+  });
+
+  return { questions, repaired: true, safe: true };
 }

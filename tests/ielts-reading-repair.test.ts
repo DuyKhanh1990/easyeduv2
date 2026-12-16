@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   repairReadingChoiceBankSummary,
   repairReadingDropdownQuestionMarkers,
+  repairReadingDiagramTextEntries,
   repairReadingFillBlankQuestions,
   repairReadingIndependentTextEntryQuestions,
 } from "../server/lib/ielts-reading-repair";
@@ -153,6 +154,41 @@ describe("repairReadingIndependentTextEntryQuestions", () => {
     );
 
     expect(result).toEqual({ questions, repaired: false, safe: false });
+  });
+});
+
+describe("repairReadingDiagramTextEntries", () => {
+  it("keeps only source-numbered diagram slots and drops AI rows outside the printed range", () => {
+    const result = repairReadingDiagramTextEntries([
+      { type: "fill_blank", title: "17", content: "17. {17} as a substrate", options: [{ id: "17", answers: ["sand"] }] },
+      { type: "fill_blank", title: "18", content: "18. {18}", options: [{ id: "18", answers: ["gravel"] }] },
+      { type: "fill_blank", title: "19", content: "19. {19} for drainage", options: [{ id: "19", answers: ["gravel"] }] },
+      { type: "fill_blank", title: "20", content: "20. {20} invented by AI", options: [{ id: "20" }] },
+      { type: "fill_blank", title: "21", content: "21. {21} invented by AI", options: [{ id: "21" }] },
+      { type: "fill_blank", title: "22", content: "22. {22} invented by AI", options: [{ id: "22" }] },
+    ], { start: 17, end: 19 });
+
+    expect(result.safe).toBe(true);
+    expect(result.repaired).toBe(true);
+    expect(result.questions).toHaveLength(3);
+    expect(result.questions.map((question) => question.questionNumbers)).toEqual([[17], [18], [19]]);
+    expect(result.questions.map((question) => question.options?.[0]?.id)).toEqual(["17", "18", "19"]);
+    expect(result.questions[0].content).toContain("as a substrate");
+    expect(result.questions[2].content).toContain("for drainage");
+  });
+
+  it("preserves an over-counted diagram when its AI rows cannot be mapped to printed numbers", () => {
+    const questions = [
+      { type: "fill_blank", content: "first label {17}", options: [{ id: "17" }] },
+      { type: "fill_blank", content: "unclear label {18}", options: [{ id: "18" }] },
+      { type: "fill_blank", content: "another label", options: [{ id: "19" }] },
+      { type: "fill_blank", content: "extra unclear label", options: [] },
+    ];
+    const result = repairReadingDiagramTextEntries(questions, { start: 17, end: 19 });
+
+    expect(result.safe).toBe(false);
+    expect(result.repaired).toBe(false);
+    expect(result.questions).toBe(questions);
   });
 });
 

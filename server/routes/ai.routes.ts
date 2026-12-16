@@ -21,6 +21,7 @@ import {
 import {
   repairReadingDropdownQuestionMarkers,
   repairReadingChoiceBankSummary,
+  repairReadingDiagramTextEntries,
   repairReadingFillBlankQuestions,
   repairReadingIndependentTextEntryQuestions,
   replaceNumberedBlankMarkersWithDropdownMarkers,
@@ -755,6 +756,29 @@ function normalizeIELTSImport(
         } else if (!repair.safe) {
           const warning =
             `Không trích được đủ từng câu tự điền trong Questions ${answerSlotStart}–${answerSlotEnd}; cần rà soát thủ công.`;
+          warnings.push(warning);
+          questionNumberingWarnings.push(warning);
+        }
+      }
+      if (
+        sectionType === "reading" &&
+        sourceClassification?.layout === "diagram" &&
+        sourceClassification.answerFormat.responseType === "text_entry" &&
+        answerSlotStart !== null &&
+        answerSlotEnd !== null
+      ) {
+        const repair = repairReadingDiagramTextEntries(
+          rawQuestions,
+          { start: answerSlotStart, end: answerSlotEnd },
+        );
+        if (repair.safe && repair.repaired) {
+          rawQuestions = repair.questions;
+          warnings.push(
+            `Đã gộp các dòng sơ đồ trùng số thành ${answerSlotEnd - answerSlotStart + 1} ô theo PDF trong Questions ${answerSlotStart}–${answerSlotEnd}; hãy rà soát nội dung.`,
+          );
+        } else if (!repair.safe) {
+          const warning =
+            `Sơ đồ Questions ${answerSlotStart}–${answerSlotEnd} có dòng AI không gắn chắc với số in trong PDF; cần sửa thủ công.`;
           warnings.push(warning);
           questionNumberingWarnings.push(warning);
         }
