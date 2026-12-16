@@ -93,20 +93,23 @@ script/build.ts      — Production build script
 1. Sửa shared/schema.ts  →  định nghĩa bảng/cột mới bằng Drizzle
 2. Chạy `npm run db:push` để đồng bộ database development
 3. Push code lên nhánh mặc định GitLab
-4. Sau khi image lên Harbor nhưng trước khi Argo rollout, chạy thủ công schema push
-   trên từng database khách hàng
+4. Argo Job `db-setup` đồng bộ schema và chạy migration trước khi rollout
 ```
 
 > Xem guardrail chi tiết trong comment đầu block `(async () => {` ở `server/index.ts`
 
 ### Migration production
-- Pipeline GitLab không kết nối hoặc tự cập nhật database khách hàng.
-- Nếu database đã có đủ bảng/cột, chỉ chạy `npx tsx scripts/apply-deploy-migrations.ts` cho migration đang chờ.
-- Nếu release có bảng/cột mới còn thiếu, chạy `scripts/push-db-direct.ts` trước migration.
-- Chạy migration trên từng database sau khi image lên Harbor nhưng trước khi Argo rollout.
-- Chỉ chạy `scripts/seed-default.ts` nếu database cần dữ liệu mặc định ban đầu.
+- Argo Job `db-setup` chạy `sync-schema-additive.ts` trước `apply-deploy-migrations.ts`.
+- Không chạy tay schema sync hoặc migration riêng trên từng database khách hàng.
+- Job chỉ chạy `scripts/seed-default.ts` khi bảng `users` đang trống; không chạy seed thủ công trên từng database.
 - Mọi constraint/type change mà schema push không xử lý phải có SQL migration mới; không sửa migration đã được áp dụng.
 - Không chạy migration tự động trong app startup.
+
+### Quy tắc idempotent cho deploy migration
+- Migration phải xử lý được trường hợp Argo đã tạo bảng/cột/index qua schema sync.
+- Dùng `IF NOT EXISTS` cho bảng/cột/index; kiểm tra khóa ngoại trong `DO $$` theo cột và bảng tham chiếu.
+- Seed/backfill phải chạy lặp lại an toàn.
+- `npm run build` chạy `lint:migrations`: các file `0001–0009` chỉ cảnh báo; migration `0010` trở đi lỗi không an toàn sẽ làm build thất bại.
 
 ---
 
