@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -77,12 +77,26 @@ export function ExternalInvoiceImportTab({
   const warningCount = useMemo(() => rows.filter(row => row.warnings.length > 0).length, [rows]);
   const readyCount = useMemo(() => rows.filter(row => row.errors.length === 0 && !row.savedCode).length, [rows]);
   const missingReferenceSummary = useMemo(
-    () => aggregateMissingInvoiceReferences(rows.map(row => ({
-      rowNumber: row.rowNumber,
-      references: row.missingReferences,
-    }))),
+    () => aggregateMissingInvoiceReferences(rows.map(row => ({ references: row.missingReferences }))),
     [rows],
   );
+  const missingReferenceValueCount = missingReferenceSummary.reduce(
+    (count, group) => count + group.values.length,
+    0,
+  );
+  const handleDownloadMissingReferences = () => {
+    const reportRows: string[][] = [
+      ["Cột trong file", "Giá trị cần bổ sung (nguyên văn trong file)"],
+    ];
+    for (const group of missingReferenceSummary) {
+      for (const value of group.values) reportRows.push([group.field, value]);
+    }
+    const worksheet = XLSX.utils.aoa_to_sheet(reportRows);
+    worksheet["!cols"] = [{ wch: 28 }, { wch: 64 }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Du lieu can bo sung");
+    XLSX.writeFile(workbook, "du-lieu-can-bo-sung-import-hoa-don.xlsx");
+  };
 
   const parseRecord = (
     record: ExternalInvoiceRecord,
@@ -482,35 +496,46 @@ export function ExternalInvoiceImportTab({
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
                 <div className="min-w-0 flex-1">
                   <h3 id="external-invoice-missing-references-title" className="font-semibold">
-                    Dữ liệu chưa đối chiếu được ({missingReferenceSummary.length} giá trị)
+                    Dữ liệu chưa đối chiếu được ({missingReferenceValueCount} giá trị)
                   </h3>
                   <p className="mt-1 text-xs text-amber-900">
-                    Bổ sung hoặc kiểm tra các giá trị này trong hệ thống rồi tải file lên đối chiếu lại.
-                    Mã người dùng được tìm trong phạm vi dữ liệu bạn có quyền truy cập; lớp học là thông tin tùy chọn.
+                    Bổ sung hoặc kiểm tra các giá trị dưới đây rồi tải file lên đối chiếu lại.
+                    Giá trị được giữ nguyên theo cách viết trong file; lớp học là thông tin tùy chọn.
                   </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2 h-8 bg-white"
+                    onClick={handleDownloadMissingReferences}
+                    data-testid="download-external-invoice-missing-references"
+                  >
+                    <Download className="mr-2 h-3.5 w-3.5" />
+                    Tải danh sách Excel
+                  </Button>
                   <div className="mt-2 max-h-44 overflow-auto rounded-md border border-amber-200 bg-white/70">
                     <table className="w-full text-xs">
                       <thead className="sticky top-0 bg-amber-100 text-left">
                         <tr>
                           <th className="px-2 py-1.5">Cột</th>
-                          <th className="px-2 py-1.5">Giá trị chưa khớp</th>
-                          <th className="px-2 py-1.5">Số dòng</th>
-                          <th className="px-2 py-1.5">Dòng trong file</th>
-                          <th className="px-2 py-1.5">Trạng thái</th>
+                          <th className="px-2 py-1.5">Giá trị cần bổ sung</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {missingReferenceSummary.map(reference => (
+                        {missingReferenceSummary.map(group => (
                           <tr
-                            key={`${reference.field}-${reference.value}`}
+                            key={group.field}
                             className="border-t border-amber-100"
                           >
-                            <td className="whitespace-nowrap px-2 py-1.5">{reference.field}</td>
-                            <td className="max-w-[260px] break-words px-2 py-1.5 font-medium">{reference.value}</td>
-                            <td className="whitespace-nowrap px-2 py-1.5">{reference.count}</td>
-                            <td className="max-w-[220px] break-words px-2 py-1.5">{reference.rows.join(", ")}</td>
-                            <td className="whitespace-nowrap px-2 py-1.5">
-                              {reference.optional ? "Tùy chọn — bỏ qua liên kết" : "Cần đối chiếu"}
+                            <td className="whitespace-nowrap px-2 py-1.5 align-top font-medium">
+                              {group.field}{group.optional ? " (tùy chọn)" : ""}
+                            </td>
+                            <td className="max-w-[600px] px-2 py-1.5">
+                              <ul className="list-inside list-disc space-y-0.5">
+                                {group.values.map((value, index) => (
+                                  <li key={`${index}-${value}`} className="break-words">{value}</li>
+                                ))}
+                              </ul>
                             </td>
                           </tr>
                         ))}
@@ -518,7 +543,7 @@ export function ExternalInvoiceImportTab({
                     </table>
                   </div>
                   <p className="mt-1 text-[11px] text-amber-900">
-                    Các khoản phụ thu/khuyến mãi nhập trực tiếp bằng số tiền không được liệt kê như cấu hình còn thiếu.
+                    Mã người dùng được tìm trong phạm vi dữ liệu bạn có quyền truy cập. Các khoản phụ thu/khuyến mãi nhập trực tiếp bằng số tiền không được liệt kê như cấu hình còn thiếu.
                   </p>
                 </div>
               </div>

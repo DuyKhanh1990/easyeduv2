@@ -5,21 +5,21 @@ import {
 } from "../client/src/pages/finance/components/externalInvoiceImportUtils";
 
 describe("external invoice import reference summary", () => {
-  it("groups the same missing reference across rows and keeps source row numbers", () => {
+  it("groups missing values by column and preserves exact source spelling", () => {
     const result = aggregateMissingInvoiceReferences([
       {
-        rowNumber: 2,
         references: [
           { field: "Danh mục", value: "Học phí A" },
           { field: "Cơ sở", value: "Cơ sở mới" },
         ],
       },
       {
-        rowNumber: 5,
-        references: [{ field: "Danh mục", value: "  học phí a " }],
+        references: [
+          { field: "Danh mục", value: "Học phí A" },
+          { field: "Danh mục", value: "học phí a" },
+        ],
       },
       {
-        rowNumber: 8,
         references: [{ field: "Lớp học", value: "Lớp mới" }],
       },
     ]);
@@ -27,23 +27,17 @@ describe("external invoice import reference summary", () => {
     expect(result).toEqual([
       {
         field: "Cơ sở",
-        value: "Cơ sở mới",
-        count: 1,
-        rows: [2],
+        values: ["Cơ sở mới"],
         optional: false,
       },
       {
         field: "Danh mục",
-        value: "Học phí A",
-        count: 2,
-        rows: [2, 5],
+        values: ["Học phí A", "học phí a"],
         optional: false,
       },
       {
         field: "Lớp học",
-        value: "Lớp mới",
-        count: 1,
-        rows: [8],
+        values: ["Lớp mới"],
         optional: true,
       },
     ]);
