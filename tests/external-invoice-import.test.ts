@@ -9,14 +9,15 @@ describe("external invoice import reference summary", () => {
     const result = aggregateMissingInvoiceReferences([
       {
         references: [
-          { field: "Danh mục", value: "Học phí A" },
+          { field: "Danh mục thu", value: "Học phí A" },
           { field: "Cơ sở", value: "Cơ sở mới" },
         ],
       },
       {
         references: [
-          { field: "Danh mục", value: "Học phí A" },
-          { field: "Danh mục", value: "học phí a" },
+          { field: "Danh mục thu", value: "Học phí A" },
+          { field: "Danh mục chi", value: "Học phí A" },
+          { field: "Danh mục thu", value: "học phí a" },
         ],
       },
       {
@@ -31,8 +32,13 @@ describe("external invoice import reference summary", () => {
         optional: false,
       },
       {
-        field: "Danh mục",
+        field: "Danh mục thu",
         values: ["Học phí A", "học phí a"],
+        optional: false,
+      },
+      {
+        field: "Danh mục chi",
+        values: ["Học phí A"],
         optional: false,
       },
       {

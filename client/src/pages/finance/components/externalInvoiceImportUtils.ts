@@ -21,7 +21,15 @@ export type ExternalInvoiceLookup = {
 };
 
 export type ExternalInvoiceMissingReference = {
-  field: "Mã người dùng" | "Cơ sở" | "Danh mục" | "Giảm trừ / Khuyến mãi" | "Phụ thu" | "Lớp học";
+  field:
+    | "Mã người dùng"
+    | "Cơ sở"
+    | "Danh mục thu"
+    | "Danh mục chi"
+    | "Danh mục chưa rõ loại"
+    | "Giảm trừ / Khuyến mãi"
+    | "Phụ thu"
+    | "Lớp học";
   value: string;
 };
 
@@ -76,7 +84,9 @@ export function aggregateMissingInvoiceReferences(
   const fieldOrder: ExternalInvoiceMissingReference["field"][] = [
     "Mã người dùng",
     "Cơ sở",
-    "Danh mục",
+    "Danh mục thu",
+    "Danh mục chi",
+    "Danh mục chưa rõ loại",
     "Giảm trừ / Khuyến mãi",
     "Phụ thu",
     "Lớp học",

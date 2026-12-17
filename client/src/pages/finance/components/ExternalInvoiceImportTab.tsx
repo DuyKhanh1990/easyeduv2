@@ -136,7 +136,14 @@ export function ExternalInvoiceImportTab({
     if (!categoryRaw) errors.push("Thiếu Danh mục.");
     else if (categoryMatches.length === 0) {
       errors.push(`Không tìm thấy Danh mục "${categoryRaw}" cho loại phiếu này.`);
-      missingReferences.push({ field: "Danh mục", value: categoryRaw });
+      missingReferences.push({
+        field: type === "Thu"
+          ? "Danh mục thu"
+          : type === "Chi"
+            ? "Danh mục chi"
+            : "Danh mục chưa rõ loại",
+        value: categoryRaw,
+      });
     }
     else if (categoryMatches.length > 1) errors.push(`Danh mục "${categoryRaw}" khớp nhiều mục.`);
 
