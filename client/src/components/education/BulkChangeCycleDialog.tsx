@@ -20,15 +20,14 @@ import {
 } from "@/components/ui/select";
 import { RefreshCw } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 function formatCycle(weekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!weekdays || weekdays.length === 0) return "Tất cả";
   const sorted = [...weekdays].sort((a, b) => a - b);
   const classSorted = [...classWeekdays].sort((a, b) => a - b);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
-  return sorted.map((w) => WEEKDAY_LABELS[w] ?? w.toString()).join(", ");
+  return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
 
 function cycleKey(weekdays: number[] | null | undefined, classWeekdays: number[]): string {
@@ -47,10 +46,10 @@ function keyToWeekdays(key: string, classWeekdays: number[]): number[] | null {
 function buildOptions(classWeekdays: number[]): Array<{ value: string; label: string }> {
   const sorted = [...classWeekdays].sort((a, b) => a - b);
   const opts: Array<{ value: string; label: string }> = [
-    { value: "all", label: `Tất cả (${sorted.map((w) => WEEKDAY_LABELS[w]).join(", ")})` },
+    { value: "all", label: `Tất cả (${sorted.map((w) => formatWeekdayLabel(w)).join(", ")})` },
   ];
   for (const wd of sorted) {
-    opts.push({ value: String(wd), label: WEEKDAY_LABELS[wd] ?? String(wd) });
+    opts.push({ value: String(wd), label: formatWeekdayLabel(wd) || String(wd) });
   }
   if (sorted.length >= 3) {
     for (let i = 0; i < sorted.length; i++) {
@@ -58,7 +57,7 @@ function buildOptions(classWeekdays: number[]): Array<{ value: string; label: st
         const combo = [sorted[i], sorted[j]];
         opts.push({
           value: combo.join(","),
-          label: combo.map((w) => WEEKDAY_LABELS[w]).join(", "),
+          label: combo.map((w) => formatWeekdayLabel(w)).join(", "),
         });
       }
     }

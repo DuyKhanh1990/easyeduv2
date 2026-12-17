@@ -3,8 +3,8 @@ import { ClipboardCheck, Search, ChevronLeft, ChevronRight, Loader2, CheckCircle
 import { cn } from "@/lib/utils";
 import { useTeacherAttendanceTab, TeacherAttendanceRow } from "../hooks/useTeacherAttendanceTab";
 import { useToast } from "@/hooks/use-toast";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
 
 const PRESETS = [
@@ -429,7 +429,7 @@ export function TeacherAttendanceTab({ enabled }: { enabled: boolean }) {
                     localCheckIn: edit.checkIn,
                     localCheckOut: edit.checkOut,
                   });
-                  const weekdayLabel = WEEKDAY_LABELS[row.weekday] ?? "";
+                  const weekdayLabel = formatWeekdayLabel(row.weekday);
                   const [y, m, d] = row.sessionDate.split("-");
                   const dateStr = `${weekdayLabel}, ${d}/${m}/${y}`;
 

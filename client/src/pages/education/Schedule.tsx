@@ -28,6 +28,7 @@ import { useMyPermissions } from "@/hooks/use-my-permissions";
 import { useToast } from "@/hooks/use-toast";
 import { getAssignedTeacherTimeRange, type TeacherTimeInterval } from "@shared/teacher-time-assignments";
 import { getScheduleWriteCapabilities, isScheduleViewOnly } from "@shared/schedule-access";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 import ExcelJS from "exceljs";
 
 type ViewMode = "list-day" | "list-week" | "week" | "month" | "room" | "teacher";
@@ -94,7 +95,6 @@ function getClassColor(classId: string) {
   return CLASS_COLORS[Math.abs(hash) % CLASS_COLORS.length];
 }
 
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const UNASSIGNED_ROOM_KEY = "__unassigned__";
 const UNASSIGNED_ROOM_NAME = "Chưa xếp phòng";
 
@@ -1046,7 +1046,7 @@ async function exportScheduleListToExcel(sessions: ScheduleSession[], from: stri
 
   byDay.forEach((daySessions, date) => {
     const d = parseISO(date);
-    const dayLabel = `${WEEKDAY_LABELS[d.getDay()]} – ${format(d, "dd/MM/yyyy")}`;
+    const dayLabel = `${formatWeekdayLabel(d.getDay())} – ${format(d, "dd/MM/yyyy")}`;
     const dayColor = DAY_COLORS[dayIdx % 2];
     dayIdx++;
 
@@ -1198,7 +1198,7 @@ function ListView({
         </div>
         {byDay.map(([date, daySessions]) => {
           const d = parseISO(date);
-          const dayLabel = `${WEEKDAY_LABELS[d.getDay()]} – ${format(d, "dd/MM/yyyy")}`;
+          const dayLabel = `${formatWeekdayLabel(d.getDay())} – ${format(d, "dd/MM/yyyy")}`;
           return (
             <div key={date} className="rounded-xl border overflow-hidden">
               <div className={`px-5 py-2.5 border-b ${isHolidayDate(date, holidays) ? "bg-red-100" : isToday(d) ? "bg-blue-100" : "bg-muted/60"}`}>
@@ -1334,7 +1334,7 @@ function WeekView({
               className={`border-r last:border-r-0 px-1.5 text-center flex flex-col items-center justify-center h-[52px] min-w-0 ${isHolidayDate(dateStr, holidays) ? "bg-red-100" : today ? "bg-blue-100" : "bg-white"}`}
             >
               <div className={`text-xs font-bold leading-tight ${today ? "text-primary" : "text-foreground"}`}>
-                {WEEKDAY_LABELS[day.getDay()]} {format(day, "d/M")}
+                {formatWeekdayLabel(day.getDay())} {format(day, "d/M")}
               </div>
               {count > 0 ? (
                 <div className="mt-1">
@@ -1733,7 +1733,7 @@ function RoomView({
                     className={`flex-1 border-r last:border-0 px-2 py-2.5 text-xs font-semibold text-center
                       ${isHoliday ? "bg-red-100 text-red-700" : today ? "bg-blue-50 text-primary" : "text-muted-foreground"}`}
                   >
-                    {WEEKDAY_LABELS[day.getDay()]}, ngày {format(day, "dd/MM")}
+                    {formatWeekdayLabel(day.getDay())}, ngày {format(day, "dd/MM")}
                   </div>
                 );
               })}
@@ -1900,7 +1900,7 @@ function RoomView({
                   ${selected ? "bg-primary/10 border-b-2 border-b-primary" : isHoliday ? "bg-red-50 hover:bg-red-100" : "hover:bg-muted/40"}`}
               >
                 <div className={`text-xs font-bold leading-tight ${isHoliday ? "text-red-600" : today ? "text-primary" : "text-foreground"}`}>
-                  {WEEKDAY_LABELS[day.getDay()]} {format(day, "d/M")}
+                  {formatWeekdayLabel(day.getDay())} {format(day, "d/M")}
                 </div>
                 {count > 0
                   ? <span className="inline-flex items-center bg-primary/10 text-primary rounded-full px-1.5 py-0.5 text-[10px] font-medium mt-0.5">{count}</span>
@@ -2250,7 +2250,7 @@ function TeacherView({
                     className={`flex-1 border-r last:border-0 px-2 py-2.5 text-xs font-semibold text-center
                       ${isHoliday ? "bg-red-100 text-red-700" : today ? "bg-blue-50 text-primary" : "text-muted-foreground"}`}
                   >
-                    {WEEKDAY_LABELS[day.getDay()]}, ngày {format(day, "dd/MM")}
+                    {formatWeekdayLabel(day.getDay())}, ngày {format(day, "dd/MM")}
                   </div>
                 );
               })}
@@ -2414,7 +2414,7 @@ function TeacherView({
                   ${selected ? "bg-primary/10 border-b-2 border-b-primary" : isHoliday ? "bg-red-50 hover:bg-red-100" : "hover:bg-muted/40"}`}
               >
                 <div className={`text-xs font-bold leading-tight ${isHoliday ? "text-red-600" : today ? "text-primary" : "text-foreground"}`}>
-                  {WEEKDAY_LABELS[day.getDay()]} {format(day, "d/M")}
+                  {formatWeekdayLabel(day.getDay())} {format(day, "d/M")}
                 </div>
                 {count > 0
                   ? <span className="inline-flex items-center bg-primary/10 text-primary rounded-full px-1.5 py-0.5 text-[10px] font-medium mt-0.5">{count}</span>

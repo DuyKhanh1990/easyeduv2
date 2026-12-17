@@ -13,15 +13,7 @@ import { ExamTakingDialog } from "@/pages/courses/dialogs/ExamTakingDialog";
 import { ExamCommentDialog } from "./ExamCommentDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLanguage } from "@/hooks/use-language";
-
-const WEEKDAY_LABELS: Record<number, string> = {
-  0: "Chủ Nhật", 1: "Thứ Hai", 2: "Thứ Ba", 3: "Thứ Tư",
-  4: "Thứ Năm", 5: "Thứ Sáu", 6: "Thứ Bảy",
-};
-
-const WEEKDAY_SHORT: Record<number, string> = {
-  0: "CN", 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: "T6", 6: "T7",
-};
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 function formatDate(dateStr: string) {
   const [y, m, d] = dateStr.split("-");
@@ -236,7 +228,7 @@ function AssignmentMobileCard({
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
             {formatTime(row.startTime)} – {formatTime(row.endTime)} ·{" "}
-            {WEEKDAY_SHORT[row.weekday] ?? ""} {formatDate(row.sessionDate)}
+            {formatWeekdayLabel(row.weekday)} {formatDate(row.sessionDate)}
           </p>
           {showReviewMetadata && (
             <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
@@ -821,7 +813,7 @@ export function AssignmentsTable({
         ) : (
           groupedByDate.map(([date, dateRows]) => {
             const firstRow = dateRows[0];
-            const dayLabel = WEEKDAY_LABELS[firstRow.weekday] ?? "";
+            const dayLabel = formatWeekdayLabel(firstRow.weekday, "full");
             const dateLabel = formatDate(date);
             const today = new Date().toISOString().split("T")[0];
             const isToday = date === today;
@@ -957,7 +949,7 @@ export function AssignmentsTable({
               ) : (
                 groupedByDate.map(([date, dateRows]) => {
                   const firstRow = dateRows[0];
-                  const dayLabel = WEEKDAY_LABELS[firstRow.weekday] ?? "";
+                  const dayLabel = formatWeekdayLabel(firstRow.weekday, "full");
                   const dateLabel = formatDate(date);
                   const today = new Date().toISOString().split("T")[0];
                   const isToday = date === today;
@@ -1019,7 +1011,7 @@ export function AssignmentsTable({
                               )}
                             </p>
                             <p className="text-[11px] text-muted-foreground mt-0.5">
-                              {formatTime(row.startTime)} – {formatTime(row.endTime)}, {WEEKDAY_SHORT[row.weekday] ?? ""}: {formatDate(row.sessionDate)}
+                              {formatTime(row.startTime)} – {formatTime(row.endTime)}, {formatWeekdayLabel(row.weekday)}: {formatDate(row.sessionDate)}
                             </p>
                             {showReviewMetadata && (
                               <p className="text-[11px] text-muted-foreground mt-0.5">

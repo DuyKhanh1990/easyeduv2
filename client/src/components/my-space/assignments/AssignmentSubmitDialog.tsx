@@ -36,11 +36,7 @@ import {
   ASSIGNMENT_UPLOAD_MAX_BATCH_BYTES,
   ASSIGNMENT_UPLOAD_MAX_FILE_BYTES,
 } from "@shared/my-space-assignment-upload";
-
-const WEEKDAY_LABELS: Record<number, string> = {
-  0: "Chủ Nhật", 1: "Thứ Hai", 2: "Thứ Ba", 3: "Thứ Tư",
-  4: "Thứ Năm", 5: "Thứ Sáu", 6: "Thứ Bảy",
-};
+const WEEKDAY_TRANSLATION_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 function formatDate(dateStr: string) {
   const [y, m, d] = dateStr.split("-");
@@ -409,7 +405,7 @@ export function AssignmentSubmitDialog({
             <div>
               <h2 className="font-bold text-base text-foreground leading-tight">{row.homeworkTitle}</h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {row.className} &middot; {t(`mySpace.assignments.weekday.${["sun", "mon", "tue", "wed", "thu", "fri", "sat"][row.weekday]}`)}, {formatDate(row.sessionDate)}
+                {row.className} &middot; {t(`mySpace.assignments.weekday.${WEEKDAY_TRANSLATION_KEYS[row.weekday === 7 ? 0 : row.weekday] ?? ""}`)}, {formatDate(row.sessionDate)}
                 {row.sessionIndex != null && ` · ${t("mySpace.assignments.sessionLabel")} ${row.sessionIndex}`}
                 {isStaff && row.studentName && ` · ${row.studentName}`}
               </p>

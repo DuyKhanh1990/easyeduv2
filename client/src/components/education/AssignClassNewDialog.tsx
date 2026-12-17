@@ -38,6 +38,7 @@ import {
   INVOICE_VAT_RATES,
   NO_VAT_RATE,
 } from "@shared/invoice-vat";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 import { VoucherHint } from "@/components/finance/VoucherHint";
 import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -459,8 +460,7 @@ export function AssignClassNewDialog({
     );
 
   const formatWeekday = (wd: number) => {
-    const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-    return days[wd] || "";
+    return formatWeekdayLabel(wd);
   };
 
   const availableShifts = classSessions

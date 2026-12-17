@@ -12,6 +12,7 @@ import { format } from "date-fns";
 import { ClassEndingSoonData, ClassesEndingFilters } from "../hooks/useClassesEndingTab";
 import { FilterBar, StatusFilterValue } from "./FilterBar";
 import { Pagination } from "./Pagination";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 type Props = {
   data: ClassEndingSoonData[];
@@ -31,7 +32,7 @@ function formatWeekdays(weekdays: number[] | null): string {
   return weekdays
     .slice()
     .sort((a, b) => a - b)
-    .map((wd) => (wd === 0 ? "CN" : `T${wd + 1}`))
+    .map((wd) => formatWeekdayLabel(wd))
     .join(", ");
 }
 

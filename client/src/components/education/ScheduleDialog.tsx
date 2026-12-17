@@ -47,6 +47,7 @@ import {
   INVOICE_VAT_RATES,
   NO_VAT_RATE,
 } from "@shared/invoice-vat";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 interface ScheduleDialogProps {
   isOpen: boolean;
@@ -64,7 +65,6 @@ interface ScheduleDialogProps {
 }
 
 const fmtMoney = (n: number) => Math.round(n).toLocaleString("vi-VN");
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 type AdjustmentKind = "promotion" | "surcharge";
 
 /** Generate preview sessions client-side from a schedule config (used when class has no sessions yet) */
@@ -760,7 +760,7 @@ export function ScheduleDialog({
     return (a.startTime || "").localeCompare(b.startTime || "");
   }) || [];
 
-  const formatWeekday = (wd: number) => WEEKDAY_LABELS[wd] || "";
+  const formatWeekday = (wd: number) => formatWeekdayLabel(wd);
 
   const getPreviewSessions = (config: any) => {
     if (!effectiveSessions) return [];

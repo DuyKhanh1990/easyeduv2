@@ -13,8 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { AlertTriangle } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 function formatDate(value: string | Date | undefined): string {
   if (!value) return "—";
@@ -42,8 +41,7 @@ function getSessionWeekday(session: any): number | undefined {
 function formatSessionDate(session: any): string {
   const weekday = getSessionWeekday(session);
   if (weekday === undefined) return formatDate(getSessionDate(session));
-  const weekdayIndex = weekday === 7 ? 0 : weekday;
-  const weekdayLabel = Number.isInteger(weekdayIndex) ? WEEKDAY_LABELS[weekdayIndex] : "";
+  const weekdayLabel = formatWeekdayLabel(weekday);
   return `${weekdayLabel ? `${weekdayLabel}, ` : ""}${formatDate(getSessionDate(session))}`;
 }
 
@@ -52,7 +50,7 @@ function formatCycle(weekdays: number[] | null | undefined, classWeekdays: numbe
   const sorted = [...weekdays].sort((a, b) => a - b);
   const classSorted = [...classWeekdays].sort((a, b) => a - b);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
-  return sorted.map((w) => WEEKDAY_LABELS[w] || w.toString()).join(", ");
+  return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
 
 interface ChangeCycleDialogProps {
@@ -203,14 +201,14 @@ export function ChangeCycleDialog({
               <label className="flex items-center gap-2 cursor-pointer text-sm px-1 py-0.5 rounded hover:bg-muted">
                 <RadioGroupItem value="all" id="cycle-all" />
                 <Label htmlFor="cycle-all" className="cursor-pointer font-normal">
-                  Tất cả ({sortedClassWeekdays.map((w) => WEEKDAY_LABELS[w]).join(", ")})
+                  Tất cả ({sortedClassWeekdays.map((w) => formatWeekdayLabel(w)).join(", ")})
                 </Label>
               </label>
               {sortedClassWeekdays.map((wd) => (
                 <label key={wd} className="flex items-center gap-2 cursor-pointer text-sm px-1 py-0.5 rounded hover:bg-muted">
                   <RadioGroupItem value={String(wd)} id={`cycle-${wd}`} />
                   <Label htmlFor={`cycle-${wd}`} className="cursor-pointer font-normal">
-                    {WEEKDAY_LABELS[wd]}
+                    {formatWeekdayLabel(wd)}
                   </Label>
                 </label>
               ))}

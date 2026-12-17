@@ -6,6 +6,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 interface ClassTableRowProps {
   cls: any;
@@ -102,7 +103,7 @@ export function ClassTableRow({ cls, isSelected, onToggle, onEdit, onDelete, onC
           <div className="flex gap-0.5">
             {cls.weekdays?.map((wd: number) => (
               <Badge key={wd} variant="secondary" className="px-1 py-0 h-4 text-[9px] font-bold bg-muted/50 border-none">
-                {wd === 0 ? "CN" : `T${wd + 1}`}
+                {formatWeekdayLabel(wd)}
               </Badge>
             ))}
           </div>

@@ -33,16 +33,7 @@ import { LibraryContentDialog } from "@/components/courses/LibraryContentDialog"
 import { AddStudentToSessionDialog } from "@/components/education/AddStudentToSessionDialog";
 import { ReviewDialog } from "@/components/education/ReviewDialog";
 import { useLanguage } from "@/hooks/use-language";
-
-const WEEKDAY_LABELS: Record<number, string> = {
-  0: "Chủ Nhật",
-  1: "Thứ Hai",
-  2: "Thứ Ba",
-  3: "Thứ Tư",
-  4: "Thứ Năm",
-  5: "Thứ Sáu",
-  6: "Thứ Bảy",
-};
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 const CONTENT_TYPE_LABELS = [
   { key: "Bài học", alts: ["lesson", "Bài học"] },
@@ -363,7 +354,7 @@ export function StaffSessionDetailSheet({ session, onClose }: StaffSessionDetail
 
   if (!session) return null;
 
-  const weekdayLabel = WEEKDAY_LABELS[session.weekday] ?? "";
+  const weekdayLabel = formatWeekdayLabel(session.weekday, "full");
   const dateLabel = formatDate(session.sessionDate);
 
   const sessionCriteriaIds = session.evaluationCriteriaIds ?? [];

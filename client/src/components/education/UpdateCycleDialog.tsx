@@ -32,8 +32,7 @@ import {
 import { isTeacherTimeRangeWithinShift } from "@shared/teacher-time-assignments";
 import { usePastSchedulePolicy } from "@/hooks/use-past-schedule-policy";
 import { getCenterDateString, isPastCenterDate } from "@/lib/center-time-format";
-
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 const USE_DEFAULT_ROLE = "__use_default_role__";
 
 type TeacherTimeRange = { startTime: string; endTime: string };
@@ -487,7 +486,7 @@ export function UpdateCycleDialog({
     validationErrors.push("Chưa chọn ca học cho một số thứ");
   if (invalidTeacherTimeWeekdays.length > 0) {
     validationErrors.push(
-      `Khung giờ riêng phải nằm trong ca chung cho: ${invalidTeacherTimeWeekdays.map((wd) => WEEKDAY_LABELS[wd]).join(", ")}`,
+      `Khung giờ riêng phải nằm trong ca chung cho: ${invalidTeacherTimeWeekdays.map((wd) => formatWeekdayLabel(wd)).join(", ")}`,
     );
   }
 
@@ -566,7 +565,7 @@ export function UpdateCycleDialog({
                             className="w-12 h-10"
                             onClick={() => handleWeekdayToggle(wd)}
                           >
-                            {WEEKDAY_LABELS[wd]}
+                            {formatWeekdayLabel(wd)}
                           </Button>
                         ))}
                       </div>
@@ -651,7 +650,7 @@ export function UpdateCycleDialog({
                             <div key={wd} className="overflow-hidden rounded-md border bg-background">
                               <div className="grid grid-cols-2 gap-2 border-b bg-muted/20 p-3 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
                                 <div className="flex items-center justify-center rounded-md bg-primary px-2 py-1 text-sm font-bold text-primary-foreground sm:min-w-10">
-                                  {WEEKDAY_LABELS[wd]}
+                                  {formatWeekdayLabel(wd)}
                                 </div>
                                 <div className="min-w-0 space-y-1">
                                   <span className="text-xs text-muted-foreground sm:hidden">Ca học chung</span>
@@ -710,7 +709,7 @@ export function UpdateCycleDialog({
                               <div className="divide-y">
                                 {selectedTeacherIds.length === 0 ? (
                                   <p className="px-3 py-3 text-sm text-muted-foreground">
-                                    Chưa chọn giáo viên cho {WEEKDAY_LABELS[wd]}.
+                                    Chưa chọn giáo viên cho {formatWeekdayLabel(wd)}.
                                   </p>
                                 ) : selectedTeacherIds.map((teacherId) => {
                                   const teacher = allTeachers.find((member: any) => member.id === teacherId);
@@ -779,7 +778,7 @@ export function UpdateCycleDialog({
                                             <span className="text-xs text-muted-foreground">Từ</span>
                                             <input
                                               type="time"
-                                              aria-label={`Giờ bắt đầu của ${teacherName} (${WEEKDAY_LABELS[wd]})`}
+                                              aria-label={`Giờ bắt đầu của ${teacherName} (${formatWeekdayLabel(wd)})`}
                                               min={shiftRange.startTime || undefined}
                                               max={shiftRange.endTime || undefined}
                                               value={teacherTimeRange.startTime}
@@ -792,7 +791,7 @@ export function UpdateCycleDialog({
                                             <span className="text-xs text-muted-foreground">Đến</span>
                                             <input
                                               type="time"
-                                              aria-label={`Giờ kết thúc của ${teacherName} (${WEEKDAY_LABELS[wd]})`}
+                                              aria-label={`Giờ kết thúc của ${teacherName} (${formatWeekdayLabel(wd)})`}
                                               min={shiftRange.startTime || undefined}
                                               max={shiftRange.endTime || undefined}
                                               value={teacherTimeRange.endTime}

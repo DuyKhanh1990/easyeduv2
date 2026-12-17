@@ -11,6 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 type ComputedStatus = "recruiting" | "active" | "closed" | "force_closed" | undefined;
 
@@ -131,7 +132,7 @@ export function ClassCard({ cls, isSelected, onToggle, onEdit, onDelete, onCopy,
               <span className="text-muted-foreground">|</span>
               <div className="flex gap-0.5">
                 {cls.weekdays?.map((wd: number) => (
-                  <span key={wd} className="bg-muted px-1 rounded text-[10px]">{wd === 0 ? "CN" : `T${wd + 1}`}</span>
+                  <span key={wd} className="bg-muted px-1 rounded text-[10px]">{formatWeekdayLabel(wd)}</span>
                 ))}
               </div>
             </div>

@@ -80,15 +80,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ChangeCycleDialog } from "./ChangeCycleDialog";
 import { ReserveStudentSessionsDialog, type ReserveStudentSessionsTarget } from "./ReserveStudentSessionsDialog";
-
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 function formatCycle(scheduledWeekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!scheduledWeekdays || scheduledWeekdays.length === 0) return "Tất cả";
   const sorted = [...scheduledWeekdays].sort((a, b) => a - b);
   const classSorted = [...classWeekdays].sort((a, b) => a - b);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
-  return sorted.map((w) => WEEKDAY_LABELS[w] || w.toString()).join(", ");
+  return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
 
 interface CyclePopoverProps {
@@ -125,7 +124,7 @@ function CyclePopover({ studentClassId, scheduledWeekdays, classWeekdays }: Cycl
             <div key={wd} className="flex items-center gap-2 text-xs px-1 py-0.5">
               <span className={`h-2 w-2 rounded-full shrink-0 ${activeDays.includes(wd) ? "bg-primary" : "bg-muted-foreground/30"}`} />
               <span className={activeDays.includes(wd) ? "font-medium" : "text-muted-foreground"}>
-                {WEEKDAY_LABELS[wd] || wd}
+                {formatWeekdayLabel(wd) || wd}
               </span>
             </div>
           ))}

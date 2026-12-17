@@ -1,3 +1,5 @@
+import { formatWeekdayLabel } from "./weekday-labels";
+
 export type TeacherTimeRange = {
   start_time: string;
   end_time: string;
@@ -206,8 +208,6 @@ export type TeacherCoverageIssue = {
   message: string;
 };
 
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-
 export function validateTeacherTimeCoverage(
   scheduleConfig: any[],
   teachersConfig: any[],
@@ -227,7 +227,7 @@ export function validateTeacherTimeCoverage(
       if (start < 0 || end <= start) continue;
 
       const scheduleKey = getShiftScheduleKey(weekday, index);
-      const weekdayLabel = WEEKDAY_LABELS[weekday] || `Thứ ${weekday}`;
+      const weekdayLabel = formatWeekdayLabel(weekday) || `Thứ ${weekday}`;
       const shiftLabel = shift?.name || `Ca ${index + 1}`;
       const label = `${weekdayLabel}-${shiftLabel}`;
       const assignments = buildTeacherTimeAssignments(

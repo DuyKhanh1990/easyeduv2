@@ -17,8 +17,7 @@ import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { useToast } from "@/hooks/use-toast";
 import { usePastSchedulePolicy } from "@/hooks/use-past-schedule-policy";
 import { getCenterDateString, isPastCenterDate } from "@/lib/center-time-format";
-
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 interface ClassScheduleSetupDialogProps {
   isOpen: boolean;
@@ -468,7 +467,7 @@ export function ClassScheduleSetupDialog({
                     onClick={() => toggleWeekday(wd)}
                     data-testid={`btn-weekday-${wd}`}
                   >
-                    {WEEKDAY_LABELS[wd]}
+                    {formatWeekdayLabel(wd)}
                   </Button>
                 ))}
               </div>
@@ -481,7 +480,7 @@ export function ClassScheduleSetupDialog({
                 <div className="space-y-2 border rounded-md p-3 bg-muted/10">
                   {weekdays.map(wd => (
                     <div key={wd} className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-1 font-bold text-primary text-sm">{WEEKDAY_LABELS[wd]}</div>
+                      <div className="col-span-1 font-bold text-primary text-sm">{formatWeekdayLabel(wd)}</div>
                       <div className="col-span-3">
                         <ShiftSelectWithCreate
                           value={wdConfigs[wd]?.shiftTemplateId || ""}

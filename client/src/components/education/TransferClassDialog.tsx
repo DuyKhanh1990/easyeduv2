@@ -7,6 +7,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { usePastSchedulePolicy } from "@/hooks/use-past-schedule-policy";
 import { getCenterDateString, isPastCenterDate } from "@/lib/center-time-format";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 import {
   Dialog,
   DialogContent,
@@ -941,10 +942,7 @@ export function TransferClassDialog({
     refundAmount > tuitionWalletBalance + 0.000001;
 
   // Session info for invoice note
-  const getDayName = (day: number) => {
-    const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-    return days[day] || "";
-  };
+  const getDayName = (day: number) => formatWeekdayLabel(day);
 
   const getFromSessionLabel = () => {
     const s = activeCurrentSessions.find((s) => {

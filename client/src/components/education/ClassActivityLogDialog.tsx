@@ -25,6 +25,7 @@ import { CalendarDays, Search, ScrollText, X, Eye } from "lucide-react";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
 import { navigation } from "@/lib/sidebar-navigation";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 const permissionResourceLabels: Record<string, string> = (() => {
   const labels: Record<string, string> = {
@@ -707,7 +708,7 @@ function RemoveStudentLogDetailView({ log }: { log: ActivityLog }) {
                         <tr key={`${session.sessionIndex ?? "unknown"}-${session.sessionDate ?? sessionIndex}`}>
                           <td className="border border-border/40 px-2 py-1 font-medium">Buổi {session.sessionIndex ?? "?"}</td>
                           <td className="border border-border/40 px-2 py-1 text-muted-foreground">
-                            {session.weekday != null ? `${WEEKDAY_LABELS[session.weekday] ?? ""} ` : ""}
+                            {session.weekday != null ? `${formatWeekdayLabel(session.weekday)} ` : ""}
                             {session.sessionDate ? formatDeletedSessionDate(session.sessionDate) : "—"}
                           </td>
                           <td className="border border-border/40 px-2 py-1 text-muted-foreground">
@@ -952,8 +953,6 @@ function ChangeCycleLogDetailView({ log }: { log: ActivityLog }) {
   );
 }
 
-const WEEKDAY_LABELS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-
 function formatDeletedSessionDate(dateStr: string): string {
   if (!dateStr) return "";
   const parts = dateStr.split("-");
@@ -963,7 +962,7 @@ function formatDeletedSessionDate(dateStr: string): string {
 }
 
 function formatScheduleChangeSession(session: ScheduleChangeSession): string {
-  const weekday = WEEKDAY_LABELS[session.weekday] ?? "";
+  const weekday = formatWeekdayLabel(session.weekday);
   const date = formatDeletedSessionDate(session.sessionDate);
   const time = session.startTime
     ? `${session.startTime}${session.endTime ? ` – ${session.endTime}` : ""}`
@@ -1028,7 +1027,7 @@ function tryParseDeletedSessions(raw: string | null): DeletedSessionEntry[] | nu
 }
 
 function formatDeletedSessionLine(s: DeletedSessionEntry): string {
-  const wd = WEEKDAY_LABELS[s.weekday] ?? "";
+  const wd = formatWeekdayLabel(s.weekday);
   const date = formatDeletedSessionDate(s.sessionDate);
   const time = s.startTime ? ` ${s.startTime}` : "";
   return `Buổi ${s.sessionIndex ?? "?"}, ${wd} ${date}${time}`;
@@ -1046,7 +1045,7 @@ function tryParseChangeTeacherSessions(raw: string | null): ChangeTeacherSession
 }
 
 function formatSessionPrefix(s: { sessionIndex: number | null; weekday: number; sessionDate: string; startTime: string | null }): string {
-  const wd = WEEKDAY_LABELS[s.weekday] ?? "";
+  const wd = formatWeekdayLabel(s.weekday);
   const date = formatDeletedSessionDate(s.sessionDate);
   const time = s.startTime ? ` ${s.startTime}` : "";
   return `Buổi ${s.sessionIndex ?? "?"}, ${wd} ${date}${time}`;
@@ -1114,7 +1113,7 @@ function formatCycleSessionDate(dateStr: string): string {
 }
 
 function formatCycleSessionLine(s: UpdateCycleSessionEntry): string {
-  const wd = WEEKDAY_LABELS[s.weekday] ?? "";
+  const wd = formatWeekdayLabel(s.weekday);
   const date = formatCycleSessionDate(s.sessionDate);
   const time = s.startTime ? ` ${s.startTime}` : "";
   const teachers = (s.teachers ?? []).map(t => `${t.name}${t.code ? ` (${t.code})` : ""}`).join(", ");
@@ -1291,7 +1290,7 @@ function AttendanceLogDetailView({ log }: { log: ActivityLog }) {
     return <div className="text-xs text-muted-foreground italic">Không có dữ liệu chi tiết.</div>;
   }
   const { session, students } = payload;
-  const wd = WEEKDAY_LABELS[session.weekday] ?? "";
+  const wd = formatWeekdayLabel(session.weekday);
   const date = formatAttendanceSessionDate(session.sessionDate);
   const time = session.startTime ? ` ${session.startTime}` : "";
   const sessionLabel = `Buổi ${session.index ?? "?"}, ${wd} ${date}${time}`;
@@ -1324,7 +1323,7 @@ function AttendanceLogCell({ raw }: { raw: string | null }) {
   const payload = tryParseAttendanceLog(raw);
   if (!payload) return <span className="text-muted-foreground italic">—</span>;
   const { session, students } = payload;
-  const wd = WEEKDAY_LABELS[session.weekday] ?? "";
+  const wd = formatWeekdayLabel(session.weekday);
   const date = formatAttendanceSessionDate(session.sessionDate);
   const time = session.startTime ? ` ${session.startTime}` : "";
   return (
@@ -1396,7 +1395,7 @@ function formatMakeupDate(dateStr: string): string {
 }
 
 function formatMakeupSessionLine(s: MakeupSessionInfo): string {
-  const wd = WEEKDAY_LABELS[s.weekday] ?? "";
+  const wd = formatWeekdayLabel(s.weekday);
   const date = formatMakeupDate(s.sessionDate);
   const time = s.startTime ? ` ${s.startTime}` : "";
   return `Buổi ${s.sessionIndex ?? "?"}, ${wd} ${date}${time}`;
@@ -1704,7 +1703,7 @@ function TransferClassLogDetailView({ log }: { log: ActivityLog }) {
                     Buổi {session.sessionIndex ?? "?"}
                     {session.sessionDate && (
                       <span className="ml-1 text-muted-foreground">
-                        {WEEKDAY_LABELS[session.weekday] ?? ""} {formatTransferDate(session.sessionDate)}
+                        {formatWeekdayLabel(session.weekday)} {formatTransferDate(session.sessionDate)}
                       </span>
                     )}
                   </span>
@@ -1733,12 +1732,12 @@ function TransferClassLogDetailView({ log }: { log: ActivityLog }) {
                   <td className="border border-border/40 px-2 py-1 text-center text-muted-foreground">{idx + 1}</td>
                   <td className="border border-border/40 px-2 py-1 font-medium">Buổi {pair.fromSessionIndex ?? "?"}</td>
                   <td className="border border-border/40 px-2 py-1 text-muted-foreground whitespace-nowrap">
-                    {WEEKDAY_LABELS[pair.fromWeekday] ?? ""} {formatTransferDate(pair.fromSessionDate)}
+                    {formatWeekdayLabel(pair.fromWeekday)} {formatTransferDate(pair.fromSessionDate)}
                   </td>
                   <td className="border border-border/40 px-2 py-1 text-center text-muted-foreground">→</td>
                   <td className="border border-border/40 px-2 py-1 font-medium text-yellow-700 dark:text-yellow-400">Buổi {pair.toSessionIndex ?? "?"}</td>
                   <td className="border border-border/40 px-2 py-1 text-muted-foreground whitespace-nowrap">
-                    {WEEKDAY_LABELS[pair.toWeekday] ?? ""} {formatTransferDate(pair.toSessionDate)}
+                    {formatWeekdayLabel(pair.toWeekday)} {formatTransferDate(pair.toSessionDate)}
                   </td>
                 </tr>
               ))}
@@ -1894,7 +1893,7 @@ function formatExtensionSessionDate(dateStr: string): string {
 }
 
 function formatExtensionSessionLine(s: ExtensionLogSession): string {
-  const wd = WEEKDAY_LABELS[s.weekday] ?? "";
+  const wd = formatWeekdayLabel(s.weekday);
   const date = formatExtensionSessionDate(s.sessionDate);
   const time = s.startTime ? ` ${s.startTime}` : "";
   return `Buổi ${s.sessionIndex ?? "?"}, ${wd} ${date}${time}`;

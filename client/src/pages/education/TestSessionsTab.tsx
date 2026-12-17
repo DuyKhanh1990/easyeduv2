@@ -35,6 +35,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, FlaskConical, Users, Clock, BookOpen, FileText, Pencil, Trash2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, X, Search, Loader2, MapPin, CalendarDays, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { STATIC_STALE_TIME } from "@/lib/queryClient";
+import { formatWeekdayLabel } from "@shared/weekday-labels";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface StudentResult {
@@ -86,8 +87,7 @@ interface CourseContent {
 function formatDayLabel(dateStr: string) {
   const [y, m, d] = dateStr.split("-").map(Number);
   const date = new Date(y, m - 1, d);
-  const days = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
-  return `${days[date.getDay()]}, Ngày ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y}`;
+  return `${formatWeekdayLabel(date.getDay(), "long")}, Ngày ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${y}`;
 }
 
 function computeStatus(session: TestSession): "upcoming" | "ongoing" | "ended" {
@@ -863,8 +863,7 @@ export function TestSessionsTab() {
   function formatSidebarDate(d: string) {
     if (!d) return "";
     const date = new Date(d + "T00:00:00");
-    const days = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-    const dayName = days[date.getDay()];
+    const dayName = formatWeekdayLabel(date.getDay());
     const todayStr = new Date().toISOString().slice(0, 10);
     const isToday = d === todayStr;
     return `${dayName}, ${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}${isToday ? " (Hôm nay)" : ""}`;
@@ -875,10 +874,9 @@ export function TestSessionsTab() {
     const d = calendarDate;
     const pad = (n: number) => String(n).padStart(2, "0");
     const toStr = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
-    const dayNames = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
     if (calendarViewMode === "day") {
       const dateStr = toStr(d);
-      const label = `${dayNames[d.getDay()]}, ngày ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+      const label = `${formatWeekdayLabel(d.getDay(), "long")}, ngày ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
       return { calendarFrom: dateStr, calendarTo: dateStr, calendarLabel: label };
     } else {
       const dayOfWeek = d.getDay();
@@ -889,7 +887,7 @@ export function TestSessionsTab() {
       sun.setDate(mon.getDate() + 6);
       const monStr = toStr(mon);
       const sunStr = toStr(sun);
-      const label = `${dayNames[mon.getDay()]}, ${pad(mon.getDate())}/${pad(mon.getMonth() + 1)} – ${dayNames[sun.getDay()]}, ${pad(sun.getDate())}/${pad(sun.getMonth() + 1)}/${sun.getFullYear()}`;
+      const label = `${formatWeekdayLabel(mon.getDay(), "long")}, ${pad(mon.getDate())}/${pad(mon.getMonth() + 1)} – ${formatWeekdayLabel(sun.getDay(), "long")}, ${pad(sun.getDate())}/${pad(sun.getMonth() + 1)}/${sun.getFullYear()}`;
       return { calendarFrom: monStr, calendarTo: sunStr, calendarLabel: label };
     }
   }, [calendarDate, calendarViewMode]);
