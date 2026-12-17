@@ -10,11 +10,13 @@ import {
   mapInvoiceType,
   mapPaymentMethod,
   normalizeImportText,
+  aggregateMissingInvoiceReferences,
   calculateImportedInvoiceAllocation,
   parseImportDate,
   parseImportMoney,
   readExternalCell,
   resolveImportedAdjustmentsForNetTotal,
+  type ExternalInvoiceMissingReference,
   type ExternalInvoiceLookup,
   type ExternalInvoiceRecord,
 } from "./externalInvoiceImportUtils";
@@ -36,6 +38,7 @@ type ImportedInvoiceRow = {
   payload: any;
   errors: string[];
   warnings: string[];
+  missingReferences: ExternalInvoiceMissingReference[];
   savedCode?: string;
 };
 
@@ -45,6 +48,8 @@ type Props = {
   classes: any[];
   promotionOptions: any[];
   surchargeOptions: any[];
+  lookupsLoading: boolean;
+  lookupsError: boolean;
 };
 
 const numberText = (value: number | null) =>
@@ -59,6 +64,8 @@ export function ExternalInvoiceImportTab({
   classes,
   promotionOptions,
   surchargeOptions,
+  lookupsLoading,
+  lookupsError,
 }: Props) {
   const { toast } = useToast();
   const [fileName, setFileName] = useState("");
@@ -69,6 +76,13 @@ export function ExternalInvoiceImportTab({
   const errorCount = useMemo(() => rows.filter(row => row.errors.length > 0).length, [rows]);
   const warningCount = useMemo(() => rows.filter(row => row.warnings.length > 0).length, [rows]);
   const readyCount = useMemo(() => rows.filter(row => row.errors.length === 0 && !row.savedCode).length, [rows]);
+  const missingReferenceSummary = useMemo(
+    () => aggregateMissingInvoiceReferences(rows.map(row => ({
+      rowNumber: row.rowNumber,
+      references: row.missingReferences,
+    }))),
+    [rows],
+  );
 
   const parseRecord = (
     record: ExternalInvoiceRecord,
@@ -77,6 +91,7 @@ export function ExternalInvoiceImportTab({
   ): ImportedInvoiceRow => {
     const errors: string[] = [];
     const warnings: string[] = [];
+    const missingReferences: ExternalInvoiceMissingReference[] = [];
     const sourceCode = String(readExternalCell(record, ["Số hóa đơn", "Mã hóa đơn", "invoiceCode", "code"]) ?? "").trim();
     const personCode = String(readExternalCell(record, ["Mã người dùng", "Mã học viên", "Mã nhân sự", "Mã khách hàng", "userCode", "studentCode", "staffCode"]) ?? "").trim();
     const name = String(readExternalCell(record, ["Tên", "Họ và tên", "Tên đối tượng", "subjectName", "studentName"]) ?? "").trim();
@@ -92,7 +107,10 @@ export function ExternalInvoiceImportTab({
     );
     const location = locationMatches.length === 1 ? locationMatches[0] : null;
     if (!locationRaw) errors.push("Thiếu Cơ sở.");
-    else if (locationMatches.length === 0) errors.push(`Không tìm thấy Cơ sở "${locationRaw}".`);
+    else if (locationMatches.length === 0) {
+      errors.push(`Không tìm thấy Cơ sở "${locationRaw}".`);
+      missingReferences.push({ field: "Cơ sở", value: locationRaw });
+    }
     else if (locationMatches.length > 1) errors.push(`Cơ sở "${locationRaw}" khớp nhiều mục.`);
 
     const categoryRaw = String(readExternalCell(record, ["Danh mục", "category", "categoryName"]) ?? "").trim();
@@ -102,7 +120,10 @@ export function ExternalInvoiceImportTab({
     );
     const category = categoryMatches.length === 1 ? categoryMatches[0] : null;
     if (!categoryRaw) errors.push("Thiếu Danh mục.");
-    else if (categoryMatches.length === 0) errors.push(`Không tìm thấy Danh mục "${categoryRaw}" cho loại phiếu này.`);
+    else if (categoryMatches.length === 0) {
+      errors.push(`Không tìm thấy Danh mục "${categoryRaw}" cho loại phiếu này.`);
+      missingReferences.push({ field: "Danh mục", value: categoryRaw });
+    }
     else if (categoryMatches.length > 1) errors.push(`Danh mục "${categoryRaw}" khớp nhiều mục.`);
 
     const personMatches = personCode
@@ -111,7 +132,10 @@ export function ExternalInvoiceImportTab({
     let studentId = "";
     let subjectName = name;
     if (personCode) {
-      if (personMatches.length === 0) errors.push(`Không tìm thấy Mã người dùng "${personCode}" trong học viên/nhân sự.`);
+      if (personMatches.length === 0) {
+        errors.push(`Không tìm thấy Mã người dùng "${personCode}" trong học viên/nhân sự.`);
+        missingReferences.push({ field: "Mã người dùng", value: personCode });
+      }
       else if (personMatches.length > 1) errors.push(`Mã người dùng "${personCode}" khớp nhiều hồ sơ.`);
       else {
         const person = personMatches[0];
@@ -142,6 +166,12 @@ export function ExternalInvoiceImportTab({
     const { promotion, surcharge } = adjustments;
     if (promotion.error) errors.push(`Giảm trừ: ${promotion.error}`);
     if (surcharge.error) errors.push(`Phụ phí: ${surcharge.error}`);
+    for (const value of promotion.unmatchedValues ?? []) {
+      missingReferences.push({ field: "Giảm trừ / Khuyến mãi", value });
+    }
+    for (const value of surcharge.unmatchedValues ?? []) {
+      missingReferences.push({ field: "Phụ thu", value });
+    }
     if (adjustments.error && !promotion.error && !surcharge.error) {
       errors.push(`Giảm trừ/Phụ phí: ${adjustments.error}`);
     }
@@ -197,6 +227,7 @@ export function ExternalInvoiceImportTab({
       : [];
     const classRow = classMatches.length === 1 ? classMatches[0] : null;
     if (classRaw && classMatches.length === 0) warnings.push(`Không tìm thấy lớp "${classRaw}"; bỏ qua liên kết lớp.`);
+    if (classRaw && classMatches.length === 0) missingReferences.push({ field: "Lớp học", value: classRaw });
     if (classRaw && classMatches.length > 1) warnings.push(`Lớp "${classRaw}" khớp nhiều mục; bỏ qua liên kết lớp.`);
     if (normalizeImportText(category?.name) === "kho") {
       warnings.push("Danh mục Kho sẽ được nhập như hóa đơn tài chính; file không có dữ liệu hàng hóa/kho để tạo phiếu xuất.");
@@ -292,6 +323,7 @@ export function ExternalInvoiceImportTab({
       payload,
       errors,
       warnings,
+      missingReferences,
     };
   };
 
@@ -402,14 +434,20 @@ export function ExternalInvoiceImportTab({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted">
+        <label className={`inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${lookupsLoading || lookupsError ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-muted"}`}>
           <Upload className="h-4 w-4" />
-          {reading ? "Đang đọc file..." : fileName || "Chọn file Excel hệ thống khác"}
+          {lookupsError
+            ? "Không tải được dữ liệu đối chiếu"
+            : lookupsLoading
+              ? "Đang tải dữ liệu đối chiếu..."
+              : reading
+                ? "Đang đọc file..."
+                : fileName || "Chọn file Excel hệ thống khác"}
           <input
             type="file"
             accept=".xlsx,.xls,.csv"
             className="hidden"
-            disabled={reading || saving}
+            disabled={lookupsLoading || lookupsError || reading || saving}
             onChange={(event) => {
               const file = event.target.files?.[0] ?? null;
               event.target.value = "";
@@ -434,6 +472,58 @@ export function ExternalInvoiceImportTab({
 
       {rows.length > 0 ? (
         <>
+          {missingReferenceSummary.length > 0 && (
+            <section
+              className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+              aria-labelledby="external-invoice-missing-references-title"
+              data-testid="external-invoice-missing-references"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div className="min-w-0 flex-1">
+                  <h3 id="external-invoice-missing-references-title" className="font-semibold">
+                    Dữ liệu chưa đối chiếu được ({missingReferenceSummary.length} giá trị)
+                  </h3>
+                  <p className="mt-1 text-xs text-amber-900">
+                    Bổ sung hoặc kiểm tra các giá trị này trong hệ thống rồi tải file lên đối chiếu lại.
+                    Mã người dùng được tìm trong phạm vi dữ liệu bạn có quyền truy cập; lớp học là thông tin tùy chọn.
+                  </p>
+                  <div className="mt-2 max-h-44 overflow-auto rounded-md border border-amber-200 bg-white/70">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-amber-100 text-left">
+                        <tr>
+                          <th className="px-2 py-1.5">Cột</th>
+                          <th className="px-2 py-1.5">Giá trị chưa khớp</th>
+                          <th className="px-2 py-1.5">Số dòng</th>
+                          <th className="px-2 py-1.5">Dòng trong file</th>
+                          <th className="px-2 py-1.5">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {missingReferenceSummary.map(reference => (
+                          <tr
+                            key={`${reference.field}-${reference.value}`}
+                            className="border-t border-amber-100"
+                          >
+                            <td className="whitespace-nowrap px-2 py-1.5">{reference.field}</td>
+                            <td className="max-w-[260px] break-words px-2 py-1.5 font-medium">{reference.value}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5">{reference.count}</td>
+                            <td className="max-w-[220px] break-words px-2 py-1.5">{reference.rows.join(", ")}</td>
+                            <td className="whitespace-nowrap px-2 py-1.5">
+                              {reference.optional ? "Tùy chọn — bỏ qua liên kết" : "Cần đối chiếu"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-1 text-[11px] text-amber-900">
+                    Các khoản phụ thu/khuyến mãi nhập trực tiếp bằng số tiền không được liệt kê như cấu hình còn thiếu.
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
           {warningCount > 0 && (
             <p className="text-xs text-muted-foreground">
               Dòng có cảnh báo vẫn có thể nhập. Các lỗi về mã người dùng, cơ sở, danh mục hoặc số tiền phải được xử lý trước.

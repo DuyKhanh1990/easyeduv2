@@ -213,15 +213,15 @@ export function BulkInvoiceEntryDialog({
     setRestoredBanner(null);
   }, [open]);
 
-  const { data: locations = [] } = useQuery<any[]>({ queryKey: ["/api/locations"], enabled: open });
-  const { data: categories = [] } = useQuery<any[]>({ queryKey: ["/api/finance/transaction-categories"], enabled: open });
-  const { data: classes = [] } = useQuery<any[]>({ queryKey: ["/api/classes"], enabled: open });
-  const { data: promotionOptions = [] } = useQuery<any[]>({
+  const { data: locations = [], isLoading: locationsLoading, isError: locationsError } = useQuery<any[]>({ queryKey: ["/api/locations"], enabled: open });
+  const { data: categories = [], isLoading: categoriesLoading, isError: categoriesError } = useQuery<any[]>({ queryKey: ["/api/finance/transaction-categories"], enabled: open });
+  const { data: classes = [], isLoading: classesLoading, isError: classesError } = useQuery<any[]>({ queryKey: ["/api/classes"], enabled: open });
+  const { data: promotionOptions = [], isLoading: promotionsLoading, isError: promotionsError } = useQuery<any[]>({
     queryKey: ["/api/finance/promotions", { type: "promotion" }],
     queryFn: () => apiRequest("GET", "/api/finance/promotions?type=promotion").then(r => r.json()),
     enabled: open,
   });
-  const { data: surchargeOptions = [] } = useQuery<any[]>({
+  const { data: surchargeOptions = [], isLoading: surchargesLoading, isError: surchargesError } = useQuery<any[]>({
     queryKey: ["/api/finance/promotions", { type: "surcharge" }],
     queryFn: () => apiRequest("GET", "/api/finance/promotions?type=surcharge").then(r => r.json()),
     enabled: open,
@@ -1099,6 +1099,20 @@ export function BulkInvoiceEntryDialog({
             classes={classes}
             promotionOptions={promotionOptions}
             surchargeOptions={surchargeOptions}
+            lookupsLoading={
+              locationsLoading
+              || categoriesLoading
+              || classesLoading
+              || promotionsLoading
+              || surchargesLoading
+            }
+            lookupsError={
+              locationsError
+              || categoriesError
+              || classesError
+              || promotionsError
+              || surchargesError
+            }
           />
         ) : (
           <>

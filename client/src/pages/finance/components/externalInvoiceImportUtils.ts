@@ -20,9 +20,21 @@ export type ExternalInvoiceLookup = {
   existingInvoices: ExternalInvoiceExistingCode[];
 };
 
+export type ExternalInvoiceMissingReference = {
+  field: "Mã người dùng" | "Cơ sở" | "Danh mục" | "Giảm trừ / Khuyến mãi" | "Phụ thu" | "Lớp học";
+  value: string;
+};
+
+export type ExternalInvoiceMissingReferenceSummary = ExternalInvoiceMissingReference & {
+  count: number;
+  rows: number[];
+  optional: boolean;
+};
+
 export type AdjustmentResolution = {
   amount: number;
   keys: string[];
+  unmatchedValues?: string[];
   manualRows?: {
     id: string;
     optionKey?: string;
@@ -42,6 +54,38 @@ export const normalizeImportText = (value: unknown) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
+
+export function aggregateMissingInvoiceReferences(
+  rows: Array<{ rowNumber: number; references: ExternalInvoiceMissingReference[] }>,
+): ExternalInvoiceMissingReferenceSummary[] {
+  const grouped = new Map<string, ExternalInvoiceMissingReferenceSummary>();
+
+  for (const row of rows) {
+    for (const reference of row.references) {
+      const normalized = normalizeImportText(reference.value);
+      if (!normalized) continue;
+      const key = `${reference.field}|${normalized}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        if (!existing.rows.includes(row.rowNumber)) {
+          existing.rows.push(row.rowNumber);
+          existing.count += 1;
+        }
+      } else {
+        grouped.set(key, {
+          ...reference,
+          count: 1,
+          rows: [row.rowNumber],
+          optional: reference.field === "Lớp học",
+        });
+      }
+    }
+  }
+
+  return [...grouped.values()].sort((a, b) =>
+    a.field.localeCompare(b.field, "vi") || a.value.localeCompare(b.value, "vi"),
+  );
+}
 
 export function readExternalCell(record: ExternalInvoiceRecord, aliases: string[]) {
   const wanted = new Set(aliases.map(normalizeImportText));
@@ -214,6 +258,7 @@ export function resolveImportedAdjustment(
     return {
       amount: 0,
       keys: [],
+      unmatchedValues: unresolved,
       error: `Không đối chiếu được cấu hình: ${unresolved.join(", ")}`,
     };
   }
