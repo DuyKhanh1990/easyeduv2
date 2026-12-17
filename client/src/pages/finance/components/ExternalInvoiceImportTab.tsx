@@ -638,9 +638,41 @@ export function ExternalInvoiceImportTab({
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>
-            Cột <b>Số tiền</b> đã gồm khuyến mãi và phụ thu; hệ thống giữ nguyên tổng này, không trừ/cộng lần hai. Hóa đơn được tạo như bình thường và báo cáo dùng <b>Ngày tạo</b> trong file.
-          </p>
+          <div className="min-w-0 flex-1">
+            <p>
+              Cột <b>Số tiền</b> đã gồm khuyến mãi và phụ thu; hệ thống giữ nguyên tổng này, không trừ/cộng lần hai. Hóa đơn được tạo như bình thường và báo cáo dùng <b>Ngày tạo</b> trong file.
+            </p>
+            <details className="mt-1">
+              <summary className="w-fit cursor-pointer text-xs font-medium underline underline-offset-2">
+                Các trường được hỗ trợ và bị bỏ qua
+              </summary>
+              <div className="mt-2 grid gap-2 rounded-md border border-amber-200 bg-white/70 p-2 text-xs md:grid-cols-2">
+                <div>
+                  <p className="font-semibold">Được nhập</p>
+                  <ul className="mt-1 space-y-0.5">
+                    <li><b>Số hóa đơn:</b> Số hóa đơn, Mã hóa đơn, invoiceCode, code</li>
+                    <li><b>Mã người dùng:</b> Mã người dùng, Mã học viên, Mã nhân sự, Mã khách hàng, userCode, studentCode, staffCode</li>
+                    <li><b>Tên:</b> Tên, Họ và tên, Tên đối tượng, subjectName, studentName</li>
+                    <li><b>Loại:</b> Loại, Loại phiếu, type; <b>Cơ sở:</b> Cơ sở, Mã cơ sở, location, locationName, locationCode</li>
+                    <li><b>Danh mục:</b> Danh mục, category, categoryName</li>
+                    <li><b>Số tiền:</b> Số tiền, Tổng tiền, totalAmount, amount</li>
+                    <li><b>Giảm trừ:</b> Giảm trừ, Khuyến mãi, Khuyến mại, promotion; <b>Phụ thu:</b> Phụ phí, Phụ thu, surcharge</li>
+                    <li><b>Ngày tạo:</b> Ngày tạo, createdAt, invoiceDate; <b>Thanh toán:</b> Paid date, Ngày thanh toán, paidAt, paymentDate</li>
+                    <li><b>Hạn thanh toán:</b> Ngày phải trả, Hạn thanh toán, dueDate</li>
+                    <li><b>Khác:</b> Hình thức thanh toán, paymentMethod; Trạng thái, status; Lớp học, Mã lớp, className, classCode, classId; Mô tả, description, Ghi chú</li>
+                  </ul>
+                </div>
+                <div>
+                  <p className="font-semibold">Bỏ qua, có cảnh báo nếu có dữ liệu</p>
+                  <ul className="mt-1 space-y-0.5">
+                    <li>Quỹ, Quỹ tiền, fund</li>
+                    <li>Thu ngân, Người thực hiện, Được tạo bởi, Cập nhật bởi, Xác nhận bởi</li>
+                    <li>Địa chỉ, Lịch học, Ngày xác nhận, Ngày bắt đầu, Ngày kết thúc</li>
+                  </ul>
+                </div>
+              </div>
+            </details>
+          </div>
         </div>
       </div>
 
