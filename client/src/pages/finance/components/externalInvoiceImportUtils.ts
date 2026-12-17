@@ -80,6 +80,25 @@ export function mapExternalInvoiceCategory(value: string): string {
   return legacyInvoiceCategoryAliases[normalizeImportText(trimmed)] ?? trimmed;
 }
 
+export function resolveExternalInvoiceCategory(
+  value: string,
+  invoiceType: "Thu" | "Chi" | null,
+  categories: Array<{ name: string; type?: string | null }>,
+) {
+  const lookupName = mapExternalInvoiceCategory(value);
+  if (!lookupName) return { lookupName, category: null, matchCount: 0 };
+  const expectedType = invoiceType === "Thu" ? "income" : invoiceType === "Chi" ? "expense" : null;
+  const matches = categories.filter(category =>
+    normalizeImportText(category.name) === normalizeImportText(lookupName)
+    && (!expectedType || !category.type || category.type === expectedType),
+  );
+  return {
+    lookupName,
+    category: matches.length === 1 ? matches[0] : null,
+    matchCount: matches.length,
+  };
+}
+
 export function aggregateMissingInvoiceReferences(
   rows: Array<{ references: ExternalInvoiceMissingReference[] }>,
 ): Array<{ field: ExternalInvoiceMissingReference["field"]; values: string[]; optional: boolean }> {

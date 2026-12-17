@@ -143,7 +143,7 @@
 - [Invoice line VAT](invoice-line-vat.md) — per-line VAT is 0/5/8/10%, displayed as a tax amount, added to invoice total; legacy lines stay at 0%.
 - [Invoice-wide surcharge display](invoice-wide-surcharge-display.md) — show invoice-level surcharge as a display-only product-list row; keep the charge stored at invoice level to avoid double counting.
 - [Invoice item category groups](invoice-item-category-groups.md) — category headers group rows; when a legacy item's category is blank, editing falls back to the invoice category.
-- [External invoice category aliases](external-invoice-category-aliases.md) — old exports map “Ví thành viên” to “Đặt cọc” and “Phí chuyển lớp” to “Chuyển lớp”.
+- [External invoice category aliases](external-invoice-category-aliases.md) — map old category names and preserve blank categories as unassigned.
 - [Invoice-wide promotion VAT](invoice-global-promotion-vat.md) — keep invoice-wide discounts VAT-aware: one discount tax line per rate group; never assign one arbitrary rate across mixed-rate items.
 - [Invoice surcharge separate line](invoice-surcharge-separate-line.md) — bulk VAT for “Phụ thu” targets its own invoice line/category and must not change parent product VAT.
 - [Automatic schedule invoice VAT](schedule-invoice-vat.md) — one student-row VAT rate applies to tuition after promotion plus surcharge; keep existing adjustment logic and 0% default.

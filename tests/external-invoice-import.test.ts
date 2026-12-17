@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateMissingInvoiceReferences,
   buildQuickAdjustmentDrafts,
-  mapExternalInvoiceCategory,
   parseQuickAdjustment,
+  resolveExternalInvoiceCategory,
   resolveImportedAdjustment,
 } from "../client/src/pages/finance/components/externalInvoiceImportUtils";
 
@@ -53,9 +53,30 @@ describe("external invoice import reference summary", () => {
   });
 
   it("maps the two legacy invoice categories to their default system categories", () => {
-    expect(mapExternalInvoiceCategory("Ví thành viên")).toBe("Đặt cọc");
-    expect(mapExternalInvoiceCategory("Phí chuyển lớp")).toBe("Chuyển lớp");
-    expect(mapExternalInvoiceCategory("Danh mục riêng")).toBe("Danh mục riêng");
+    const categories = [
+      { name: "Đặt cọc", type: "income" },
+      { name: "Chuyển lớp", type: "income" },
+    ];
+    expect(resolveExternalInvoiceCategory("Ví thành viên", "Thu", categories)).toMatchObject({
+      lookupName: "Đặt cọc",
+      category: categories[0],
+      matchCount: 1,
+    });
+    expect(resolveExternalInvoiceCategory("Phí chuyển lớp", "Thu", categories)).toMatchObject({
+      lookupName: "Chuyển lớp",
+      category: categories[1],
+      matchCount: 1,
+    });
+    expect(resolveExternalInvoiceCategory("Ví thành viên", "Chi", categories).matchCount).toBe(0);
+    expect(resolveExternalInvoiceCategory("Danh mục riêng", "Thu", categories).lookupName).toBe("Danh mục riêng");
+  });
+
+  it("allows an empty category without matching or creating a missing reference", () => {
+    expect(resolveExternalInvoiceCategory("", "Thu", [{ name: "Học phí", type: "income" }])).toEqual({
+      lookupName: "",
+      category: null,
+      matchCount: 0,
+    });
   });
 
   it("does not treat a direct numeric adjustment as a missing preset", () => {

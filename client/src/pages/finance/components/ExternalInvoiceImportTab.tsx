@@ -19,7 +19,7 @@ import {
   mapInvoiceStatus,
   mapInvoiceType,
   mapPaymentMethod,
-  mapExternalInvoiceCategory,
+  resolveExternalInvoiceCategory,
   normalizeImportText,
   buildQuickAdjustmentDrafts,
   aggregateMissingInvoiceReferences,
@@ -154,14 +154,10 @@ export function ExternalInvoiceImportTab({
     else if (locationMatches.length > 1) errors.push(`Cơ sở "${locationRaw}" khớp nhiều mục.`);
 
     const categoryRaw = String(readExternalCell(record, ["Danh mục", "category", "categoryName"]) ?? "").trim();
-    const categoryLookupName = mapExternalInvoiceCategory(categoryRaw);
-    const categoryMatches = categories.filter(category =>
-      normalizeImportText(category.name) === normalizeImportText(categoryLookupName)
-      && (!type || !category.type || category.type === (type === "Thu" ? "income" : "expense")),
-    );
-    const category = categoryMatches.length === 1 ? categoryMatches[0] : null;
-    if (!categoryRaw) errors.push("Thiếu Danh mục.");
-    else if (categoryMatches.length === 0) {
+    const categoryResolution = resolveExternalInvoiceCategory(categoryRaw, type, categories);
+    const { lookupName: categoryLookupName, category, matchCount: categoryMatchCount } = categoryResolution;
+    if (!categoryRaw) warnings.push("Danh mục trống trong file; hóa đơn sẽ được nhập mà không gán danh mục.");
+    else if (categoryMatchCount === 0) {
       errors.push(categoryLookupName === categoryRaw
         ? `Không tìm thấy Danh mục "${categoryRaw}" cho loại phiếu này.`
         : `Danh mục "${categoryRaw}" được ánh xạ thành "${categoryLookupName}" nhưng không tìm thấy danh mục đích cho loại phiếu này.`);
@@ -173,7 +169,7 @@ export function ExternalInvoiceImportTab({
             : "Danh mục chưa rõ loại",
         value: categoryLookupName,
       });
-    } else if (categoryMatches.length > 1) errors.push(`Danh mục "${categoryLookupName}" khớp nhiều mục.`);
+    } else if (categoryMatchCount > 1) errors.push(`Danh mục "${categoryLookupName}" khớp nhiều mục.`);
 
     const personMatches = personCode
       ? lookup.people.filter(person => normalizeImportText(person.code) === normalizeImportText(personCode))
@@ -307,7 +303,7 @@ export function ExternalInvoiceImportTab({
       studentId: studentId || null,
       subjectName: subjectName || null,
       classId: classRow?.id ?? null,
-      category: category?.name ?? categoryLookupName ?? null,
+      category: category?.name || categoryLookupName || null,
       description: description || null,
       paymentMethod,
       dueDate,
@@ -337,7 +333,7 @@ export function ExternalInvoiceImportTab({
           promotionAmount: String(promotion.amount),
           surchargeAmount: String(configuredSurchargeAmount),
           subtotal: String(Math.max(0, mainItemBase - promotion.amount + configuredSurchargeAmount)),
-          category: category?.name ?? categoryLookupName ?? null,
+          category: category?.name || categoryLookupName || null,
         },
         ...surchargeLineRows.map((adjustment) => ({
           packageName: adjustment.manualType === "named" ? adjustment.name : "Phụ thu",
@@ -362,7 +358,7 @@ export function ExternalInvoiceImportTab({
       label: subjectName || name || "—",
       typeLabel: typeLabel || "—",
       locationLabel: locationRaw || "—",
-      categoryLabel: categoryLookupName || "—",
+      categoryLabel: category?.name || categoryLookupName || "—",
       amount,
       promotion: promotion.amount,
       surcharge: surcharge.amount,
