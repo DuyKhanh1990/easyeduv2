@@ -24,6 +24,7 @@ import {
   buildQuickAdjustmentDrafts,
   aggregateMissingInvoiceReferences,
   calculateImportedInvoiceAllocation,
+  createExternalInvoiceLookupBatches,
   parseImportDate,
   parseImportMoney,
   readExternalCell,
@@ -645,12 +646,18 @@ export function ExternalInvoiceImportTab({
       const invoiceCodes = [...new Set(records.map(row =>
         String(readExternalCell(row, ["Số hóa đơn", "Mã hóa đơn", "invoiceCode", "code"]) ?? "").trim(),
       ).filter(Boolean))];
-      const response = await apiRequest("POST", "/api/finance/invoices/import-lookups", { personCodes, invoiceCodes });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.message ?? "Không đối chiếu được mã hồ sơ.");
+      const lookup: ExternalInvoiceLookup = { people: [], existingInvoices: [] };
+      const lookupBatches = createExternalInvoiceLookupBatches(personCodes, invoiceCodes);
+      for (const batch of lookupBatches) {
+        const response = await apiRequest("POST", "/api/finance/invoices/import-lookups", batch);
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.message ?? "Không đối chiếu được mã hồ sơ.");
+        }
+        const batchLookup = await response.json() as ExternalInvoiceLookup;
+        lookup.people.push(...batchLookup.people);
+        lookup.existingInvoices.push(...batchLookup.existingInvoices);
       }
-      const lookup = await response.json() as ExternalInvoiceLookup;
       const parsedRows = parseRecords(records, lookup);
       setSourceRecords(records);
       setSourceLookup(lookup);

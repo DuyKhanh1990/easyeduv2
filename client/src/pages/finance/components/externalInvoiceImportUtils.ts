@@ -20,6 +20,29 @@ export type ExternalInvoiceLookup = {
   existingInvoices: ExternalInvoiceExistingCode[];
 };
 
+export type ExternalInvoiceLookupBatch = {
+  personCodes: string[];
+  invoiceCodes: string[];
+};
+
+export function createExternalInvoiceLookupBatches(
+  personCodes: string[],
+  invoiceCodes: string[],
+  batchSize = 1000,
+): ExternalInvoiceLookupBatch[] {
+  if (!Number.isInteger(batchSize) || batchSize < 1) {
+    throw new Error("Kích thước lô đối chiếu phải là số nguyên dương.");
+  }
+  const batchCount = Math.max(
+    Math.ceil(personCodes.length / batchSize),
+    Math.ceil(invoiceCodes.length / batchSize),
+  );
+  return Array.from({ length: batchCount }, (_, index) => ({
+    personCodes: personCodes.slice(index * batchSize, (index + 1) * batchSize),
+    invoiceCodes: invoiceCodes.slice(index * batchSize, (index + 1) * batchSize),
+  }));
+}
+
 export type QuickAdjustmentDraft = {
   id: string;
   sourceLabels: string[];

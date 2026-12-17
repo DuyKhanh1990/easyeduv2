@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createExternalInvoiceLookupBatches,
   mapInvoiceStatus,
   mapInvoiceType,
   normalizeImportText,
@@ -11,6 +12,20 @@ import {
 } from "../client/src/pages/finance/components/externalInvoiceImportUtils";
 
 describe("external invoice import mapping", () => {
+  it("splits large lookup lists into batches without losing or reordering codes", () => {
+    const people = Array.from({ length: 1_001 }, (_, index) => `P-${index}`);
+    const invoices = Array.from({ length: 2_705 }, (_, index) => `I-${index}`);
+    const batches = createExternalInvoiceLookupBatches(people, invoices);
+
+    expect(batches.map(batch => [batch.personCodes.length, batch.invoiceCodes.length])).toEqual([
+      [1_000, 1_000],
+      [1, 1_000],
+      [0, 705],
+    ]);
+    expect(batches.flatMap(batch => batch.personCodes)).toEqual(people);
+    expect(batches.flatMap(batch => batch.invoiceCodes)).toEqual(invoices);
+  });
+
   it("normalizes Vietnamese labels and maps receipt types/statuses", () => {
     expect(normalizeImportText("Phiếu chi")).toBe("phieuchi");
     expect(mapInvoiceType("Phiếu thu")).toBe("Thu");
