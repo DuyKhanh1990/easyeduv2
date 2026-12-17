@@ -70,6 +70,16 @@ export const normalizeImportText = (value: unknown) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
 
+const legacyInvoiceCategoryAliases: Record<string, string> = {
+  [normalizeImportText("Ví thành viên")]: "Đặt cọc",
+  [normalizeImportText("Phí chuyển lớp")]: "Chuyển lớp",
+};
+
+export function mapExternalInvoiceCategory(value: string): string {
+  const trimmed = value.trim();
+  return legacyInvoiceCategoryAliases[normalizeImportText(trimmed)] ?? trimmed;
+}
+
 export function aggregateMissingInvoiceReferences(
   rows: Array<{ references: ExternalInvoiceMissingReference[] }>,
 ): Array<{ field: ExternalInvoiceMissingReference["field"]; values: string[]; optional: boolean }> {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateMissingInvoiceReferences,
   buildQuickAdjustmentDrafts,
+  mapExternalInvoiceCategory,
   parseQuickAdjustment,
   resolveImportedAdjustment,
 } from "../client/src/pages/finance/components/externalInvoiceImportUtils";
@@ -49,6 +50,12 @@ describe("external invoice import reference summary", () => {
         optional: true,
       },
     ]);
+  });
+
+  it("maps the two legacy invoice categories to their default system categories", () => {
+    expect(mapExternalInvoiceCategory("Ví thành viên")).toBe("Đặt cọc");
+    expect(mapExternalInvoiceCategory("Phí chuyển lớp")).toBe("Chuyển lớp");
+    expect(mapExternalInvoiceCategory("Danh mục riêng")).toBe("Danh mục riêng");
   });
 
   it("does not treat a direct numeric adjustment as a missing preset", () => {
