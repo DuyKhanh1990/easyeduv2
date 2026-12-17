@@ -43,10 +43,11 @@ COPY package*.json ./
 # Replit's internal npm proxy rewrites resolved URLs in package-lock.json to
 # package-firewall.replit.local or package-firewall.replit.internal — addresses
 # that only exist inside Replit. Strip both forms so Harbor can run npm ci.
+# Install JS dependencies before the larger OS packages to lower npm ci's disk peak.
 RUN sed -i -E 's#http://package-firewall\.replit\.(local|internal)/npm/#https://registry.npmjs.org/#g' package-lock.json && \
-    apk add --no-cache postgresql16-client ffmpeg && \
     npm ci --omit=dev --omit=optional --registry=https://registry.npmjs.org && \
-    npm cache clean --force
+    npm cache clean --force && \
+    apk add --no-cache postgresql16-client ffmpeg
 
 # Copy built output from builder
 COPY --from=builder /app/dist ./dist
