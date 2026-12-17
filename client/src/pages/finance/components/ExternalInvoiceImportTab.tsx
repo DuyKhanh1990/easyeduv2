@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Plus, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Download, FileSpreadsheet, Loader2, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -83,6 +83,7 @@ export function ExternalInvoiceImportTab({
   const { toast } = useToast();
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ImportedInvoiceRow[]>([]);
+  const [missingReferencesExpanded, setMissingReferencesExpanded] = useState(false);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sourceRecords, setSourceRecords] = useState<ExternalInvoiceRecord[]>([]);
@@ -542,6 +543,7 @@ export function ExternalInvoiceImportTab({
 
   const handleFile = async (file: File | null) => {
     if (!file) return;
+    setMissingReferencesExpanded(false);
     setFileName(file.name);
     setRows([]);
     setSourceRecords([]);
@@ -632,8 +634,8 @@ export function ExternalInvoiceImportTab({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-5" data-testid="external-invoice-import-tab">
-      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3" data-testid="external-invoice-import-tab">
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
@@ -683,32 +685,51 @@ export function ExternalInvoiceImportTab({
         <>
           {missingReferenceSummary.length > 0 && (
             <section
-              className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+              className="shrink-0 rounded-lg border border-amber-300 bg-amber-50 p-2 text-sm text-amber-950"
               aria-labelledby="external-invoice-missing-references-title"
               data-testid="external-invoice-missing-references"
             >
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
                   <h3 id="external-invoice-missing-references-title" className="font-semibold">
                     Dữ liệu chưa đối chiếu được ({missingReferenceValueCount} giá trị)
                   </h3>
-                  <p className="mt-1 text-xs text-amber-900">
-                    Bổ sung hoặc kiểm tra các giá trị dưới đây rồi tải file lên đối chiếu lại.
-                    Giá trị được giữ nguyên theo cách viết trong file; lớp học là thông tin tùy chọn.
-                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="mt-2 h-8 bg-white"
+                    className="h-7 bg-white px-2"
                     onClick={handleDownloadMissingReferences}
                     data-testid="download-external-invoice-missing-references"
                   >
-                    <Download className="mr-2 h-3.5 w-3.5" />
-                    Tải danh sách Excel
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                    Tải Excel
                   </Button>
-                  <div className="mt-2 max-h-52 overflow-auto rounded-md border border-amber-200 bg-white/70">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2"
+                    aria-expanded={missingReferencesExpanded}
+                    aria-controls="external-invoice-missing-reference-details"
+                    onClick={() => setMissingReferencesExpanded(value => !value)}
+                    data-testid="toggle-external-invoice-missing-references"
+                  >
+                    {missingReferencesExpanded
+                      ? <><ChevronUp className="mr-1 h-4 w-4" />Thu gọn</>
+                      : <><ChevronDown className="mr-1 h-4 w-4" />Xem danh sách</>}
+                  </Button>
+                </div>
+              </div>
+              {missingReferencesExpanded ? (
+                <div id="external-invoice-missing-reference-details" className="mt-2">
+                  <p className="text-xs text-amber-900">
+                    Giá trị được giữ nguyên theo cách viết trong file. Lớp học là thông tin tùy chọn.
+                  </p>
+                  <div className="mt-2 max-h-36 overflow-auto rounded-md border border-amber-200 bg-white/70">
                     <table className="w-full min-w-[900px] table-fixed text-xs">
                       <thead className="sticky top-0 z-[1] bg-amber-100 text-left">
                         <tr>
@@ -753,7 +774,7 @@ export function ExternalInvoiceImportTab({
                         <tr>
                           {missingReferenceSummary.map(group => (
                             <td key={group.field} className="border-r border-amber-100 px-2 py-1.5 align-top last:border-r-0">
-                              <ul className="max-h-40 space-y-0.5 overflow-auto">
+                              <ul className="max-h-24 space-y-0.5 overflow-auto">
                                 {group.values.map((value, index) => (
                                   <li key={`${index}-${value}`} className="break-words">{value}</li>
                                 ))}
@@ -768,7 +789,35 @@ export function ExternalInvoiceImportTab({
                     Mã người dùng được tìm trong phạm vi dữ liệu bạn có quyền truy cập. Các khoản phụ thu/khuyến mãi nhập trực tiếp bằng số tiền không được liệt kê như cấu hình còn thiếu.
                   </p>
                 </div>
-              </div>
+              ) : (
+                <div className="mt-2 flex flex-wrap gap-1.5" data-testid="missing-reference-quick-actions">
+                  {missingReferenceSummary
+                    .filter(group => ["Danh mục thu", "Danh mục chi", "Giảm trừ / Khuyến mãi", "Phụ thu"].includes(group.field))
+                    .map(group => (
+                      <Button
+                        key={group.field}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 bg-white px-2 text-xs"
+                        onClick={() => {
+                          if (group.field === "Danh mục thu" || group.field === "Danh mục chi") {
+                            openCategoryCreator(group.field, group.values);
+                          } else {
+                            openAdjustmentCreator(group.field, group.values);
+                          }
+                        }}
+                      >
+                        <Plus className="mr-1 h-3.5 w-3.5 text-emerald-700" />
+                        {group.field === "Giảm trừ / Khuyến mãi"
+                          ? "Khuyến mãi"
+                          : group.field === "Phụ thu"
+                            ? "Phụ thu"
+                            : group.field}
+                      </Button>
+                    ))}
+                </div>
+              )}
             </section>
           )}
           {warningCount > 0 && (
