@@ -513,32 +513,29 @@ export function ExternalInvoiceImportTab({
                     <Download className="mr-2 h-3.5 w-3.5" />
                     Tải danh sách Excel
                   </Button>
-                  <div className="mt-2 max-h-44 overflow-auto rounded-md border border-amber-200 bg-white/70">
-                    <table className="w-full text-xs">
-                      <thead className="sticky top-0 bg-amber-100 text-left">
+                  <div className="mt-2 max-h-52 overflow-auto rounded-md border border-amber-200 bg-white/70">
+                    <table className="w-full min-w-[900px] table-fixed text-xs">
+                      <thead className="sticky top-0 z-[1] bg-amber-100 text-left">
                         <tr>
-                          <th className="px-2 py-1.5">Cột</th>
-                          <th className="px-2 py-1.5">Giá trị cần bổ sung</th>
+                          {missingReferenceSummary.map(group => (
+                            <th key={group.field} className="w-[220px] border-r border-amber-200 px-2 py-1.5 align-top last:border-r-0">
+                              {group.field}{group.optional ? " (tùy chọn)" : ""}
+                            </th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody>
-                        {missingReferenceSummary.map(group => (
-                          <tr
-                            key={group.field}
-                            className="border-t border-amber-100"
-                          >
-                            <td className="whitespace-nowrap px-2 py-1.5 align-top font-medium">
-                              {group.field}{group.optional ? " (tùy chọn)" : ""}
-                            </td>
-                            <td className="max-w-[600px] px-2 py-1.5">
-                              <ul className="list-inside list-disc space-y-0.5">
+                        <tr>
+                          {missingReferenceSummary.map(group => (
+                            <td key={group.field} className="border-r border-amber-100 px-2 py-1.5 align-top last:border-r-0">
+                              <ul className="max-h-40 space-y-0.5 overflow-auto">
                                 {group.values.map((value, index) => (
                                   <li key={`${index}-${value}`} className="break-words">{value}</li>
                                 ))}
                               </ul>
                             </td>
-                          </tr>
-                        ))}
+                          ))}
+                        </tr>
                       </tbody>
                     </table>
                   </div>
