@@ -81,7 +81,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ChangeCycleDialog } from "./ChangeCycleDialog";
 import { ReserveStudentSessionsDialog, type ReserveStudentSessionsTarget } from "./ReserveStudentSessionsDialog";
 import { formatWeekdayLabel } from "@shared/weekday-labels";
-import { normalizeWeekdays } from "@shared/weekday-conventions";
+import { normalizeWeekday, normalizeWeekdays } from "@shared/weekday-conventions";
 
 function formatCycle(scheduledWeekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!scheduledWeekdays || scheduledWeekdays.length === 0) return "Tất cả";
