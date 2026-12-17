@@ -24,6 +24,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ChevronDown } from "lucide-react";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { normalizeWeekday, normalizeWeekdays } from "@shared/weekday-conventions";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -178,6 +189,9 @@ export function ExtensionDialog({
   const [openPromoStudentId, setOpenPromoStudentId] = useState<string | null>(null);
   const [openSurchargeStudentId, setOpenSurchargeStudentId] = useState<string | null>(null);
   const [selectedCycleIdx, setSelectedCycleIdx] = useState<number>(-1);
+  const [selectedExtensionWeekdays, setSelectedExtensionWeekdays] = useState<number[]>([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const weekdaySelectionInitializedRef = useRef(false);
 
   const { data: promotionOptions = [] } = useQuery<any[]>({
     queryKey: ["/api/finance/promotions?type=promotion"],
@@ -187,7 +201,7 @@ export function ExtensionDialog({
     queryKey: ["/api/finance/promotions?type=surcharge"],
     enabled: isOpen,
   });
-  const { data: cycles = [] } = useQuery<Array<{ weekdays: number[]; fromSessionIndex: number; toSessionIndex: number | null; label: string }>>({
+  const { data: cycles = [], isFetched: cyclesFetched } = useQuery<Array<{ weekdays: number[]; fromSessionIndex: number; toSessionIndex: number | null; label: string }>>({
     queryKey: ["/api/classes", classData?.id, "cycles"],
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/classes/${classData.id}/cycles`);
@@ -261,13 +275,46 @@ export function ExtensionDialog({
     }, classSessions[0]);
   }, [classSessions]);
 
-  // Derive weekdays from the selected cycle (falls back to classData.weekdays for single-cycle classes)
-  const selectedCycleWeekdays = useMemo((): number[] => {
-    if (selectedCycleIdx >= 0 && selectedCycleIdx < cycles.length) {
-      return cycles[selectedCycleIdx].weekdays;
+  const availableClassWeekdays = useMemo(
+    () => normalizeWeekdays((classSessions || []).map((session: any) => {
+      const storedWeekday = normalizeWeekday(session.weekday);
+      if (storedWeekday !== null) return storedWeekday;
+      return parseSessionDate(session.sessionDate)?.getDay() ?? null;
+    })),
+    [classSessions],
+  );
+
+  // The latest inferred cycle is only a suggestion. The selectable options
+  // come from weekdays that actually appear in this class's session history.
+  const suggestedCycleWeekdays = useMemo((): number[] => {
+    const suggestedIndex = selectedCycleIdx >= 0 && selectedCycleIdx < cycles.length
+      ? selectedCycleIdx
+      : cycles.length - 1;
+    const suggested = suggestedIndex >= 0 ? cycles[suggestedIndex]?.weekdays : null;
+    return normalizeWeekdays(suggested ?? classData?.weekdays)
+      .filter((weekday) => availableClassWeekdays.includes(weekday));
+  }, [selectedCycleIdx, cycles, classData, availableClassWeekdays]);
+
+  const selectedCycleWeekdays = useMemo(
+    () => normalizeWeekdays(selectedExtensionWeekdays)
+      .filter((weekday) => availableClassWeekdays.includes(weekday)),
+    [selectedExtensionWeekdays, availableClassWeekdays],
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      weekdaySelectionInitializedRef.current = false;
+      return;
     }
-    return (classData?.weekdays || []) as number[];
-  }, [selectedCycleIdx, cycles, classData]);
+    if (weekdaySelectionInitializedRef.current || !cyclesFetched || availableClassWeekdays.length === 0) return;
+
+    const suggestedAvailableDays = suggestedCycleWeekdays
+      .filter((weekday) => availableClassWeekdays.includes(weekday));
+    setSelectedExtensionWeekdays(
+      suggestedAvailableDays.length > 0 ? suggestedAvailableDays : availableClassWeekdays,
+    );
+    weekdaySelectionInitializedRef.current = true;
+  }, [isOpen, cyclesFetched, availableClassWeekdays, suggestedCycleWeekdays]);
 
   const activeWeekdays = useMemo((): number[] => {
     // When auto-mode (cycle config collapsed), use the full cycle for general previews.
@@ -593,6 +640,45 @@ export function ExtensionDialog({
     return note;
   };
 
+  const buildExtensionPayload = () => ({
+    mode,
+    numSessions,
+    endDate,
+    cycleMode: cycleConfigOpen ? cycleMode : "all",
+    specificShiftIds: cycleConfigOpen ? specificShiftIds : [],
+    useStudentCycle: !cycleConfigOpen,
+    extensionName,
+    autoInvoice: allAutoInvoice,
+    overrideClassWeekdays: selectedCycleWeekdays,
+    studentIds: selectedStudents.map((s) => s.studentId),
+    perStudent: selectedStudents.map((s) => {
+      const amounts = getAmounts(s);
+      const autoInv = studentAutoInvoice[s.id] ?? defaultAutoInvoice;
+      return {
+        studentId: s.studentId,
+        packageId: studentPkgIds[s.id] || s.packageId || null,
+        discountIds: studentDiscountIds[s.id] ?? [],
+        surchargeIds: studentSurchargeIds[s.id] ?? [],
+        promotionKeys: studentDiscountIds[s.id] ?? [],
+        surchargeKeys: studentSurchargeIds[s.id] ?? [],
+        autoInvoice: autoInv,
+        vatRate: amounts.vatRate,
+        grandTotal: amounts.beforeVat,
+        totalAmount: amounts.base,
+        promotionAmount: amounts.discAmt,
+        surchargeAmount: amounts.surchAmt,
+        unitPrice: getInvoiceUnitPrice(s),
+        quantity: getExtCount(s),
+        description: autoInv ? buildNote(s) : "",
+      };
+    }),
+  });
+
+  const confirmExtension = () => {
+    setConfirmOpen(false);
+    onConfirm(buildExtensionPayload());
+  };
+
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[98vw] h-[98dvh] flex flex-col p-0 gap-0">
@@ -680,20 +766,50 @@ export function ExtensionDialog({
               </div>
             )}
 
-            {/* Chu kỳ áp dụng — auto-detected as the last (most recent) cycle, read-only */}
-            {cycles.length > 0 && (
-              <div className="space-y-2">
-                <StepLabel step={4}>Chu kỳ áp dụng</StepLabel>
-                <div className="px-3 py-2 rounded-md border bg-muted/30 text-sm text-muted-foreground">
-                  {selectedCycleWeekdays.map((w: number) => DAY_LABELS[w] ?? `T${w}`).join(", ")}
+            <div className="space-y-2">
+              <StepLabel step={4}>Chu kỳ áp dụng</StepLabel>
+              <div className="rounded-md border bg-muted/30 px-3 py-2">
+                <p className="mb-2 text-xs text-muted-foreground">
+                  Hệ thống gợi ý:{" "}
+                  <span className="font-medium text-foreground">
+                    {suggestedCycleWeekdays.map((w) => DAY_LABELS[w] ?? `T${w}`).join(", ") || "Chưa nhận diện"}
+                  </span>
                   {cycles.length > 1 && (
-                    <span className="ml-1 text-xs text-blue-600 dark:text-blue-400">
+                    <span className="ml-1 text-blue-600 dark:text-blue-400">
                       (Buổi {cycles[cycles.length - 1].fromSessionIndex} → hiện tại)
                     </span>
                   )}
-                </div>
+                </p>
+                {availableClassWeekdays.length > 0 ? (
+                  <div className="flex flex-wrap gap-x-4 gap-y-2">
+                    {availableClassWeekdays.map((weekday) => (
+                      <label key={weekday} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={selectedCycleWeekdays.includes(weekday)}
+                          onCheckedChange={(checked) => {
+                            const next = checked
+                              ? normalizeWeekdays([...selectedCycleWeekdays, weekday])
+                              : selectedCycleWeekdays.filter((day) => day !== weekday);
+                            setSelectedExtensionWeekdays(next);
+                            setSpecificShiftIds((previous) =>
+                              previous.filter((id) => next.includes(normalizeWeekday(id) ?? -1)),
+                            );
+                          }}
+                        />
+                        <span>{DAY_LABELS[weekday] ?? `T${weekday}`}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    Chưa có buổi học để nhận diện các ngày trong chu kỳ.
+                  </p>
+                )}
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Chỉ hiển thị các ngày đã xuất hiện trong lịch sử buổi học. Có thể chỉnh riêng cho lần gia hạn này.
+                </p>
               </div>
-            )}
+            </div>
 
             {/* Cấu hình chu kỳ — collapsible, optional */}
             <div>
@@ -1044,46 +1160,55 @@ export function ExtensionDialog({
             Hủy
           </Button>
           <Button
-            disabled={!autoInvoicePolicy || !autoInvoicePolicyApplied || autoInvoicePolicyQuery.isFetching || autoInvoicePolicyQuery.isError || isPending || (extensionType === "sessions" && numSessions <= 0)}
-            onClick={() =>
-              onConfirm({
-                mode,
-                numSessions,
-                endDate,
-                cycleMode: cycleConfigOpen ? cycleMode : "all",
-                specificShiftIds: cycleConfigOpen ? specificShiftIds : [],
-                useStudentCycle: !cycleConfigOpen,
-                extensionName,
-                autoInvoice: allAutoInvoice,
-                overrideClassWeekdays: selectedCycleWeekdays,
-                studentIds: selectedStudents.map((s) => s.studentId),
-                perStudent: selectedStudents.map((s) => {
-                  const amounts = getAmounts(s);
-                  const autoInv = studentAutoInvoice[s.id] ?? defaultAutoInvoice;
-                  return {
-                    studentId: s.studentId,
-                    packageId: studentPkgIds[s.id] || s.packageId || null,
-                    discountIds: studentDiscountIds[s.id] ?? [],
-                    surchargeIds: studentSurchargeIds[s.id] ?? [],
-                    promotionKeys: studentDiscountIds[s.id] ?? [],
-                    surchargeKeys: studentSurchargeIds[s.id] ?? [],
-                    autoInvoice: autoInv,
-                    vatRate: amounts.vatRate,
-                    grandTotal: amounts.beforeVat,
-                    totalAmount: amounts.base,
-                    promotionAmount: amounts.discAmt,
-                    surchargeAmount: amounts.surchAmt,
-                    unitPrice: getInvoiceUnitPrice(s),
-                    quantity: getExtCount(s),
-                    description: autoInv ? buildNote(s) : "",
-                  };
-                }),
-              })
-            }
+            disabled={!autoInvoicePolicy || !autoInvoicePolicyApplied || autoInvoicePolicyQuery.isFetching || autoInvoicePolicyQuery.isError || isPending || (extensionType === "sessions" && numSessions <= 0) || selectedCycleWeekdays.length === 0}
+            onClick={() => setConfirmOpen(true)}
           >
             {isPending ? "Đang xử lý..." : "Xác nhận gia hạn"}
           </Button>
         </DialogFooter>
+
+        <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Xác nhận chu kỳ gia hạn</AlertDialogTitle>
+              <AlertDialogDescription>
+                Kiểm tra lại lịch áp dụng trước khi tạo buổi và xử lý gia hạn.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-2 rounded-md bg-muted/50 p-3 text-sm">
+              <p>
+                <span className="text-muted-foreground">Ngày áp dụng: </span>
+                <strong>{selectedCycleWeekdays.map((w) => DAY_LABELS[w] ?? `T${w}`).join(", ")}</strong>
+              </p>
+              <p>
+                <span className="text-muted-foreground">Số học viên: </span>
+                <strong>{selectedStudents.length}</strong>
+              </p>
+              <p>
+                {extensionType === "sessions"
+                  ? `Gia hạn thêm ${numSessions} buổi theo lịch đã chọn.`
+                  : `Gia hạn đến ${endDate ? formatDate(new Date(`${endDate}T00:00:00`)) : "ngày chưa chọn"}.`}
+              </p>
+              {mode === "class" && endSessionInfo && (
+                <p>
+                  <span className="text-muted-foreground">Buổi cuối dự kiến: </span>
+                  <strong>
+                    Buổi {endSessionInfo.sessionIndex}, {DAY_LABELS[endSessionInfo.date.getDay()]} {formatDate(endSessionInfo.date)}
+                  </strong>
+                </p>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Không sửa các lần gia hạn trước. Buổi mới sẽ trở thành lịch sử tham khảo cho lần gia hạn sau.
+            </p>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isPending}>Quay lại chỉnh</AlertDialogCancel>
+              <AlertDialogAction disabled={isPending} onClick={confirmExtension}>
+                {isPending ? "Đang xử lý..." : "Tiếp tục gia hạn"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
