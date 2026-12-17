@@ -45,8 +45,15 @@ type ImportedInvoiceRow = {
   amount: number | null;
   promotion: number;
   surcharge: number;
+  promotionSourceLabel: string;
+  surchargeSourceLabel: string;
   grandTotal: number;
   invoiceDate: string;
+  paidAtLabel: string;
+  dueDateLabel: string;
+  paymentMethodLabel: string;
+  classLabel: string;
+  descriptionLabel: string;
   statusLabel: string;
   payload: any;
   errors: string[];
@@ -202,6 +209,8 @@ export function ExternalInvoiceImportTab({
 
     const promotionRaw = readExternalCell(record, ["Giảm trừ", "Khuyến mãi", "Khuyến mại", "promotion"]);
     const surchargeRaw = readExternalCell(record, ["Phụ phí", "Phụ thu", "surcharge"]);
+    const promotionSourceLabel = String(promotionRaw ?? "").trim() || "—";
+    const surchargeSourceLabel = String(surchargeRaw ?? "").trim() || "—";
     const adjustments = resolveImportedAdjustmentsForNetTotal(
       amount ?? 0,
       promotionRaw,
@@ -240,10 +249,15 @@ export function ExternalInvoiceImportTab({
 
     const statusLabel = String(readExternalCell(record, ["Trạng thái", "status"]) ?? "").trim();
     let status = mapInvoiceStatus(statusLabel);
-    const paidAt = parseImportDate(readExternalCell(record, ["Paid date", "Ngày thanh toán", "paidAt", "paymentDate"]));
+    const paidAtRaw = readExternalCell(record, ["Paid date", "Ngày thanh toán", "paidAt", "paymentDate"]);
+    const paidAt = parseImportDate(paidAtRaw);
+    const paidAtLabel = paidAt
+      ? paidAt.replace("T", " ").replace(/:00\+07:00$/, "").replace(/\+07:00$/, "")
+      : String(paidAtRaw ?? "").trim() || "—";
     const createdAt = parseImportDate(readExternalCell(record, ["Ngày tạo", "createdAt", "invoiceDate"]));
     const dueDateRaw = readExternalCell(record, ["Ngày phải trả", "Hạn thanh toán", "dueDate"]);
     const dueDate = parseImportDate(dueDateRaw)?.slice(0, 10) ?? null;
+    const dueDateLabel = dueDate ?? (String(dueDateRaw ?? "").trim() || "—");
     if (!status && statusLabel) errors.push(`Không nhận diện được Trạng thái "${statusLabel}".`);
     if (!status && !statusLabel && paidAt) {
       status = "paid";
@@ -263,9 +277,21 @@ export function ExternalInvoiceImportTab({
 
     const paymentRaw = readExternalCell(record, ["Hình thức thanh toán", "paymentMethod"]);
     const paymentMethod = mapPaymentMethod(paymentRaw);
+    const paymentMethodNames = {
+      cash: "Tiền mặt",
+      transfer: "Chuyển khoản",
+      deposit_wallet: "Ví Đặt cọc",
+      card: "Quẹt thẻ",
+      installment: "Trả góp",
+    } as const;
+    const paymentMethodSource = String(paymentRaw ?? "").trim();
+    const paymentMethodLabel = paymentMethodSource
+      ? `${paymentMethodSource} → ${paymentMethod ? paymentMethodNames[paymentMethod] : "Không nhận diện"}`
+      : "—";
     if (!paymentMethod) warnings.push("Hình thức thanh toán trống/không nhận diện; sẽ để trống.");
 
     const classRaw = String(readExternalCell(record, ["Lớp học", "Mã lớp", "className", "classCode", "classId"]) ?? "").trim();
+    const classLabel = classRaw || "—";
     const classMatches = classRaw
       ? classes.filter(classRow => [classRow.name, classRow.classCode, classRow.id].some(value =>
           normalizeImportText(value) === normalizeImportText(classRaw),
@@ -363,8 +389,15 @@ export function ExternalInvoiceImportTab({
       amount,
       promotion: promotion.amount,
       surcharge: surcharge.amount,
+      promotionSourceLabel,
+      surchargeSourceLabel,
       grandTotal,
       invoiceDate: String(readExternalCell(record, ["Ngày tạo", "createdAt", "invoiceDate"]) ?? "").trim() || "—",
+      paidAtLabel,
+      dueDateLabel,
+      paymentMethodLabel,
+      classLabel,
+      descriptionLabel: description || "—",
       statusLabel: statusLabel || status || "—",
       payload,
       errors,
@@ -638,41 +671,9 @@ export function ExternalInvoiceImportTab({
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p>
-              Cột <b>Số tiền</b> đã gồm khuyến mãi và phụ thu; hệ thống giữ nguyên tổng này, không trừ/cộng lần hai. Hóa đơn được tạo như bình thường và báo cáo dùng <b>Ngày tạo</b> trong file.
-            </p>
-            <details className="mt-1">
-              <summary className="w-fit cursor-pointer text-xs font-medium underline underline-offset-2">
-                Các trường được hỗ trợ và bị bỏ qua
-              </summary>
-              <div className="mt-2 grid gap-2 rounded-md border border-amber-200 bg-white/70 p-2 text-xs md:grid-cols-2">
-                <div>
-                  <p className="font-semibold">Được nhập</p>
-                  <ul className="mt-1 space-y-0.5">
-                    <li><b>Số hóa đơn:</b> Số hóa đơn, Mã hóa đơn, invoiceCode, code</li>
-                    <li><b>Mã người dùng:</b> Mã người dùng, Mã học viên, Mã nhân sự, Mã khách hàng, userCode, studentCode, staffCode</li>
-                    <li><b>Tên:</b> Tên, Họ và tên, Tên đối tượng, subjectName, studentName</li>
-                    <li><b>Loại:</b> Loại, Loại phiếu, type; <b>Cơ sở:</b> Cơ sở, Mã cơ sở, location, locationName, locationCode</li>
-                    <li><b>Danh mục:</b> Danh mục, category, categoryName</li>
-                    <li><b>Số tiền:</b> Số tiền, Tổng tiền, totalAmount, amount</li>
-                    <li><b>Giảm trừ:</b> Giảm trừ, Khuyến mãi, Khuyến mại, promotion; <b>Phụ thu:</b> Phụ phí, Phụ thu, surcharge</li>
-                    <li><b>Ngày tạo:</b> Ngày tạo, createdAt, invoiceDate; <b>Thanh toán:</b> Paid date, Ngày thanh toán, paidAt, paymentDate</li>
-                    <li><b>Hạn thanh toán:</b> Ngày phải trả, Hạn thanh toán, dueDate</li>
-                    <li><b>Khác:</b> Hình thức thanh toán, paymentMethod; Trạng thái, status; Lớp học, Mã lớp, className, classCode, classId; Mô tả, description, Ghi chú</li>
-                  </ul>
-                </div>
-                <div>
-                  <p className="font-semibold">Bỏ qua, có cảnh báo nếu có dữ liệu</p>
-                  <ul className="mt-1 space-y-0.5">
-                    <li>Quỹ, Quỹ tiền, fund</li>
-                    <li>Thu ngân, Người thực hiện, Được tạo bởi, Cập nhật bởi, Xác nhận bởi</li>
-                    <li>Địa chỉ, Lịch học, Ngày xác nhận, Ngày bắt đầu, Ngày kết thúc</li>
-                  </ul>
-                </div>
-              </div>
-            </details>
-          </div>
+          <p>
+            Cột <b>Số tiền</b> đã gồm khuyến mãi và phụ thu; hệ thống giữ nguyên tổng này, không trừ/cộng lần hai. Hóa đơn được tạo như bình thường và báo cáo dùng <b>Ngày tạo</b> trong file.
+          </p>
         </div>
       </div>
 
@@ -858,7 +859,7 @@ export function ExternalInvoiceImportTab({
             </p>
           )}
           <div className="min-h-0 flex-1 overflow-auto rounded-md border">
-            <table className="w-full min-w-[1450px] border-collapse text-xs">
+            <table className="w-full min-w-[2200px] border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-muted">
                 <tr>
                   <th className="p-2 text-left">Dòng</th>
@@ -868,10 +869,15 @@ export function ExternalInvoiceImportTab({
                   <th className="p-2 text-left">Cơ sở</th>
                   <th className="p-2 text-left">Danh mục</th>
                   <th className="p-2 text-right">Số tiền file (đã điều chỉnh)</th>
-                  <th className="p-2 text-right">Giảm trừ</th>
-                  <th className="p-2 text-right">Phụ phí</th>
+                  <th className="p-2 text-right">Giảm trừ (file / tính được)</th>
+                  <th className="p-2 text-right">Phụ thu (file / tính được)</th>
                   <th className="p-2 text-right">Tổng sẽ lưu</th>
                   <th className="p-2 text-left">Ngày hóa đơn</th>
+                  <th className="p-2 text-left">Ngày thanh toán</th>
+                  <th className="p-2 text-left">Hạn thanh toán</th>
+                  <th className="p-2 text-left">Hình thức thanh toán</th>
+                  <th className="p-2 text-left">Lớp học</th>
+                  <th className="p-2 text-left">Mô tả / Ghi chú</th>
                   <th className="p-2 text-left">Trạng thái</th>
                   <th className="p-2 text-left">Kết quả đối chiếu</th>
                 </tr>
@@ -886,10 +892,21 @@ export function ExternalInvoiceImportTab({
                     <td className="p-2">{row.locationLabel}</td>
                     <td className="p-2">{row.categoryLabel}</td>
                     <td className="whitespace-nowrap p-2 text-right">{numberText(row.amount)}</td>
-                    <td className="whitespace-nowrap p-2 text-right">{numberText(row.promotion)}</td>
-                    <td className="whitespace-nowrap p-2 text-right">{numberText(row.surcharge)}</td>
+                    <td className="min-w-[170px] p-2 text-right">
+                      <div className="break-words text-left">{row.promotionSourceLabel}</div>
+                      <div className="mt-1 whitespace-nowrap text-muted-foreground">Nhận diện: {numberText(row.promotion)}</div>
+                    </td>
+                    <td className="min-w-[170px] p-2 text-right">
+                      <div className="break-words text-left">{row.surchargeSourceLabel}</div>
+                      <div className="mt-1 whitespace-nowrap text-muted-foreground">Nhận diện: {numberText(row.surcharge)}</div>
+                    </td>
                     <td className="whitespace-nowrap p-2 text-right">{numberText(row.grandTotal)}</td>
                     <td className="whitespace-nowrap p-2">{row.invoiceDate}</td>
+                    <td className="whitespace-nowrap p-2">{row.paidAtLabel}</td>
+                    <td className="whitespace-nowrap p-2">{row.dueDateLabel}</td>
+                    <td className="max-w-[180px] whitespace-normal break-words p-2">{row.paymentMethodLabel}</td>
+                    <td className="max-w-[180px] whitespace-normal break-words p-2">{row.classLabel}</td>
+                    <td className="max-w-[240px] whitespace-normal break-words p-2" title={row.descriptionLabel}>{row.descriptionLabel}</td>
                     <td className="p-2">{row.statusLabel}</td>
                     <td className="min-w-[300px] p-2">
                       {row.savedCode ? (
