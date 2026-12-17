@@ -40,6 +40,12 @@ import {
   getPackageSessionValue,
 } from "./class-transfer-accounting";
 import { mergeSelectedTeacherRoleIds, type TeacherRoleChanges } from "./teacher-role-updates";
+import {
+  getClassSessionWeekdayQueryValues,
+  normalizeWeekday,
+  normalizeWeekdays,
+  toClassSessionWeekdays,
+} from "@shared/weekday-conventions";
 
 const RENEWAL_WEEKDAY_LABELS = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
 
@@ -1215,7 +1221,8 @@ export async function extendStudentSessions(data: {
 
     const scheduleConfigByWeekday = new Map<number, typeof existingScheduleConfigs[number]>();
     for (const config of existingScheduleConfigs) {
-      const normalizedWeekday = config.weekday === 7 ? 0 : config.weekday;
+      const normalizedWeekday = normalizeWeekday(config.weekday);
+      if (normalizedWeekday === null) continue;
       if (!scheduleConfigByWeekday.has(normalizedWeekday) && config.shiftTemplateId) {
         scheduleConfigByWeekday.set(normalizedWeekday, config);
       }
@@ -1290,17 +1297,18 @@ export async function extendStudentSessions(data: {
 
       // Full cycle weekdays — used to create class sessions so the schedule stays intact.
       // Always the complete set of days for this extension cycle.
-      const classSessionWeekdays: number[] =
+      const classSessionWeekdays = normalizeWeekdays(
         (data.overrideClassWeekdays && data.overrideClassWeekdays.length > 0)
           ? data.overrideClassWeekdays
-          : (cls.weekdays as number[]);
+          : (cls.weekdays as number[]),
+      );
 
       // Student session weekdays — the subset the student actually attends.
       // Priority:
       //   1. useStudentCycle=true  → use this student's own scheduledWeekdays from student_classes
       //   2. cycleMode="specific"  → use the manually selected shift days
       //   3. default               → all days of the full continuation cycle
-      const studentSessionWeekdays: number[] = (() => {
+      const rawStudentSessionWeekdays: number[] = (() => {
         if (data.useStudentCycle) {
           const sw = sc.scheduledWeekdays as number[] | null;
           return (sw && sw.length > 0) ? sw : classSessionWeekdays;
@@ -1310,6 +1318,7 @@ export async function extendStudentSessions(data: {
         }
         return classSessionWeekdays;
       })();
+      const studentSessionWeekdays = normalizeWeekdays(rawStudentSessionWeekdays);
 
       console.log("[DEBUG-EXTEND] student=%s lastSessionDate=%s studentSessionWeekdays=%j classSessionWeekdays=%j",
         studentId, lastSessionDate.toISOString(), studentSessionWeekdays, classSessionWeekdays);
@@ -2456,6 +2465,7 @@ export async function changeStudentCycle(data: {
   scheduleMode?: "keep_count" | "within_range";
   overrideClassWeekdays?: number[];
 }): Promise<{ deleted: number; created: number; warning?: string }> {
+  const requestedWeekdays = normalizeWeekdays(data.weekdays);
   // Get class info outside transaction for auto-extending schedule
   const [scPre] = await db.select().from(studentClasses).where(eq(studentClasses.id, data.studentClassId));
   if (!scPre) throw new Error("Không tìm thấy thông tin học viên trong lớp");
@@ -2506,7 +2516,8 @@ export async function changeStudentCycle(data: {
     const rangeEndDate = futureSessions[futureSessions.length - 1].sessionDate;
 
     // 5. Convert new weekdays to DB convention: 0(CN)→7, 1-6 same
-    const dbWeekdays = data.weekdays.map((w) => (w === 0 ? 7 : w));
+    const dbWeekdays = toClassSessionWeekdays(requestedWeekdays);
+    const queryWeekdays = getClassSessionWeekdayQueryValues(requestedWeekdays);
 
     // 6. Sessions student is keeping (attended in unattended_only mode)
     const toDeleteIds = new Set(toDelete.map((ss) => ss.id));
@@ -2551,7 +2562,7 @@ export async function changeStudentCycle(data: {
     const sourceWeekdays = (data.overrideClassWeekdays && data.overrideClassWeekdays.length > 0)
       ? data.overrideClassWeekdays
       : (clsInfo?.weekdays || []);
-    const classDbWeekdays: number[] = sourceWeekdays.map((w: number) => w === 0 ? 7 : w);
+    const classDbWeekdays = toClassSessionWeekdays(sourceWeekdays);
 
     // Track the last existing class session date so we know when we start extending
     const lastExistingClassDateRes = await tx
@@ -2571,7 +2582,7 @@ export async function changeStudentCycle(data: {
         .where(and(
           eq(classSessions.classId, sc.classId),
           between(classSessions.sessionDate, rangeStartDate, rangeEndDate),
-          inArray(classSessions.weekday, dbWeekdays),
+          inArray(classSessions.weekday, queryWeekdays),
         ))
         .orderBy(asc(classSessions.sessionDate));
 
@@ -2679,7 +2690,7 @@ export async function changeStudentCycle(data: {
       .from(studentClasses)
       .where(eq(studentClasses.id, data.studentClassId));
     const prevHistory: Array<{ fromSessionOrder: number; weekdays: number[] | null }> = currentSc?.cycleHistory ?? [];
-    const newHistoryEntry = { fromSessionOrder: data.fromSessionOrder, weekdays: data.weekdays.length > 0 ? data.weekdays : null };
+    const newHistoryEntry = { fromSessionOrder: data.fromSessionOrder, weekdays: requestedWeekdays.length > 0 ? requestedWeekdays : null };
     // If there is no existing history entry that covers sessions BEFORE this change point,
     // add an initial entry at session 1 recording the cycle that was active before this change.
     let baseHistory = prevHistory;
@@ -2692,7 +2703,7 @@ export async function changeStudentCycle(data: {
     }
     const newHistory = [...baseHistory.filter((h) => h.fromSessionOrder < data.fromSessionOrder), newHistoryEntry];
     await tx.update(studentClasses)
-      .set({ scheduledWeekdays: data.weekdays, updatedAt: new Date() })
+      .set({ scheduledWeekdays: requestedWeekdays, updatedAt: new Date() })
       .where(eq(studentClasses.id, data.studentClassId));
     await tx.execute(sql`UPDATE student_classes SET cycle_history = ${JSON.stringify(newHistory)}::jsonb WHERE id = ${data.studentClassId}`);
 

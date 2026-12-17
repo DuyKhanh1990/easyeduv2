@@ -81,11 +81,12 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ChangeCycleDialog } from "./ChangeCycleDialog";
 import { ReserveStudentSessionsDialog, type ReserveStudentSessionsTarget } from "./ReserveStudentSessionsDialog";
 import { formatWeekdayLabel } from "@shared/weekday-labels";
+import { normalizeWeekdays } from "@shared/weekday-conventions";
 
 function formatCycle(scheduledWeekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!scheduledWeekdays || scheduledWeekdays.length === 0) return "Tất cả";
-  const sorted = [...scheduledWeekdays].sort((a, b) => a - b);
-  const classSorted = [...classWeekdays].sort((a, b) => a - b);
+  const sorted = normalizeWeekdays(scheduledWeekdays);
+  const classSorted = normalizeWeekdays(classWeekdays);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
   return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
@@ -99,12 +100,12 @@ interface CyclePopoverProps {
 
 function CyclePopover({ studentClassId, scheduledWeekdays, classWeekdays }: CyclePopoverProps) {
   const [open, setOpen] = useState(false);
-  const sortedClassWeekdays = [...classWeekdays].sort((a, b) => a - b);
+  const sortedClassWeekdays = normalizeWeekdays(classWeekdays);
   const displayLabel = formatCycle(scheduledWeekdays, classWeekdays);
 
   const activeDays = (!scheduledWeekdays || scheduledWeekdays.length === 0)
     ? sortedClassWeekdays
-    : [...scheduledWeekdays].sort((a, b) => a - b);
+    : normalizeWeekdays(scheduledWeekdays);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -182,28 +183,30 @@ export function SessionStudentTable({
   // Walk forward from the current session until a weekday repeats (= 1 full cycle found).
   // If no repeat before end of list, also walk backward to complete the cycle.
   const classWeekdays: number[] = (() => {
-    if (!classSessions || !selectedClassSessionId) return classData?.weekdays ?? [];
+    if (!classSessions || !selectedClassSessionId) return normalizeWeekdays(classData?.weekdays);
     const allSorted = [...classSessions]
       .filter((s) => s.status !== "cancelled")
       .sort((a, b) => (a.sessionIndex ?? 0) - (b.sessionIndex ?? 0));
     const startPos = allSorted.findIndex((s) => s.id === selectedClassSessionId);
-    if (startPos < 0) return classData?.weekdays ?? [];
+    if (startPos < 0) return normalizeWeekdays(classData?.weekdays);
     const seen: number[] = [];
     let forwardComplete = false;
     for (let i = startPos; i < allSorted.length; i++) {
-      const wd = allSorted[i].weekday as number;
+      const wd = normalizeWeekday(allSorted[i].weekday);
+      if (wd === null) continue;
       if (seen.includes(wd)) { forwardComplete = true; break; }
       seen.push(wd);
     }
     if (!forwardComplete) {
       for (let i = startPos - 1; i >= 0; i--) {
-        const wd = allSorted[i].weekday as number;
+        const wd = normalizeWeekday(allSorted[i].weekday);
+        if (wd === null) continue;
         if (seen.includes(wd)) break;
         seen.push(wd);
       }
     }
-    const result = [...new Set(seen)].sort((a, b) => a - b);
-    return result.length > 0 ? result : (classData?.weekdays ?? []);
+    const result = normalizeWeekdays(seen);
+    return result.length > 0 ? result : normalizeWeekdays(classData?.weekdays);
   })();
 
   const [changeCycleTarget, setChangeCycleTarget] = useState<{

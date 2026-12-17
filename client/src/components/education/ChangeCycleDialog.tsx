@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { AlertTriangle } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatWeekdayLabel } from "@shared/weekday-labels";
+import { normalizeWeekday, normalizeWeekdays } from "@shared/weekday-conventions";
 
 function formatDate(value: string | Date | undefined): string {
   if (!value) return "—";
@@ -47,8 +48,8 @@ function formatSessionDate(session: any): string {
 
 function formatCycle(weekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!weekdays || weekdays.length === 0) return "Tất cả";
-  const sorted = [...weekdays].sort((a, b) => a - b);
-  const classSorted = [...classWeekdays].sort((a, b) => a - b);
+  const sorted = normalizeWeekdays(weekdays);
+  const classSorted = normalizeWeekdays(classWeekdays);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
   return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
@@ -81,11 +82,11 @@ export function ChangeCycleDialog({
   selectedClassSessionId,
 }: ChangeCycleDialogProps) {
   const { toast } = useToast();
-  const sortedClassWeekdays = [...classWeekdays].sort((a, b) => a - b);
+  const sortedClassWeekdays = normalizeWeekdays(classWeekdays);
 
   const getInitialCycleKey = () => {
     if (!currentWeekdays || currentWeekdays.length === 0) return "all";
-    const sorted = [...currentWeekdays].sort((a, b) => a - b);
+    const sorted = normalizeWeekdays(currentWeekdays);
     if (sorted.length === sortedClassWeekdays.length && sorted.every((v, i) => v === sortedClassWeekdays[i])) return "all";
     if (sorted.length === 1) return String(sorted[0]);
     return "all";
@@ -125,8 +126,7 @@ export function ChangeCycleDialog({
     const wd = parseInt(cycleKey);
     return isNaN(wd) ? null : [wd];
   };
-  const targetWeekdays = getEffectiveWeekdays() ?? sortedClassWeekdays;
-  const targetDbWeekdays = targetWeekdays.map((day) => day === 0 ? 7 : day);
+  const targetWeekdays = normalizeWeekdays(getEffectiveWeekdays() ?? sortedClassWeekdays);
   const keptSessionIds = new Set(
     mode === "unattended_only"
       ? attendedInRange.map((session) => session.classSessionId)
@@ -138,8 +138,10 @@ export function ChangeCycleDialog({
     ? classScheduleSessions.filter((session) => {
         const sessionDate = getSessionDate(session);
         const inRange = !!sessionDate && sessionDate >= rangeStartDate && sessionDate <= rangeEndDate;
+        const sessionWeekday = normalizeWeekday(getSessionWeekday(session));
         return inRange
-          && targetDbWeekdays.includes(getSessionWeekday(session) ?? -1)
+          && sessionWeekday !== null
+          && targetWeekdays.includes(sessionWeekday)
           && !keptSessionIds.has(session.id);
       }).length
     : 0;

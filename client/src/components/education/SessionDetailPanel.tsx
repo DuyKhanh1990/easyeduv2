@@ -7,6 +7,7 @@ import { AddStudentToSessionDialog } from "./AddStudentToSessionDialog";
 import { SessionStudentTable } from "./SessionStudentTable";
 import { BulkChangeCycleDialog } from "./BulkChangeCycleDialog";
 import { ReserveStudentSessionsDialog, type ReserveStudentSessionsTarget } from "./ReserveStudentSessionsDialog";
+import { normalizeWeekday, normalizeWeekdays } from "@shared/weekday-conventions";
 import type { ClassPermissions } from "@/pages/education/ClassDetail";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -1256,27 +1257,29 @@ export function SessionDetailPanel({
   // forward-walk algorithm as UpdateCycleDialog — walk forward until a weekday repeats,
   // then walk backward if needed (e.g. last few sessions).
   const effectiveClassWeekdays: number[] = (() => {
-    if (!classSessions || !selectedClassSessionId) return classData?.weekdays ?? [];
+    if (!classSessions || !selectedClassSessionId) return normalizeWeekdays(classData?.weekdays);
     const allSorted = [...classSessions]
       .filter((s) => s.status !== "cancelled")
       .sort((a, b) => (a.sessionIndex ?? 0) - (b.sessionIndex ?? 0));
     const startPos = allSorted.findIndex((s) => s.id === selectedClassSessionId);
-    if (startPos < 0) return classData?.weekdays ?? [];
+    if (startPos < 0) return normalizeWeekdays(classData?.weekdays);
     const seen: number[] = [];
     let forwardComplete = false;
     for (let i = startPos; i < allSorted.length; i++) {
-      const wd = allSorted[i].weekday as number;
+      const wd = normalizeWeekday(allSorted[i].weekday);
+      if (wd === null) continue;
       if (seen.includes(wd)) { forwardComplete = true; break; }
       seen.push(wd);
     }
     if (!forwardComplete) {
       for (let i = startPos - 1; i >= 0; i--) {
-        const wd = allSorted[i].weekday as number;
+        const wd = normalizeWeekday(allSorted[i].weekday);
+        if (wd === null) continue;
         if (seen.includes(wd)) break;
         seen.push(wd);
       }
     }
-    return [...new Set(seen)].sort((a, b) => a - b);
+    return normalizeWeekdays(seen);
   })();
 
   const currentSessionIndex = classSessions?.find((cs) => cs.id === selectedClassSessionId)?.sessionIndex;

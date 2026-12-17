@@ -21,30 +21,31 @@ import {
 import { RefreshCw } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatWeekdayLabel } from "@shared/weekday-labels";
+import { normalizeWeekdays } from "@shared/weekday-conventions";
 
 function formatCycle(weekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!weekdays || weekdays.length === 0) return "Tất cả";
-  const sorted = [...weekdays].sort((a, b) => a - b);
-  const classSorted = [...classWeekdays].sort((a, b) => a - b);
+  const sorted = normalizeWeekdays(weekdays);
+  const classSorted = normalizeWeekdays(classWeekdays);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "Tất cả";
   return sorted.map((w) => formatWeekdayLabel(w) || w.toString()).join(", ");
 }
 
 function cycleKey(weekdays: number[] | null | undefined, classWeekdays: number[]): string {
   if (!weekdays || weekdays.length === 0) return "all";
-  const sorted = [...weekdays].sort((a, b) => a - b);
-  const classSorted = [...classWeekdays].sort((a, b) => a - b);
+  const sorted = normalizeWeekdays(weekdays);
+  const classSorted = normalizeWeekdays(classWeekdays);
   if (sorted.length === classSorted.length && sorted.every((v, i) => v === classSorted[i])) return "all";
   return sorted.join(",");
 }
 
 function keyToWeekdays(key: string, classWeekdays: number[]): number[] | null {
   if (key === "all") return null;
-  return key.split(",").map(Number).sort((a, b) => a - b);
+  return normalizeWeekdays(key.split(",").map(Number));
 }
 
 function buildOptions(classWeekdays: number[]): Array<{ value: string; label: string }> {
-  const sorted = [...classWeekdays].sort((a, b) => a - b);
+  const sorted = normalizeWeekdays(classWeekdays);
   const opts: Array<{ value: string; label: string }> = [
     { value: "all", label: `Tất cả (${sorted.map((w) => formatWeekdayLabel(w)).join(", ")})` },
   ];
