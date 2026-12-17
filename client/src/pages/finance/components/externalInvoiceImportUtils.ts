@@ -20,6 +20,19 @@ export type ExternalInvoiceLookup = {
   existingInvoices: ExternalInvoiceExistingCode[];
 };
 
+export type QuickAdjustmentDraft = {
+  id: string;
+  sourceLabels: string[];
+  code: string;
+  name: string;
+  valueAmount: string;
+  valueType: "percent" | "vnd" | "";
+  quantity: string;
+  fromDate: string;
+  toDate: string;
+  needsReview: boolean;
+};
+
 export type ExternalInvoiceMissingReference = {
   field:
     | "Mã người dùng"
@@ -110,6 +123,75 @@ export function parseImportMoney(value: unknown): number | null {
   if (!cleaned || cleaned === "-") return null;
   const parsed = Number.parseInt(cleaned, 10);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function parseQuickAdjustment(value: string) {
+  const suffixMatch = value.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  const suffixAmount = suffixMatch ? parseImportMoney(suffixMatch[2]) : null;
+  const name = suffixAmount !== null && suffixMatch?.[1].trim()
+    ? suffixMatch[1].trim()
+    : value.trim();
+  const percentMatch = name.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  if (percentMatch) {
+    return {
+      name,
+      valueAmount: percentMatch[1].replace(",", "."),
+      valueType: "percent" as const,
+    };
+  }
+  if (suffixAmount !== null) {
+    return { name, valueAmount: String(suffixAmount), valueType: "vnd" as const };
+  }
+  return { name, valueAmount: "", valueType: "" as const };
+}
+
+export function buildQuickAdjustmentDrafts(
+  values: string[],
+  type: "promotion" | "surcharge",
+  existingCodes: string[],
+): QuickAdjustmentDraft[] {
+  const grouped = new Map<string, QuickAdjustmentDraft>();
+  const usedCodes = new Set(existingCodes.map(code => code.trim().toUpperCase()).filter(Boolean));
+  const prefix = type === "promotion" ? "IMP-KM" : "IMP-PT";
+
+  for (const sourceLabel of values) {
+    const parsed = parseQuickAdjustment(sourceLabel);
+    const key = normalizeImportText(parsed.name) || parsed.name.trim().toLocaleLowerCase();
+    if (!key) continue;
+    const existing = grouped.get(key);
+    if (existing) {
+      if (!existing.sourceLabels.includes(sourceLabel)) existing.sourceLabels.push(sourceLabel);
+      if (existing.valueAmount !== parsed.valueAmount || existing.valueType !== parsed.valueType) {
+        existing.valueAmount = "";
+        existing.valueType = "";
+        existing.needsReview = true;
+      }
+      continue;
+    }
+
+    const stem = normalizeImportText(parsed.name).toUpperCase().slice(0, 24) || "MUC";
+    let code = `${prefix}-${stem}`;
+    let suffix = 2;
+    while (usedCodes.has(code.toUpperCase())) {
+      const tail = `-${suffix++}`;
+      code = `${prefix}-${stem.slice(0, 50 - prefix.length - tail.length)}${tail}`;
+    }
+    usedCodes.add(code.toUpperCase());
+    grouped.set(key, {
+      id: `${type}-${grouped.size + 1}`,
+      sourceLabels: [sourceLabel],
+      code,
+      name: parsed.name,
+      valueAmount: parsed.valueAmount,
+      valueType: parsed.valueType,
+      quantity: "",
+      fromDate: "",
+      toDate: "",
+      needsReview: false,
+    });
+  }
+
+  return [...grouped.values()];
 }
 
 export function parseImportDate(value: unknown): string | null {

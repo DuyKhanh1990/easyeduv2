@@ -20,6 +20,7 @@ import {
   mapInvoiceType,
   mapPaymentMethod,
   normalizeImportText,
+  buildQuickAdjustmentDrafts,
   aggregateMissingInvoiceReferences,
   calculateImportedInvoiceAllocation,
   parseImportDate,
@@ -29,6 +30,7 @@ import {
   type ExternalInvoiceMissingReference,
   type ExternalInvoiceLookup,
   type ExternalInvoiceRecord,
+  type QuickAdjustmentDraft,
 } from "./externalInvoiceImportUtils";
 
 type ImportedInvoiceRow = {
@@ -89,6 +91,10 @@ export function ExternalInvoiceImportTab({
   const [availableCategoryNames, setAvailableCategoryNames] = useState<string[]>([]);
   const [categoryVatRate, setCategoryVatRate] = useState(String(NO_VAT_RATE));
   const [creatingCategories, setCreatingCategories] = useState(false);
+  const [adjustmentTypeToCreate, setAdjustmentTypeToCreate] = useState<"promotion" | "surcharge" | null>(null);
+  const [adjustmentDrafts, setAdjustmentDrafts] = useState<QuickAdjustmentDraft[]>([]);
+  const [selectedAdjustmentDraftIds, setSelectedAdjustmentDraftIds] = useState<string[]>([]);
+  const [creatingAdjustments, setCreatingAdjustments] = useState(false);
 
   const errorCount = useMemo(() => rows.filter(row => row.errors.length > 0).length, [rows]);
   const warningCount = useMemo(() => rows.filter(row => row.warnings.length > 0).length, [rows]);
@@ -102,6 +108,7 @@ export function ExternalInvoiceImportTab({
     0,
   );
   const uniqueSelectedCategoryCount = new Set(selectedCategoryNames.map(normalizeImportText).filter(Boolean)).size;
+  const selectedAdjustmentDrafts = adjustmentDrafts.filter(draft => selectedAdjustmentDraftIds.includes(draft.id));
   const handleDownloadMissingReferences = () => {
     const reportRows: string[][] = [
       ["Cột trong file", "Giá trị cần bổ sung (nguyên văn trong file)"],
@@ -447,6 +454,93 @@ export function ExternalInvoiceImportTab({
     }
   };
 
+  const openAdjustmentCreator = (field: string, values: string[]) => {
+    const type = field === "Giảm trừ / Khuyến mãi" ? "promotion" : "surcharge";
+    const existingCodes = [...promotionOptions, ...surchargeOptions]
+      .map(option => String(option?.code ?? ""));
+    const drafts = buildQuickAdjustmentDrafts(values, type, existingCodes);
+    setAdjustmentTypeToCreate(type);
+    setAdjustmentDrafts(drafts);
+    setSelectedAdjustmentDraftIds(drafts.map(draft => draft.id));
+  };
+
+  const updateAdjustmentDraft = (id: string, patch: Partial<QuickAdjustmentDraft>) => {
+    setAdjustmentDrafts(current => current.map(draft =>
+      draft.id === id ? { ...draft, ...patch } : draft,
+    ));
+  };
+
+  const handleCreateMissingAdjustments = async () => {
+    if (!adjustmentTypeToCreate || selectedAdjustmentDrafts.length === 0) return;
+    const draftsToCreate = selectedAdjustmentDrafts;
+    const invalid = draftsToCreate.find(draft =>
+      !draft.name.trim()
+      || !draft.code.trim()
+      || (draft.valueAmount.trim() && (
+        !draft.valueType
+        || !Number.isFinite(Number(draft.valueAmount))
+        || Number(draft.valueAmount) < 0
+      ))
+      || (draft.quantity.trim() && (!Number.isInteger(Number(draft.quantity)) || Number(draft.quantity) < 0)),
+    );
+    if (invalid) {
+      toast({
+        title: "Kiểm tra thông tin chưa hợp lệ",
+        description: `Vui lòng kiểm tra mã, tên, số tiền/kiểu tính hoặc số lượng của "${invalid.name}".`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setCreatingAdjustments(true);
+    const outcomes: Array<{ name: string; ok: boolean; error?: string }> = [];
+    try {
+      for (let offset = 0; offset < draftsToCreate.length; offset += 10) {
+        const batch = draftsToCreate.slice(offset, offset + 10);
+        const batchOutcomes = await Promise.all(batch.map(async draft => {
+          try {
+            const response = await apiRequest("POST", "/api/finance/promotions", {
+              code: draft.code.trim(),
+              name: draft.name.trim(),
+              type: adjustmentTypeToCreate,
+              valueAmount: draft.valueAmount.trim() || null,
+              valueType: draft.valueType || null,
+              quantity: draft.quantity.trim() ? Number(draft.quantity) : null,
+              fromDate: draft.fromDate || null,
+              toDate: draft.toDate || null,
+            });
+            if (!response.ok) {
+              const body = await response.json().catch(() => ({}));
+              throw new Error(body.message ?? response.statusText);
+            }
+            return { name: draft.name, ok: true };
+          } catch (error: any) {
+            return { name: draft.name, ok: false, error: error?.message ?? "Không tạo được cấu hình." };
+          }
+        }));
+        outcomes.push(...batchOutcomes);
+      }
+
+      const createdCount = outcomes.filter(outcome => outcome.ok).length;
+      const failed = outcomes.filter(outcome => !outcome.ok);
+      if (createdCount > 0) {
+        await queryClient.invalidateQueries({ queryKey: ["/api/finance/promotions"] });
+      }
+      setAdjustmentTypeToCreate(null);
+      setAdjustmentDrafts([]);
+      setSelectedAdjustmentDraftIds([]);
+      toast({
+        title: failed.length === 0 ? "Đã tạo cấu hình" : "Đã tạo một phần cấu hình",
+        description: failed.length === 0
+          ? `Đã tạo ${createdCount} mục. File đang mở sẽ được đối chiếu lại.`
+          : `Đã tạo ${createdCount}/${outcomes.length}. Lỗi đầu tiên: ${failed[0]?.error}`,
+        variant: createdCount > 0 ? "default" : "destructive",
+      });
+    } finally {
+      setCreatingAdjustments(false);
+    }
+  };
+
   const handleFile = async (file: File | null) => {
     if (!file) return;
     setFileName(file.name);
@@ -637,6 +731,20 @@ export function ExternalInvoiceImportTab({
                                     <Plus className="h-4 w-4" />
                                   </Button>
                                 )}
+                                {(group.field === "Giảm trừ / Khuyến mãi" || group.field === "Phụ thu") && (
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-6 w-6 shrink-0 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800"
+                                    aria-label={`Thêm nhanh ${group.field.toLowerCase()}`}
+                                    title={`Thêm nhanh ${group.field.toLowerCase()}`}
+                                    data-testid={`quick-add-${group.field === "Phụ thu" ? "surcharge" : "promotion"}-items`}
+                                    onClick={() => openAdjustmentCreator(group.field, group.values)}
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                  </Button>
+                                )}
                               </div>
                             </th>
                           ))}
@@ -818,6 +926,189 @@ export function ExternalInvoiceImportTab({
               {creatingCategories
                 ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang tạo...</>
                 : `Tạo ${uniqueSelectedCategoryCount} danh mục`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={adjustmentTypeToCreate !== null}
+        onOpenChange={open => {
+          if (!open && !creatingAdjustments) {
+            setAdjustmentTypeToCreate(null);
+            setAdjustmentDrafts([]);
+            setSelectedAdjustmentDraftIds([]);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              Thêm nhanh {adjustmentTypeToCreate === "promotion" ? "khuyến mãi" : "phụ thu"}
+            </DialogTitle>
+            <DialogDescription>
+              Mã được tự tạo; tên lấy từ file. Ví dụ, “KM 10% (100000)” lấy mức 10%, còn “Phụ thu B (200000)” lấy 200000 đ. Mục chưa rõ mức sẽ để trống để bạn chỉnh trước khi tạo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">
+                Danh sách ({selectedAdjustmentDraftIds.length}/{adjustmentDrafts.length} đã chọn)
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={creatingAdjustments || adjustmentDrafts.length === 0}
+                onClick={() => setSelectedAdjustmentDraftIds(
+                  selectedAdjustmentDraftIds.length === adjustmentDrafts.length
+                    ? []
+                    : adjustmentDrafts.map(draft => draft.id),
+                )}
+              >
+                {selectedAdjustmentDraftIds.length === adjustmentDrafts.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+              </Button>
+            </div>
+            <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+              {adjustmentDrafts.map(draft => {
+                const selected = selectedAdjustmentDraftIds.includes(draft.id);
+                return (
+                  <section key={draft.id} className="rounded-md border p-3">
+                    <div className="mb-2 flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={selected}
+                        disabled={creatingAdjustments}
+                        aria-label={`Chọn ${draft.name}`}
+                        onChange={() => setSelectedAdjustmentDraftIds(current =>
+                          current.includes(draft.id)
+                            ? current.filter(id => id !== draft.id)
+                            : [...current, draft.id],
+                        )}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs text-muted-foreground">Trong file: {draft.sourceLabels.join(" · ")}</p>
+                        <div className="mt-2 grid gap-2 md:grid-cols-2">
+                          <label className="space-y-1 text-xs font-medium">
+                            Mã
+                            <input
+                              className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                              value={draft.code}
+                              disabled={creatingAdjustments}
+                              onChange={event => updateAdjustmentDraft(draft.id, { code: event.target.value })}
+                              aria-label={`Mã ${draft.name}`}
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs font-medium">
+                            Tên
+                            <input
+                              className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                              value={draft.name}
+                              disabled={creatingAdjustments}
+                              onChange={event => updateAdjustmentDraft(draft.id, { name: event.target.value })}
+                              aria-label={`Tên ${draft.name}`}
+                            />
+                          </label>
+                        </div>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_150px]">
+                          <label className="space-y-1 text-xs font-medium">
+                            Mức áp dụng
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                              value={draft.valueAmount}
+                              placeholder="Để trống nếu chưa rõ"
+                              disabled={creatingAdjustments}
+                              onChange={event => updateAdjustmentDraft(draft.id, { valueAmount: event.target.value })}
+                              aria-label={`Mức áp dụng ${draft.name}`}
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs font-medium">
+                            Kiểu mức
+                            <select
+                              className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                              value={draft.valueType}
+                              disabled={creatingAdjustments}
+                              onChange={event => updateAdjustmentDraft(draft.id, {
+                                valueType: event.target.value as QuickAdjustmentDraft["valueType"],
+                              })}
+                              aria-label={`Kiểu mức ${draft.name}`}
+                            >
+                              <option value="">Chưa xác định</option>
+                              <option value="percent">Phần trăm (%)</option>
+                              <option value="vnd">Số tiền (đ)</option>
+                            </select>
+                          </label>
+                        </div>
+                        {draft.needsReview && (
+                          <p className="mt-2 text-xs text-amber-700">
+                            File có nhiều mức khác nhau cho cùng tên; mức áp dụng đã để trống để bạn xác nhận.
+                          </p>
+                        )}
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-xs text-muted-foreground">Thông tin tùy chọn</summary>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                            <label className="space-y-1 text-xs font-medium">
+                              Số lượng
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                                value={draft.quantity}
+                                disabled={creatingAdjustments}
+                                onChange={event => updateAdjustmentDraft(draft.id, { quantity: event.target.value })}
+                              />
+                            </label>
+                            <label className="space-y-1 text-xs font-medium">
+                              Từ ngày
+                              <input
+                                type="date"
+                                className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                                value={draft.fromDate}
+                                disabled={creatingAdjustments}
+                                onChange={event => updateAdjustmentDraft(draft.id, { fromDate: event.target.value })}
+                              />
+                            </label>
+                            <label className="space-y-1 text-xs font-medium">
+                              Đến ngày
+                              <input
+                                type="date"
+                                className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal"
+                                value={draft.toDate}
+                                disabled={creatingAdjustments}
+                                onChange={event => updateAdjustmentDraft(draft.id, { toDate: event.target.value })}
+                              />
+                            </label>
+                          </div>
+                        </details>
+                      </div>
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={creatingAdjustments}
+              onClick={() => setAdjustmentTypeToCreate(null)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              disabled={creatingAdjustments || selectedAdjustmentDrafts.length === 0}
+              onClick={() => void handleCreateMissingAdjustments()}
+              data-testid="quick-add-create-adjustments"
+            >
+              {creatingAdjustments
+                ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang tạo...</>
+                : `Tạo ${selectedAdjustmentDrafts.length} mục`}
             </Button>
           </DialogFooter>
         </DialogContent>
