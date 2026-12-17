@@ -27,6 +27,7 @@ import {
   Search,
   Settings2,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { useLocations } from "@/hooks/use-locations";
@@ -38,6 +39,7 @@ import {
 } from "@/components/finance/FundTransactionFilterDrawer";
 import { FundTransactionAuditTab } from "./components/FundTransactionAuditTab";
 import { FundTransactionViewDialog } from "./components/FundTransactionViewDialog";
+import { FundTransactionImportDialog } from "./components/FundTransactionImportDialog";
 import { getInvoiceBusinessDateKey } from "@/types/invoice-types";
 
 type FundStatus = "Đã xác nhận" | "Chờ xác nhận";
@@ -135,6 +137,7 @@ export default function FundTransactions() {
   const selectAllRef = useRef<HTMLInputElement>(null);
   const [createKind, setCreateKind] = useState<FundEntryKind | null>(null);
   const [createTransferOpen, setCreateTransferOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [isExporting, setIsExporting] = useState(false);
@@ -562,6 +565,16 @@ export default function FundTransactions() {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
+                )}
+                {pageTab === "transactions" && (
+                  <button
+                    type="button"
+                    onClick={() => setImportDialogOpen(true)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded border border-[#d7d9dd] bg-white px-3 text-xs font-semibold text-[#414958] transition-colors hover:bg-[#f5f5f4]"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Import
+                  </button>
                 )}
               </div>
             </div>
@@ -1047,6 +1060,10 @@ export default function FundTransactions() {
           </section>
         </div>
       )}
+      <FundTransactionImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+      />
     </DashboardLayout>
   );
 }
