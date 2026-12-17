@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Download, FileSpreadsheet, Loader2, Plus, Upload } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Download, FileSpreadsheet, Loader2, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -58,9 +58,28 @@ type ImportedInvoiceRow = {
   payload: any;
   errors: string[];
   warnings: string[];
+  cellErrors: Partial<Record<ImportColumnKey, string[]>>;
+  cellWarnings: Partial<Record<ImportColumnKey, string[]>>;
   missingReferences: ExternalInvoiceMissingReference[];
   savedCode?: string;
 };
+
+type ImportColumnKey =
+  | "sourceCode"
+  | "person"
+  | "type"
+  | "location"
+  | "category"
+  | "amount"
+  | "promotion"
+  | "surcharge"
+  | "invoiceDate"
+  | "paidAt"
+  | "dueDate"
+  | "paymentMethod"
+  | "class"
+  | "description"
+  | "status";
 
 type Props = {
   locations: any[];
@@ -118,6 +137,17 @@ export function ExternalInvoiceImportTab({
   );
   const uniqueSelectedCategoryCount = new Set(selectedCategoryNames.map(normalizeImportText).filter(Boolean)).size;
   const selectedAdjustmentDrafts = adjustmentDrafts.filter(draft => selectedAdjustmentDraftIds.includes(draft.id));
+  const cellTone = (row: ImportedInvoiceRow, column: ImportColumnKey) => {
+    if (row.cellErrors[column]) {
+      return "rounded-sm bg-red-50 text-red-700 ring-1 ring-inset ring-red-200";
+    }
+    if (row.cellWarnings[column]) {
+      return "rounded-sm bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200";
+    }
+    return "";
+  };
+  const cellTitle = (row: ImportedInvoiceRow, column: ImportColumnKey) =>
+    (row.cellErrors[column] ?? row.cellWarnings[column] ?? []).join("\n");
   const handleDownloadMissingReferences = () => {
     const reportRows: string[][] = [
       ["Cột trong file", "Giá trị cần bổ sung (nguyên văn trong file)"],
@@ -139,13 +169,27 @@ export function ExternalInvoiceImportTab({
   ): ImportedInvoiceRow => {
     const errors: string[] = [];
     const warnings: string[] = [];
+    const cellErrors: Partial<Record<ImportColumnKey, string[]>> = {};
+    const cellWarnings: Partial<Record<ImportColumnKey, string[]>> = {};
+    const addError = (column: ImportColumnKey, message: string) => {
+      errors.push(message);
+      (cellErrors[column] ??= []).push(message);
+    };
+    const addWarning = (column: ImportColumnKey, message: string) => {
+      warnings.push(message);
+      (cellWarnings[column] ??= []).push(message);
+    };
+    const addMismatchWarning = (column: ImportColumnKey, message: string) => {
+      warnings.push(message);
+      (cellErrors[column] ??= []).push(message);
+    };
     const missingReferences: ExternalInvoiceMissingReference[] = [];
     const sourceCode = String(readExternalCell(record, ["Số hóa đơn", "Mã hóa đơn", "invoiceCode", "code"]) ?? "").trim();
     const personCode = String(readExternalCell(record, ["Mã người dùng", "Mã học viên", "Mã nhân sự", "Mã khách hàng", "userCode", "studentCode", "staffCode"]) ?? "").trim();
     const name = String(readExternalCell(record, ["Tên", "Họ và tên", "Tên đối tượng", "subjectName", "studentName"]) ?? "").trim();
     const typeLabel = String(readExternalCell(record, ["Loại", "Loại phiếu", "type"]) ?? "").trim();
     const type = mapInvoiceType(typeLabel);
-    if (!type) errors.push(`Không nhận diện được loại phiếu "${typeLabel || "trống"}".`);
+    if (!type) addError("type", `Không nhận diện được loại phiếu "${typeLabel || "trống"}".`);
 
     const locationRaw = String(readExternalCell(record, ["Cơ sở", "Mã cơ sở", "location", "locationName", "locationCode"]) ?? "").trim();
     const locationMatches = locations.filter(location =>
@@ -154,19 +198,19 @@ export function ExternalInvoiceImportTab({
       ),
     );
     const location = locationMatches.length === 1 ? locationMatches[0] : null;
-    if (!locationRaw) errors.push("Thiếu Cơ sở.");
+    if (!locationRaw) addError("location", "Thiếu Cơ sở.");
     else if (locationMatches.length === 0) {
-      errors.push(`Không tìm thấy Cơ sở "${locationRaw}".`);
+      addError("location", `Không tìm thấy Cơ sở "${locationRaw}".`);
       missingReferences.push({ field: "Cơ sở", value: locationRaw });
     }
-    else if (locationMatches.length > 1) errors.push(`Cơ sở "${locationRaw}" khớp nhiều mục.`);
+    else if (locationMatches.length > 1) addError("location", `Cơ sở "${locationRaw}" khớp nhiều mục.`);
 
     const categoryRaw = String(readExternalCell(record, ["Danh mục", "category", "categoryName"]) ?? "").trim();
     const categoryResolution = resolveExternalInvoiceCategory(categoryRaw, type, categories);
     const { lookupName: categoryLookupName, category, matchCount: categoryMatchCount } = categoryResolution;
-    if (!categoryRaw) warnings.push("Danh mục trống trong file; hóa đơn sẽ được nhập mà không gán danh mục.");
+    if (!categoryRaw) addWarning("category", "Danh mục trống trong file; hóa đơn sẽ được nhập mà không gán danh mục.");
     else if (categoryMatchCount === 0) {
-      errors.push(categoryLookupName === categoryRaw
+      addError("category", categoryLookupName === categoryRaw
         ? `Không tìm thấy Danh mục "${categoryRaw}" cho loại phiếu này.`
         : `Danh mục "${categoryRaw}" được ánh xạ thành "${categoryLookupName}" nhưng không tìm thấy danh mục đích cho loại phiếu này.`);
       missingReferences.push({
@@ -177,7 +221,7 @@ export function ExternalInvoiceImportTab({
             : "Danh mục chưa rõ loại",
         value: categoryLookupName,
       });
-    } else if (categoryMatchCount > 1) errors.push(`Danh mục "${categoryLookupName}" khớp nhiều mục.`);
+    } else if (categoryMatchCount > 1) addError("category", `Danh mục "${categoryLookupName}" khớp nhiều mục.`);
 
     const personMatches = personCode
       ? lookup.people.filter(person => normalizeImportText(person.code) === normalizeImportText(personCode))
@@ -186,10 +230,10 @@ export function ExternalInvoiceImportTab({
     let subjectName = name;
     if (personCode) {
       if (personMatches.length === 0) {
-        errors.push(`Không tìm thấy Mã người dùng "${personCode}" trong học viên/nhân sự.`);
+        addError("person", `Không tìm thấy Mã người dùng "${personCode}" trong học viên/nhân sự.`);
         missingReferences.push({ field: "Mã người dùng", value: personCode });
       }
-      else if (personMatches.length > 1) errors.push(`Mã người dùng "${personCode}" khớp nhiều hồ sơ.`);
+      else if (personMatches.length > 1) addError("person", `Mã người dùng "${personCode}" khớp nhiều hồ sơ.`);
       else {
         const person = personMatches[0];
         if (person.kind === "student") {
@@ -200,12 +244,12 @@ export function ExternalInvoiceImportTab({
         }
       }
     } else if (name) {
-      warnings.push("Không có Mã người dùng; chỉ lưu tên đối tượng, không liên kết hồ sơ.");
+      addWarning("person", "Không có Mã người dùng; chỉ lưu tên đối tượng, không liên kết hồ sơ.");
     }
-    if (!personCode && !name && type !== "Chi") errors.push("Thiếu Mã người dùng và Tên.");
+    if (!personCode && !name && type !== "Chi") addError("person", "Thiếu Mã người dùng và Tên.");
 
     const amount = parseImportMoney(readExternalCell(record, ["Số tiền", "Tổng tiền", "totalAmount", "amount"]));
-    if (amount === null || amount <= 0) errors.push("Số tiền trống, không hợp lệ hoặc bằng 0.");
+    if (amount === null || amount <= 0) addError("amount", "Số tiền trống, không hợp lệ hoặc bằng 0.");
 
     const promotionRaw = readExternalCell(record, ["Giảm trừ", "Khuyến mãi", "Khuyến mại", "promotion"]);
     const surchargeRaw = readExternalCell(record, ["Phụ phí", "Phụ thu", "surcharge"]);
@@ -219,8 +263,8 @@ export function ExternalInvoiceImportTab({
       surchargeOptions,
     );
     const { promotion, surcharge } = adjustments;
-    if (promotion.error) errors.push(`Giảm trừ: ${promotion.error}`);
-    if (surcharge.error) errors.push(`Phụ phí: ${surcharge.error}`);
+    if (promotion.error) addError("promotion", `Giảm trừ: ${promotion.error}`);
+    if (surcharge.error) addError("surcharge", `Phụ phí: ${surcharge.error}`);
     for (const value of promotion.unmatchedValues ?? []) {
       missingReferences.push({ field: "Giảm trừ / Khuyến mãi", value });
     }
@@ -228,10 +272,10 @@ export function ExternalInvoiceImportTab({
       missingReferences.push({ field: "Phụ thu", value });
     }
     if (adjustments.error && !promotion.error && !surcharge.error) {
-      errors.push(`Giảm trừ/Phụ phí: ${adjustments.error}`);
+      addError("amount", `Giảm trừ/Phụ phí: ${adjustments.error}`);
     }
-    if (promotion.warning) warnings.push(`Giảm trừ: ${promotion.warning}`);
-    if (surcharge.warning) warnings.push(`Phụ phí: ${surcharge.warning}`);
+    if (promotion.warning) addWarning("promotion", `Giảm trừ: ${promotion.warning}`);
+    if (surcharge.warning) addWarning("surcharge", `Phụ phí: ${surcharge.warning}`);
 
     const grandTotal = Math.max(0, amount ?? 0);
     const surchargeLineRows = surcharge.manualRows ?? [];
@@ -245,7 +289,7 @@ export function ExternalInvoiceImportTab({
     );
     const baseAmount = allocation.totalAmount;
     const mainItemBase = allocation.mainItemAmount;
-    if (allocation.error) errors.push(allocation.error);
+    if (allocation.error) addError("amount", allocation.error);
 
     const statusLabel = String(readExternalCell(record, ["Trạng thái", "status"]) ?? "").trim();
     let status = mapInvoiceStatus(statusLabel);
@@ -258,22 +302,22 @@ export function ExternalInvoiceImportTab({
     const dueDateRaw = readExternalCell(record, ["Ngày phải trả", "Hạn thanh toán", "dueDate"]);
     const dueDate = parseImportDate(dueDateRaw)?.slice(0, 10) ?? null;
     const dueDateLabel = dueDate ?? (String(dueDateRaw ?? "").trim() || "—");
-    if (!status && statusLabel) errors.push(`Không nhận diện được Trạng thái "${statusLabel}".`);
+    if (!status && statusLabel) addError("status", `Không nhận diện được Trạng thái "${statusLabel}".`);
     if (!status && !statusLabel && paidAt) {
       status = "paid";
-      warnings.push("Thiếu Trạng thái; tạm xác định đã thanh toán theo Paid date.");
+      addWarning("status", "Thiếu Trạng thái; tạm xác định đã thanh toán theo Paid date.");
     }
     if (!status && !statusLabel) {
       status = "unpaid";
-      warnings.push("Thiếu Trạng thái; mặc định Chưa thanh toán.");
+      addWarning("status", "Thiếu Trạng thái; mặc định Chưa thanh toán.");
     }
     if (status !== "unpaid" && !paidAt && !createdAt) {
-      warnings.push("Thiếu Paid date và Ngày tạo; hệ thống sẽ dùng thời điểm nhập làm ngày thanh toán.");
+      addWarning("paidAt", "Thiếu Paid date và Ngày tạo; hệ thống sẽ dùng thời điểm nhập làm ngày thanh toán.");
     } else if (status !== "unpaid" && !paidAt && createdAt) {
-      warnings.push("Thiếu Paid date; dùng Ngày tạo làm ngày thanh toán.");
+      addWarning("paidAt", "Thiếu Paid date; dùng Ngày tạo làm ngày thanh toán.");
     }
-    if (status === "unpaid" && paidAt) warnings.push("Có Paid date nhưng Trạng thái là Chưa thanh toán; ngày thanh toán sẽ không được dùng.");
-    if (!createdAt) warnings.push("Thiếu Ngày tạo; báo cáo sẽ ghi nhận theo ngày nhập.");
+    if (status === "unpaid" && paidAt) addWarning("paidAt", "Có Paid date nhưng Trạng thái là Chưa thanh toán; ngày thanh toán sẽ không được dùng.");
+    if (!createdAt) addWarning("invoiceDate", "Thiếu Ngày tạo; báo cáo sẽ ghi nhận theo ngày nhập.");
 
     const paymentRaw = readExternalCell(record, ["Hình thức thanh toán", "paymentMethod"]);
     const paymentMethod = mapPaymentMethod(paymentRaw);
@@ -288,7 +332,7 @@ export function ExternalInvoiceImportTab({
     const paymentMethodLabel = paymentMethodSource
       ? `${paymentMethodSource} → ${paymentMethod ? paymentMethodNames[paymentMethod] : "Không nhận diện"}`
       : "—";
-    if (!paymentMethod) warnings.push("Hình thức thanh toán trống/không nhận diện; sẽ để trống.");
+    if (!paymentMethod) addWarning("paymentMethod", "Hình thức thanh toán trống/không nhận diện; sẽ để trống.");
 
     const classRaw = String(readExternalCell(record, ["Lớp học", "Mã lớp", "className", "classCode", "classId"]) ?? "").trim();
     const classLabel = classRaw || "—";
@@ -298,11 +342,11 @@ export function ExternalInvoiceImportTab({
         ))
       : [];
     const classRow = classMatches.length === 1 ? classMatches[0] : null;
-    if (classRaw && classMatches.length === 0) warnings.push(`Không tìm thấy lớp "${classRaw}"; bỏ qua liên kết lớp.`);
+    if (classRaw && classMatches.length === 0) addMismatchWarning("class", `Không tìm thấy lớp "${classRaw}"; bỏ qua liên kết lớp.`);
     if (classRaw && classMatches.length === 0) missingReferences.push({ field: "Lớp học", value: classRaw });
-    if (classRaw && classMatches.length > 1) warnings.push(`Lớp "${classRaw}" khớp nhiều mục; bỏ qua liên kết lớp.`);
+    if (classRaw && classMatches.length > 1) addMismatchWarning("class", `Lớp "${classRaw}" khớp nhiều mục; bỏ qua liên kết lớp.`);
     if (normalizeImportText(category?.name) === "kho") {
-      warnings.push("Danh mục Kho sẽ được nhập như hóa đơn tài chính; file không có dữ liệu hàng hóa/kho để tạo phiếu xuất.");
+      addWarning("category", "Danh mục Kho sẽ được nhập như hóa đơn tài chính; file không có dữ liệu hàng hóa/kho để tạo phiếu xuất.");
     }
 
     const sourceCodeConflicts = lookup.existingInvoices.filter(existing =>
@@ -311,7 +355,7 @@ export function ExternalInvoiceImportTab({
       && existing.locationId === location?.id,
     );
     if (sourceCode && sourceCodeConflicts.length > 0) {
-      errors.push(`Mã hóa đơn "${sourceCode}" đã có tại cơ sở này.`);
+      addError("sourceCode", `Mã hóa đơn "${sourceCode}" đã có tại cơ sở này.`);
     }
 
     const description = String(readExternalCell(record, ["Mô tả", "description", "Ghi chú"]) ?? "").trim();
@@ -320,7 +364,7 @@ export function ExternalInvoiceImportTab({
       ["Người thao tác", ["Thu ngân", "Người thực hiện", "Được tạo bởi", "Cập nhật bởi", "Xác nhận bởi"]],
       ["Thông tin phụ", ["Địa chỉ", "Lịch học", "Ngày xác nhận", "Ngày bắt đầu", "Ngày kết thúc"]],
     ].some(([, aliases]) => Boolean(String(readExternalCell(record, aliases as string[]) ?? "").trim()));
-    if (hasUnsupportedValues) warnings.push("Một số cột phụ của file không có trường tương ứng và sẽ được bỏ qua.");
+    if (hasUnsupportedValues) addWarning("description", "Một số cột phụ của file không có trường tương ứng và sẽ được bỏ qua.");
 
     const totalPaid = status === "paid" || status === "confirmed" ? grandTotal : 0;
     const payload = {
@@ -402,6 +446,8 @@ export function ExternalInvoiceImportTab({
       payload,
       errors,
       warnings,
+      cellErrors,
+      cellWarnings,
       missingReferences,
     };
   };
@@ -644,7 +690,9 @@ export function ExternalInvoiceImportTab({
             target.savedCode = result.code ?? target.sourceCode ?? "Đã tạo";
             imported += 1;
           } else {
-            target.errors.push(`Lưu thất bại: ${result.error ?? "Lỗi không xác định"}`);
+            const message = `Lưu thất bại: ${result.error ?? "Lỗi không xác định"}`;
+            target.errors.push(message);
+            (target.cellErrors.sourceCode ??= []).push(message);
           }
         }
       }
@@ -858,6 +906,9 @@ export function ExternalInvoiceImportTab({
               Dòng có cảnh báo vẫn có thể nhập. Các lỗi về mã người dùng, cơ sở, danh mục hoặc số tiền phải được xử lý trước.
             </p>
           )}
+          <p className="text-[11px] text-muted-foreground">
+            Ô đỏ: dữ liệu không khớp hoặc có lỗi; ô vàng: có cảnh báo. Lớp học được nhập nếu tìm thấy lớp tương ứng; nếu không, hóa đơn vẫn nhập được nhưng không liên kết lớp.
+          </p>
           <div className="min-h-0 flex-1 overflow-auto rounded-md border">
             <table className="w-full min-w-[2200px] border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-muted">
@@ -879,46 +930,34 @@ export function ExternalInvoiceImportTab({
                   <th className="p-2 text-left">Lớp học</th>
                   <th className="p-2 text-left">Mô tả / Ghi chú</th>
                   <th className="p-2 text-left">Trạng thái</th>
-                  <th className="p-2 text-left">Kết quả đối chiếu</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map(row => (
                   <tr key={row.rowNumber} className="border-t align-top">
                     <td className="whitespace-nowrap p-2">{row.rowNumber}</td>
-                    <td className="whitespace-nowrap p-2">{row.savedCode ?? (row.sourceCode || "Tự cấp mã")}</td>
-                    <td className="max-w-[220px] break-words p-2">{row.personCode ? `${row.personCode} · ` : ""}{row.label}</td>
-                    <td className="p-2">{row.typeLabel}</td>
-                    <td className="p-2">{row.locationLabel}</td>
-                    <td className="p-2">{row.categoryLabel}</td>
-                    <td className="whitespace-nowrap p-2 text-right">{numberText(row.amount)}</td>
-                    <td className="min-w-[170px] p-2 text-right">
+                    <td className={`whitespace-nowrap p-2 ${cellTone(row, "sourceCode")}`} title={cellTitle(row, "sourceCode")}>{row.savedCode ?? (row.sourceCode || "Tự cấp mã")}</td>
+                    <td className={`max-w-[220px] break-words p-2 ${cellTone(row, "person")}`} title={cellTitle(row, "person")}>{row.personCode ? `${row.personCode} · ` : ""}{row.label}</td>
+                    <td className={`p-2 ${cellTone(row, "type")}`} title={cellTitle(row, "type")}>{row.typeLabel}</td>
+                    <td className={`p-2 ${cellTone(row, "location")}`} title={cellTitle(row, "location")}>{row.locationLabel}</td>
+                    <td className={`p-2 ${cellTone(row, "category")}`} title={cellTitle(row, "category")}>{row.categoryLabel}</td>
+                    <td className={`whitespace-nowrap p-2 text-right ${cellTone(row, "amount")}`} title={cellTitle(row, "amount")}>{numberText(row.amount)}</td>
+                    <td className={`min-w-[170px] p-2 text-right ${cellTone(row, "promotion")}`} title={cellTitle(row, "promotion")}>
                       <div className="break-words text-left">{row.promotionSourceLabel}</div>
                       <div className="mt-1 whitespace-nowrap text-muted-foreground">Nhận diện: {numberText(row.promotion)}</div>
                     </td>
-                    <td className="min-w-[170px] p-2 text-right">
+                    <td className={`min-w-[170px] p-2 text-right ${cellTone(row, "surcharge")}`} title={cellTitle(row, "surcharge")}>
                       <div className="break-words text-left">{row.surchargeSourceLabel}</div>
                       <div className="mt-1 whitespace-nowrap text-muted-foreground">Nhận diện: {numberText(row.surcharge)}</div>
                     </td>
                     <td className="whitespace-nowrap p-2 text-right">{numberText(row.grandTotal)}</td>
-                    <td className="whitespace-nowrap p-2">{row.invoiceDate}</td>
-                    <td className="whitespace-nowrap p-2">{row.paidAtLabel}</td>
-                    <td className="whitespace-nowrap p-2">{row.dueDateLabel}</td>
-                    <td className="max-w-[180px] whitespace-normal break-words p-2">{row.paymentMethodLabel}</td>
-                    <td className="max-w-[180px] whitespace-normal break-words p-2">{row.classLabel}</td>
-                    <td className="max-w-[240px] whitespace-normal break-words p-2" title={row.descriptionLabel}>{row.descriptionLabel}</td>
-                    <td className="p-2">{row.statusLabel}</td>
-                    <td className="min-w-[300px] p-2">
-                      {row.savedCode ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" />Đã nhập: {row.savedCode}</span>
-                      ) : (
-                        <div className="space-y-1">
-                          {row.errors.map((error, index) => <p key={`e-${index}`} className="text-red-600">{error}</p>)}
-                          {row.warnings.map((warning, index) => <p key={`w-${index}`} className="text-amber-700">{warning}</p>)}
-                          {row.errors.length === 0 && row.warnings.length === 0 && <span className="text-emerald-700">Khớp đầy đủ</span>}
-                        </div>
-                      )}
-                    </td>
+                    <td className={`whitespace-nowrap p-2 ${cellTone(row, "invoiceDate")}`} title={cellTitle(row, "invoiceDate")}>{row.invoiceDate}</td>
+                    <td className={`whitespace-nowrap p-2 ${cellTone(row, "paidAt")}`} title={cellTitle(row, "paidAt")}>{row.paidAtLabel}</td>
+                    <td className={`whitespace-nowrap p-2 ${cellTone(row, "dueDate")}`} title={cellTitle(row, "dueDate")}>{row.dueDateLabel}</td>
+                    <td className={`max-w-[180px] whitespace-normal break-words p-2 ${cellTone(row, "paymentMethod")}`} title={cellTitle(row, "paymentMethod")}>{row.paymentMethodLabel}</td>
+                    <td className={`max-w-[180px] whitespace-normal break-words p-2 ${cellTone(row, "class")}`} title={cellTitle(row, "class")}>{row.classLabel}</td>
+                    <td className={`max-w-[240px] whitespace-normal break-words p-2 ${cellTone(row, "description")}`} title={cellTitle(row, "description")}>{row.descriptionLabel}</td>
+                    <td className={`p-2 ${cellTone(row, "status")}`} title={cellTitle(row, "status")}>{row.statusLabel}</td>
                   </tr>
                 ))}
               </tbody>
