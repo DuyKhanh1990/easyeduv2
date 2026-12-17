@@ -1,10 +1,20 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { formatInvoiceVatRate, INVOICE_VAT_RATES, NO_VAT_RATE } from "@shared/invoice-vat";
 import {
   mapInvoiceStatus,
   mapInvoiceType,
@@ -72,6 +82,13 @@ export function ExternalInvoiceImportTab({
   const [rows, setRows] = useState<ImportedInvoiceRow[]>([]);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sourceRecords, setSourceRecords] = useState<ExternalInvoiceRecord[]>([]);
+  const [sourceLookup, setSourceLookup] = useState<ExternalInvoiceLookup | null>(null);
+  const [categoryTypeToCreate, setCategoryTypeToCreate] = useState<"income" | "expense" | null>(null);
+  const [selectedCategoryNames, setSelectedCategoryNames] = useState<string[]>([]);
+  const [availableCategoryNames, setAvailableCategoryNames] = useState<string[]>([]);
+  const [categoryVatRate, setCategoryVatRate] = useState(String(NO_VAT_RATE));
+  const [creatingCategories, setCreatingCategories] = useState(false);
 
   const errorCount = useMemo(() => rows.filter(row => row.errors.length > 0).length, [rows]);
   const warningCount = useMemo(() => rows.filter(row => row.warnings.length > 0).length, [rows]);
@@ -84,6 +101,7 @@ export function ExternalInvoiceImportTab({
     (count, group) => count + group.values.length,
     0,
   );
+  const uniqueSelectedCategoryCount = new Set(selectedCategoryNames.map(normalizeImportText).filter(Boolean)).size;
   const handleDownloadMissingReferences = () => {
     const reportRows: string[][] = [
       ["Cột trong file", "Giá trị cần bổ sung (nguyên văn trong file)"],
@@ -348,10 +366,93 @@ export function ExternalInvoiceImportTab({
     };
   };
 
+  const parseRecords = (records: ExternalInvoiceRecord[], lookup: ExternalInvoiceLookup) => {
+    const parsedRows = records.map((record, index) => parseRecord(record, index, lookup));
+    const seen = new Set<string>();
+    for (const row of parsedRows) {
+      if (!row.sourceCode || !row.payload.locationId || !row.payload.type) continue;
+      const key = `${row.payload.locationId}|${row.payload.type}|${normalizeImportText(row.sourceCode)}`;
+      if (seen.has(key)) row.errors.push(`Mã hóa đơn "${row.sourceCode}" bị trùng trong cùng cơ sở và loại phiếu.`);
+      seen.add(key);
+    }
+    return parsedRows;
+  };
+
+  useEffect(() => {
+    if (!sourceRecords.length || !sourceLookup) return;
+    setRows(parseRecords(sourceRecords, sourceLookup));
+    // Re-run the current workbook after its lookup data changes, such as after
+    // adding missing transaction categories.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceRecords, sourceLookup, locations, categories, classes, promotionOptions, surchargeOptions]);
+
+  const openCategoryCreator = (field: string, values: string[]) => {
+    setCategoryTypeToCreate(field === "Danh mục thu" ? "income" : "expense");
+    setSelectedCategoryNames(values);
+    setAvailableCategoryNames(values);
+    setCategoryVatRate(String(NO_VAT_RATE));
+  };
+
+  const handleCreateMissingCategories = async () => {
+    if (!categoryTypeToCreate || selectedCategoryNames.length === 0) return;
+    const uniqueNames = new Map<string, string>();
+    for (const name of selectedCategoryNames) {
+      const normalized = normalizeImportText(name);
+      if (normalized && !uniqueNames.has(normalized)) uniqueNames.set(normalized, name);
+    }
+    const namesToCreate = [...uniqueNames.values()];
+    if (namesToCreate.length === 0) return;
+
+    setCreatingCategories(true);
+    const outcomes: Array<{ name: string; ok: boolean; error?: string }> = [];
+    try {
+      for (let offset = 0; offset < namesToCreate.length; offset += 10) {
+        const batch = namesToCreate.slice(offset, offset + 10);
+        const batchOutcomes = await Promise.all(batch.map(async name => {
+          try {
+            const response = await apiRequest("POST", "/api/finance/transaction-categories", {
+              name,
+              type: categoryTypeToCreate,
+              vatRate: Number(categoryVatRate),
+            });
+            if (!response.ok) {
+              const body = await response.json().catch(() => ({}));
+              throw new Error(body.message ?? response.statusText);
+            }
+            return { name, ok: true };
+          } catch (error: any) {
+            return { name, ok: false, error: error?.message ?? "Không tạo được danh mục." };
+          }
+        }));
+        outcomes.push(...batchOutcomes);
+      }
+
+      const createdCount = outcomes.filter(outcome => outcome.ok).length;
+      const failed = outcomes.filter(outcome => !outcome.ok);
+      if (createdCount > 0) {
+        await queryClient.invalidateQueries({ queryKey: ["/api/finance/transaction-categories"] });
+      }
+      setCategoryTypeToCreate(null);
+      setSelectedCategoryNames([]);
+      setAvailableCategoryNames([]);
+      toast({
+        title: failed.length === 0 ? "Đã tạo danh mục" : "Đã tạo một phần danh mục",
+        description: failed.length === 0
+          ? `Đã tạo ${createdCount} danh mục. File đang mở sẽ được đối chiếu lại.`
+          : `Đã tạo ${createdCount}/${outcomes.length}. Lỗi đầu tiên: ${failed[0]?.error}`,
+        variant: createdCount > 0 ? "default" : "destructive",
+      });
+    } finally {
+      setCreatingCategories(false);
+    }
+  };
+
   const handleFile = async (file: File | null) => {
     if (!file) return;
     setFileName(file.name);
     setRows([]);
+    setSourceRecords([]);
+    setSourceLookup(null);
     setReading(true);
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -376,15 +477,9 @@ export function ExternalInvoiceImportTab({
         throw new Error(body.message ?? "Không đối chiếu được mã hồ sơ.");
       }
       const lookup = await response.json() as ExternalInvoiceLookup;
-      const parsedRows = records.map((record, index) => parseRecord(record, index, lookup));
-
-      const seen = new Set<string>();
-      for (const row of parsedRows) {
-        if (!row.sourceCode || !row.payload.locationId || !row.payload.type) continue;
-        const key = `${row.payload.locationId}|${row.payload.type}|${normalizeImportText(row.sourceCode)}`;
-        if (seen.has(key)) row.errors.push(`Mã hóa đơn "${row.sourceCode}" bị trùng trong cùng cơ sở và loại phiếu.`);
-        seen.add(key);
-      }
+      const parsedRows = parseRecords(records, lookup);
+      setSourceRecords(records);
+      setSourceLookup(lookup);
       setRows(parsedRows);
       toast({
         title: "Đã đọc file",
@@ -526,7 +621,23 @@ export function ExternalInvoiceImportTab({
                         <tr>
                           {missingReferenceSummary.map(group => (
                             <th key={group.field} className="w-[220px] border-r border-amber-200 px-2 py-1.5 align-top last:border-r-0">
-                              {group.field}{group.optional ? " (tùy chọn)" : ""}
+                              <div className="flex items-center justify-between gap-1">
+                                <span>{group.field}{group.optional ? " (tùy chọn)" : ""}</span>
+                                {(group.field === "Danh mục thu" || group.field === "Danh mục chi") && (
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    className="h-6 w-6 shrink-0 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800"
+                                    aria-label={`Thêm nhanh ${group.field.toLowerCase()}`}
+                                    title={`Thêm nhanh ${group.field.toLowerCase()}`}
+                                    data-testid={`quick-add-${group.field === "Danh mục thu" ? "income" : "expense"}-categories`}
+                                    onClick={() => openCategoryCreator(group.field, group.values)}
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </div>
                             </th>
                           ))}
                         </tr>
@@ -616,6 +727,101 @@ export function ExternalInvoiceImportTab({
           <p className="text-xs">File .xls, .xlsx và .csv được hỗ trợ.</p>
         </div>
       )}
+      <Dialog
+        open={categoryTypeToCreate !== null}
+        onOpenChange={open => {
+          if (!open && !creatingCategories) {
+            setCategoryTypeToCreate(null);
+            setSelectedCategoryNames([]);
+            setAvailableCategoryNames([]);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Thêm nhanh {categoryTypeToCreate === "income" ? "danh mục thu" : "danh mục chi"}
+            </DialogTitle>
+            <DialogDescription>
+              Chọn các tên còn thiếu cần tạo. Các mục được tạo dùng chung một mức VAT.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">
+                Danh sách ({selectedCategoryNames.length}/{availableCategoryNames.length} đã chọn)
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={creatingCategories || availableCategoryNames.length === 0}
+                onClick={() => setSelectedCategoryNames(
+                  selectedCategoryNames.length === availableCategoryNames.length
+                    ? []
+                    : [...availableCategoryNames],
+                )}
+              >
+                {selectedCategoryNames.length === availableCategoryNames.length ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+              </Button>
+            </div>
+            <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-2">
+              {availableCategoryNames.map((name, index) => (
+                <label key={`${index}-${name}`} className="flex cursor-pointer items-start gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={selectedCategoryNames.includes(name)}
+                    disabled={creatingCategories}
+                    onChange={() => setSelectedCategoryNames(current =>
+                      current.includes(name) ? current.filter(item => item !== name) : [...current, name],
+                    )}
+                  />
+                  <span className="break-words">{name}</span>
+                </label>
+              ))}
+            </div>
+            {uniqueSelectedCategoryCount < selectedCategoryNames.length && (
+              <p className="text-xs text-muted-foreground">
+                Các tên chỉ khác dấu hoặc chữ hoa/thường được hệ thống nhận diện tương đương và chỉ tạo một danh mục.
+              </p>
+            )}
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Mức VAT áp dụng cho các danh mục đã chọn</label>
+              <Select value={categoryVatRate} onValueChange={setCategoryVatRate} disabled={creatingCategories}>
+                <SelectTrigger data-testid="quick-add-category-vat">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {INVOICE_VAT_RATES.map(rate => (
+                    <SelectItem key={rate} value={String(rate)}>{formatInvoiceVatRate(rate)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={creatingCategories}
+              onClick={() => setCategoryTypeToCreate(null)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="button"
+              disabled={creatingCategories || uniqueSelectedCategoryCount === 0}
+              onClick={() => void handleCreateMissingCategories()}
+              data-testid="quick-add-create-categories"
+            >
+              {creatingCategories
+                ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang tạo...</>
+                : `Tạo ${uniqueSelectedCategoryCount} danh mục`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
