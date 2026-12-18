@@ -57,6 +57,7 @@ type ImportedInvoiceRow = {
   descriptionLabel: string;
   statusLabel: string;
   payload: any;
+  unlinkedPerson: boolean;
   errors: string[];
   warnings: string[];
   cellErrors: Partial<Record<ImportColumnKey, string[]>>;
@@ -98,6 +99,9 @@ const numberText = (value: number | null) =>
 const formatPerson = (kind: "student" | "staff", code: string, name: string) =>
   kind === "staff" ? `[${code}] ${name}` : name;
 
+const formatUnlinkedPerson = (code: string, name: string) =>
+  [code, name].filter(Boolean).join(" · ");
+
 export function ExternalInvoiceImportTab({
   locations,
   categories,
@@ -113,6 +117,7 @@ export function ExternalInvoiceImportTab({
   const [missingReferencesExpanded, setMissingReferencesExpanded] = useState(false);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [unlinkedImportConfirmationOpen, setUnlinkedImportConfirmationOpen] = useState(false);
   const [sourceRecords, setSourceRecords] = useState<ExternalInvoiceRecord[]>([]);
   const [sourceLookup, setSourceLookup] = useState<ExternalInvoiceLookup | null>(null);
   const [categoryTypeToCreate, setCategoryTypeToCreate] = useState<"income" | "expense" | null>(null);
@@ -127,7 +132,20 @@ export function ExternalInvoiceImportTab({
 
   const errorCount = useMemo(() => rows.filter(row => row.errors.length > 0).length, [rows]);
   const warningCount = useMemo(() => rows.filter(row => row.warnings.length > 0).length, [rows]);
-  const readyCount = useMemo(() => rows.filter(row => row.errors.length === 0 && !row.savedCode).length, [rows]);
+  const readyRows = useMemo(() => rows.filter(row => row.errors.length === 0 && !row.savedCode), [rows]);
+  const readyCount = readyRows.length;
+  const unlinkedCount = useMemo(
+    () => rows.filter(row => row.unlinkedPerson && !row.savedCode).length,
+    [rows],
+  );
+  const unlinkedReadyRows = useMemo(
+    () => readyRows.filter(row => row.unlinkedPerson),
+    [readyRows],
+  );
+  const unlinkedReadyTotal = useMemo(
+    () => unlinkedReadyRows.reduce((total, row) => total + row.grandTotal, 0),
+    [unlinkedReadyRows],
+  );
   const missingReferenceSummary = useMemo(
     () => aggregateMissingInvoiceReferences(rows.map(row => ({ references: row.missingReferences }))),
     [rows],
@@ -229,14 +247,22 @@ export function ExternalInvoiceImportTab({
       : [];
     let studentId = "";
     let subjectName = name;
+    let displayPersonName = name;
+    let unlinkedPerson = false;
     if (personCode) {
       if (personMatches.length === 0) {
-        addError("person", `Không tìm thấy Mã người dùng "${personCode}" trong học viên/nhân sự.`);
+        unlinkedPerson = true;
+        subjectName = formatUnlinkedPerson(personCode, name);
+        addWarning(
+          "person",
+          `Không đối chiếu được Mã người dùng "${personCode}" trong phạm vi dữ liệu bạn có quyền truy cập; mã và tên sẽ được lưu dạng text, không liên kết hồ sơ.`,
+        );
         missingReferences.push({ field: "Mã người dùng", value: personCode });
       }
       else if (personMatches.length > 1) addError("person", `Mã người dùng "${personCode}" khớp nhiều hồ sơ.`);
       else {
         const person = personMatches[0];
+        displayPersonName = name || person.name;
         if (person.kind === "student") {
           studentId = person.id;
           subjectName = "";
@@ -245,9 +271,13 @@ export function ExternalInvoiceImportTab({
         }
       }
     } else if (name) {
+      unlinkedPerson = true;
       addWarning("person", "Không có Mã người dùng; chỉ lưu tên đối tượng, không liên kết hồ sơ.");
     }
     if (!personCode && !name && type !== "Chi") addError("person", "Thiếu Mã người dùng và Tên.");
+    if (unlinkedPerson && subjectName.length > 255) {
+      addError("person", "Mã và tên đối tượng vượt quá giới hạn 255 ký tự của hóa đơn.");
+    }
 
     const amount = parseImportMoney(readExternalCell(record, ["Số tiền", "Tổng tiền", "totalAmount", "amount"]));
     if (amount === null || amount <= 0) addError("amount", "Số tiền trống, không hợp lệ hoặc bằng 0.");
@@ -427,7 +457,7 @@ export function ExternalInvoiceImportTab({
       rowNumber: index + 2,
       sourceCode,
       personCode,
-      label: subjectName || name || "—",
+      label: displayPersonName || "—",
       typeLabel: typeLabel || "—",
       locationLabel: locationRaw || "—",
       categoryLabel: category?.name || categoryLookupName || "—",
@@ -445,6 +475,7 @@ export function ExternalInvoiceImportTab({
       descriptionLabel: description || "—",
       statusLabel: statusLabel || status || "—",
       payload,
+      unlinkedPerson,
       errors,
       warnings,
       cellErrors,
@@ -623,6 +654,7 @@ export function ExternalInvoiceImportTab({
 
   const handleFile = async (file: File | null) => {
     if (!file) return;
+    setUnlinkedImportConfirmationOpen(false);
     setMissingReferencesExpanded(false);
     setFileName(file.name);
     setRows([]);
@@ -673,8 +705,8 @@ export function ExternalInvoiceImportTab({
     }
   };
 
-  const handleImport = async () => {
-    const ready = rows.filter(row => row.errors.length === 0 && !row.savedCode);
+  const performImport = async () => {
+    const ready = readyRows;
     if (ready.length === 0) return;
     setSaving(true);
     let imported = 0;
@@ -721,6 +753,19 @@ export function ExternalInvoiceImportTab({
     }
   };
 
+  const handleImport = () => {
+    if (unlinkedReadyRows.length > 0) {
+      setUnlinkedImportConfirmationOpen(true);
+      return;
+    }
+    void performImport();
+  };
+
+  const confirmImportWithUnlinkedRows = () => {
+    setUnlinkedImportConfirmationOpen(false);
+    void performImport();
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3" data-testid="external-invoice-import-tab">
       <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">
@@ -759,6 +804,11 @@ export function ExternalInvoiceImportTab({
             <Badge variant="secondary">{rows.length} dòng</Badge>
             <Badge variant={errorCount ? "destructive" : "secondary"}>{errorCount} lỗi cần sửa</Badge>
             <Badge variant="outline">{warningCount} dòng có cảnh báo</Badge>
+            {unlinkedCount > 0 && (
+              <Badge variant="outline" className="border-amber-400 text-amber-900">
+                {unlinkedCount} hóa đơn chưa liên kết
+              </Badge>
+            )}
             <Badge className="bg-emerald-600 hover:bg-emerald-600">{readyCount} sẵn sàng</Badge>
           </div>
         )}
@@ -910,11 +960,11 @@ export function ExternalInvoiceImportTab({
           )}
           {warningCount > 0 && (
             <p className="text-xs text-muted-foreground">
-              Dòng có cảnh báo vẫn có thể nhập. Các lỗi về mã người dùng, cơ sở, danh mục hoặc số tiền phải được xử lý trước.
+              Dòng có cảnh báo vẫn có thể nhập. Mã người dùng không tìm thấy sẽ lưu dạng text; mã khớp nhiều hồ sơ, cơ sở, danh mục hoặc số tiền không hợp lệ vẫn cần xử lý.
             </p>
           )}
           <p className="text-[11px] text-muted-foreground">
-            Ô đỏ: dữ liệu không khớp hoặc có lỗi; ô vàng: có cảnh báo. Lớp học được nhập nếu tìm thấy lớp tương ứng; nếu không, hóa đơn vẫn nhập được nhưng không liên kết lớp.
+            Ô đỏ: lỗi cần xử lý; ô vàng: cảnh báo. Mã và tên không khớp được lưu dạng text, không liên kết hồ sơ. Lớp không khớp vẫn được bỏ qua liên kết.
           </p>
           <div className="min-h-0 flex-1 overflow-auto rounded-md border">
             <table className="w-full min-w-[2200px] border-collapse text-xs">
@@ -978,6 +1028,46 @@ export function ExternalInvoiceImportTab({
           <p className="text-xs">File .xls, .xlsx và .csv được hỗ trợ.</p>
         </div>
       )}
+      <Dialog
+        open={unlinkedImportConfirmationOpen}
+        onOpenChange={open => {
+          if (!saving) setUnlinkedImportConfirmationOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Xác nhận nhập hóa đơn chưa liên kết</DialogTitle>
+            <DialogDescription>
+              Trong {readyCount} dòng hợp lệ sẽ nhập, có {unlinkedReadyRows.length} hóa đơn không đối chiếu được hồ sơ người dùng trong phạm vi dữ liệu bạn có quyền truy cập.
+              Mã và tên sẽ được lưu dạng text trên hóa đơn; hệ thống không liên kết hoặc tạo hồ sơ khách hàng/nhân sự.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+            Tổng tiền của {unlinkedReadyRows.length} hóa đơn chưa liên kết:{" "}
+            <strong>{numberText(unlinkedReadyTotal)}</strong>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => setUnlinkedImportConfirmationOpen(false)}
+            >
+              Quay lại
+            </Button>
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={confirmImportWithUnlinkedRows}
+              data-testid="confirm-unlinked-invoice-import"
+            >
+              {saving
+                ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Đang nhập...</>
+                : `Xác nhận nhập ${readyCount} hóa đơn`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={categoryTypeToCreate !== null}
         onOpenChange={open => {
