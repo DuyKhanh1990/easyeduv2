@@ -4,6 +4,7 @@ export type FundImportPreviewSummary = {
   totalRows: number;
   voucherCounts: Record<FundImportKind, number>;
   rowCounts: Record<FundImportKind, number>;
+  fundNames: Array<{ name: string; rowCount: number }>;
   unknownTypeRows: number;
   missingVoucherRows: number;
   duplicateVoucherGroups: number;
@@ -67,12 +68,22 @@ export function summarizeFundImportRows(
   const statusCounts: Record<string, number> = {};
   const fundIds = new Set<string>();
   const locationIds = new Set<string>();
+  const fundNameCounts = new Map<string, { name: string; rowCount: number }>();
   let unknownTypeRows = 0;
   let missingVoucherRows = 0;
   let invoiceLinkedRows = 0;
   let transferRows = 0;
 
   for (const record of records) {
+    if (!options.jsonTypeCodes) {
+      const fundName = String(readField(record, ["Quỹ", "fundName", "fund_name"]) ?? "").trim();
+      if (fundName) {
+        const key = normalizeImportValue(fundName);
+        const existing = fundNameCounts.get(key);
+        fundNameCounts.set(key, { name: existing?.name ?? fundName, rowCount: (existing?.rowCount ?? 0) + 1 });
+      }
+    }
+
     if (options.jsonTypeCodes) {
       const status = String(readField(record, ["status"]) ?? "").trim() || "(trống)";
       statusCounts[status] = (statusCounts[status] ?? 0) + 1;
@@ -132,6 +143,7 @@ export function summarizeFundImportRows(
   return {
     totalRows: records.length,
     rowCounts,
+    fundNames: [...fundNameCounts.values()].sort((a, b) => a.name.localeCompare(b.name, "vi")),
     voucherCounts: {
       "Nhập quỹ": voucherSets["Nhập quỹ"].size,
       "Xuất quỹ": voucherSets["Xuất quỹ"].size,
