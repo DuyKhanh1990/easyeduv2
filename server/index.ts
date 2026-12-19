@@ -29,28 +29,42 @@ declare module "http" {
   }
 }
 
+const EXTRA_ORIGINS = (process.env.CORS_EXTRA_ORIGINS ?? "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 const ALLOWED_ORIGINS = [
   process.env.CENTER_PUBLIC_URL,
   "https://app.easyedu.vn",
   "https://appeasyeduv-2-pwa-mainzip.replit.app",
+  ...EXTRA_ORIGINS,
   // Replit dev proxy — allow any *.replit.dev / *.pike.replit.dev origin
 ].filter(Boolean) as string[];
 
-app.use(cors({
-  origin: (origin, callback) => {
-    // Same-origin requests (no Origin header) are always allowed
-    if (!origin) return callback(null, true);
-    // Explicitly listed origins
-    if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
-    // Replit preview / dev proxy domains
-    if (/^https:\/\/[^/]+\.replit\.dev$/.test(origin)) return callback(null, true);
-    if (/^https:\/\/[^/]+\.pike\.replit\.dev$/.test(origin)) return callback(null, true);
-    // Allow localhost / 127.0.0.1 in development
-    if (process.env.NODE_ENV !== "production" && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
-    return callback(new Error(`CORS: origin not allowed — ${origin}`), false);
-  },
-  credentials: true,
-}));
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Same-origin requests (no Origin header) are always allowed
+      if (!origin) return callback(null, true);
+      // Explicitly listed origins
+      if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      // Replit preview / dev proxy domains
+      if (/^https:\/\/[^/]+\.replit\.dev$/.test(origin))
+        return callback(null, true);
+      if (/^https:\/\/[^/]+\.pike\.replit\.dev$/.test(origin))
+        return callback(null, true);
+      // Allow localhost / 127.0.0.1 in development
+      if (
+        process.env.NODE_ENV !== "production" &&
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      )
+        return callback(null, true);
+      return callback(new Error(`CORS: origin not allowed — ${origin}`), false);
+    },
+    credentials: true,
+  }),
+);
 
 app.use(
   express.json({
@@ -112,9 +126,13 @@ app.use((req, res, next) => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      const isSensitive = SENSITIVE_PATHS.some((p) => path === p || path.startsWith(p));
+      const isSensitive = SENSITIVE_PATHS.some(
+        (p) => path === p || path.startsWith(p),
+      );
       if (capturedJsonResponse && !isSensitive) {
-        const body = JSON.stringify(redactSensitiveLogFields(capturedJsonResponse));
+        const body = JSON.stringify(
+          redactSensitiveLogFields(capturedJsonResponse),
+        );
         logLine += ` :: ${isFinite(LOG_BODY_MAX) && body.length > LOG_BODY_MAX ? body.slice(0, LOG_BODY_MAX) + "…" : body}`;
       }
       log(logLine);
@@ -131,9 +149,13 @@ app.use((req, res, next) => {
   // The createdBy column itself is declared in shared/schema.ts and must be
   // applied to each center database through the normal schema push process.
   try {
-    const { recoverClassCreatorsFromActivityLogs } = await import("./services/class-owner-recovery.service");
+    const { recoverClassCreatorsFromActivityLogs } = await import(
+      "./services/class-owner-recovery.service"
+    );
     const result = await recoverClassCreatorsFromActivityLogs();
-    console.log(`Class owner recovery: ${result.recovered} recovered, ${result.unresolved} still unresolved`);
+    console.log(
+      `Class owner recovery: ${result.recovered} recovered, ${result.unresolved} still unresolved`,
+    );
   } catch (err) {
     console.error("Class owner recovery skipped:", err);
   }
@@ -169,10 +191,15 @@ app.use((req, res, next) => {
       migrated++;
     }
     if (migrated > 0) {
-      console.log(`[Omicall] Đã tách ${migrated} cấu hình máy lẻ legacy thành các trường riêng`);
+      console.log(
+        `[Omicall] Đã tách ${migrated} cấu hình máy lẻ legacy thành các trường riêng`,
+      );
     }
   } catch (err) {
-    console.warn("[Omicall] Legacy credential backfill skipped:", (err as any)?.message || err);
+    console.warn(
+      "[Omicall] Legacy credential backfill skipped:",
+      (err as any)?.message || err,
+    );
   }
 
   // ============================================================
@@ -202,7 +229,9 @@ app.use((req, res, next) => {
     const { tinodeAdmin } = await import("./lib/tinode-admin");
     tinodeAdmin.connect();
     // Khởi động push listener sau khi bot connect — lắng nghe tin nhắn chat
-    const { startTinodePushListener } = await import("./services/tinode-push.service");
+    const { startTinodePushListener } = await import(
+      "./services/tinode-push.service"
+    );
     startTinodePushListener();
   } catch (err) {
     console.warn("[Tinode] Admin WS startup failed:", err);
@@ -210,14 +239,18 @@ app.use((req, res, next) => {
 
   // Auto checkout job: tự động ghi giờ ra cho giáo viên quên bấm "Kết thúc học online"
   try {
-    const { startAutoCheckoutJob } = await import("./jobs/auto-checkout-teacher");
+    const { startAutoCheckoutJob } = await import(
+      "./jobs/auto-checkout-teacher"
+    );
     startAutoCheckoutJob();
   } catch (err) {
     console.warn("[AutoCheckout] Job startup failed:", err);
   }
 
   try {
-    const { startTeacherBookingFinalizer } = await import("./jobs/teacher-booking-finalizer");
+    const { startTeacherBookingFinalizer } = await import(
+      "./jobs/teacher-booking-finalizer"
+    );
     startTeacherBookingFinalizer();
   } catch (err) {
     console.warn("[TeacherBooking] Finalizer startup failed:", err);
@@ -225,14 +258,18 @@ app.use((req, res, next) => {
 
   // Convert only MKV attachments referenced by My Space assignments.
   try {
-    const { startAssignmentMkvDerivativeWorker } = await import("./services/assignment-mkv-derivative.service");
+    const { startAssignmentMkvDerivativeWorker } = await import(
+      "./services/assignment-mkv-derivative.service"
+    );
     startAssignmentMkvDerivativeWorker();
   } catch (err) {
     console.warn("[Assignment MKV] Worker startup failed:", err);
   }
 
   try {
-    const { startHomeworkAIVideoReviewWorker } = await import("./routes/homework-ai.routes");
+    const { startHomeworkAIVideoReviewWorker } = await import(
+      "./routes/homework-ai.routes"
+    );
     startHomeworkAIVideoReviewWorker();
   } catch (err) {
     console.warn("[Homework video AI] Worker startup failed:", err);
@@ -264,7 +301,16 @@ app.use((req, res, next) => {
 
   // Migrate session contents: backfill resourceUrl for records where it is null
   try {
-    const { db, eq, isNull, and, sql: baseSql, sessionContents, classSessions, courseProgramContents } = await import("./storage/base");
+    const {
+      db,
+      eq,
+      isNull,
+      and,
+      sql: baseSql,
+      sessionContents,
+      classSessions,
+      courseProgramContents,
+    } = await import("./storage/base");
     const nullContents = await db
       .select({
         id: sessionContents.id,
@@ -274,8 +320,16 @@ app.use((req, res, next) => {
         programId: classSessions.programId,
       })
       .from(sessionContents)
-      .innerJoin(classSessions, eq(sessionContents.classSessionId, classSessions.id))
-      .where(and(isNull(sessionContents.resourceUrl), baseSql`${classSessions.programId} IS NOT NULL`));
+      .innerJoin(
+        classSessions,
+        eq(sessionContents.classSessionId, classSessions.id),
+      )
+      .where(
+        and(
+          isNull(sessionContents.resourceUrl),
+          baseSql`${classSessions.programId} IS NOT NULL`,
+        ),
+      );
 
     let fixed = 0;
     for (const sc of nullContents) {
@@ -283,20 +337,31 @@ app.use((req, res, next) => {
       const matches = await db
         .select({ id: courseProgramContents.id })
         .from(courseProgramContents)
-        .where(and(
-          eq(courseProgramContents.programId, sc.programId),
-          eq(courseProgramContents.title, sc.title),
-          eq(courseProgramContents.type, sc.contentType),
-        ))
+        .where(
+          and(
+            eq(courseProgramContents.programId, sc.programId),
+            eq(courseProgramContents.title, sc.title),
+            eq(courseProgramContents.type, sc.contentType),
+          ),
+        )
         .limit(1);
       if (matches.length > 0) {
-        await db.update(sessionContents).set({ resourceUrl: matches[0].id }).where(eq(sessionContents.id, sc.id));
+        await db
+          .update(sessionContents)
+          .set({ resourceUrl: matches[0].id })
+          .where(eq(sessionContents.id, sc.id));
         fixed++;
       }
     }
-    if (fixed > 0) console.log(`Migration: backfilled resourceUrl for ${fixed} session content records`);
+    if (fixed > 0)
+      console.log(
+        `Migration: backfilled resourceUrl for ${fixed} session content records`,
+      );
   } catch (err) {
-    console.error("Migration session content resourceUrl backfill failed:", err);
+    console.error(
+      "Migration session content resourceUrl backfill failed:",
+      err,
+    );
   }
 
   // Auto-init center config — race-condition safe cho horizontal scaling
@@ -306,8 +371,11 @@ app.use((req, res, next) => {
     const { db: cfgDb, sql: rawSql } = await import("./storage/base");
     const { centerConfig } = await import("@shared/schema");
     const { eq } = await import("drizzle-orm");
-    const centerUrl = process.env.CENTER_PUBLIC_URL ||
-      (process.env.REPLIT_DOMAINS ? `https://${process.env.REPLIT_DOMAINS.split(",")[0]}` : "");
+    const centerUrl =
+      process.env.CENTER_PUBLIC_URL ||
+      (process.env.REPLIT_DOMAINS
+        ? `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`
+        : "");
 
     // Bước 1: INSERT nếu chưa có — safe với nhiều instance đồng thời
     // UNIQUE(singleton_key) → chỉ 1 INSERT thành công, các instance khác DO NOTHING
@@ -319,17 +387,24 @@ app.use((req, res, next) => {
 
     // Bước 2: Đọc lại row duy nhất — tất cả instance đều lấy cùng 1 UUID
     const [center] = await cfgDb.select().from(centerConfig).limit(1);
-    if (!center) throw new Error("center_config: insert succeeded nhưng không đọc được row");
+    if (!center)
+      throw new Error(
+        "center_config: insert succeeded nhưng không đọc được row",
+      );
 
     // Bước 3: Cập nhật centerUrl nếu thay đổi (domain mới, server chuyển)
     if (centerUrl && center.centerUrl !== centerUrl) {
-      await cfgDb.update(centerConfig)
+      await cfgDb
+        .update(centerConfig)
         .set({ centerUrl, updatedAt: new Date() })
         .where(eq(centerConfig.id, center.id));
     }
 
     // Bước 4: Upsert vào center_registry — idempotent, nhiều instance OK
-    const activeUrl = (centerUrl && center.centerUrl !== centerUrl) ? centerUrl : center.centerUrl;
+    const activeUrl =
+      centerUrl && center.centerUrl !== centerUrl
+        ? centerUrl
+        : center.centerUrl;
     await cfgDb.execute(rawSql`
       INSERT INTO center_registry (center_id, center_url, description, is_active)
       VALUES (${center.id}, ${activeUrl}, 'Auto-registered on startup', true)
@@ -363,10 +438,22 @@ app.use((req, res, next) => {
       const existing = await seedDb
         .select({ id: financeTransactionCategories.id })
         .from(financeTransactionCategories)
-        .where(and(eq(financeTransactionCategories.name, cat.name), eq(financeTransactionCategories.type, cat.type)))
+        .where(
+          and(
+            eq(financeTransactionCategories.name, cat.name),
+            eq(financeTransactionCategories.type, cat.type),
+          ),
+        )
         .limit(1);
       if (existing.length === 0) {
-        await seedDb.insert(financeTransactionCategories).values({ name: cat.name, type: cat.type as "income" | "expense", isDefault: true, isActive: true });
+        await seedDb
+          .insert(financeTransactionCategories)
+          .values({
+            name: cat.name,
+            type: cat.type as "income" | "expense",
+            isDefault: true,
+            isActive: true,
+          });
         console.log(`Seeded default ${cat.type} category: ${cat.name}`);
       }
     }
@@ -376,7 +463,9 @@ app.use((req, res, next) => {
 
   // Ensure questions table
   try {
-    const { migrateQuestionsTable } = await import("./storage/question.storage");
+    const { migrateQuestionsTable } = await import(
+      "./storage/question.storage"
+    );
     await migrateQuestionsTable();
   } catch (err) {
     console.error("Migration questions table failed:", err);
@@ -392,7 +481,9 @@ app.use((req, res, next) => {
 
   // Ensure session_contents.due_date column
   try {
-    const { migrateSessionContents } = await import("./storage/session-content.storage");
+    const { migrateSessionContents } = await import(
+      "./storage/session-content.storage"
+    );
     await migrateSessionContents();
   } catch (err) {
     console.error("Migration session_contents failed:", err);
@@ -400,7 +491,9 @@ app.use((req, res, next) => {
 
   // Ensure exam_sections table
   try {
-    const { migrateExamSectionsTable } = await import("./storage/exam-section.storage");
+    const { migrateExamSectionsTable } = await import(
+      "./storage/exam-section.storage"
+    );
     await migrateExamSectionsTable();
   } catch (err) {
     console.error("Migration exam_sections table failed:", err);
@@ -408,7 +501,9 @@ app.use((req, res, next) => {
 
   // Ensure exam_section_questions table
   try {
-    const { migrateExamSectionQuestionsTable } = await import("./storage/exam-section-questions.storage");
+    const { migrateExamSectionQuestionsTable } = await import(
+      "./storage/exam-section-questions.storage"
+    );
     await migrateExamSectionQuestionsTable();
   } catch (err) {
     console.error("Migration exam_section_questions table failed:", err);
@@ -416,7 +511,9 @@ app.use((req, res, next) => {
 
   // Ensure exam_submissions table
   try {
-    const { migrateExamSubmissionsTable } = await import("./storage/exam-submission.storage");
+    const { migrateExamSubmissionsTable } = await import(
+      "./storage/exam-submission.storage"
+    );
     await migrateExamSubmissionsTable();
   } catch (err) {
     console.error("Migration exam_submissions table failed:", err);
@@ -424,7 +521,9 @@ app.use((req, res, next) => {
 
   // Ensure exam_sessions table (PostgreSQL-backed, Kubernetes-safe session tracking)
   try {
-    const { migrateExamSessionsTable } = await import("./storage/exam-session.storage");
+    const { migrateExamSessionsTable } = await import(
+      "./storage/exam-session.storage"
+    );
     await migrateExamSessionsTable();
   } catch (err) {
     console.error("Migration exam_sessions table failed:", err);
@@ -461,7 +560,10 @@ app.use((req, res, next) => {
          )
     `);
     const fixed = (result as any).rowCount ?? 0;
-    if (fixed > 0) console.log(`Migration: synced classes.start/end_date for ${fixed} classes`);
+    if (fixed > 0)
+      console.log(
+        `Migration: synced classes.start/end_date for ${fixed} classes`,
+      );
   } catch (err) {
     console.error("Migration classes start/end backfill failed:", err);
   }
@@ -475,9 +577,15 @@ app.use((req, res, next) => {
   // Migration: bidv_virtual_accounts — constraint & sequence (columns now in schema.ts)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute("ALTER TABLE bidv_virtual_accounts ALTER COLUMN student_id DROP NOT NULL" as any);
-    await migDb.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_bidv_va_invoice_id ON bidv_virtual_accounts(invoice_id) WHERE invoice_id IS NOT NULL" as any);
-    await migDb.execute("CREATE SEQUENCE IF NOT EXISTS bidv_invoice_va_seq START 1" as any);
+    await migDb.execute(
+      "ALTER TABLE bidv_virtual_accounts ALTER COLUMN student_id DROP NOT NULL" as any,
+    );
+    await migDb.execute(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_bidv_va_invoice_id ON bidv_virtual_accounts(invoice_id) WHERE invoice_id IS NOT NULL" as any,
+    );
+    await migDb.execute(
+      "CREATE SEQUENCE IF NOT EXISTS bidv_invoice_va_seq START 1" as any,
+    );
     console.log("Migration: bidv_virtual_accounts invoice VA ensured");
   } catch (err) {
     console.error("Migration bidv_virtual_accounts invoice VA failed:", err);
@@ -486,8 +594,12 @@ app.use((req, res, next) => {
   // Migration: bidv_virtual_accounts.schedule_id — BIDV VA cho từng đợt thanh toán
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`ALTER TABLE bidv_virtual_accounts ADD COLUMN IF NOT EXISTS schedule_id UUID REFERENCES invoice_payment_schedule(id) ON DELETE SET NULL` as any);
-    await migDb.execute(`CREATE UNIQUE INDEX IF NOT EXISTS idx_bidv_va_schedule_id ON bidv_virtual_accounts(schedule_id) WHERE schedule_id IS NOT NULL` as any);
+    await migDb.execute(
+      `ALTER TABLE bidv_virtual_accounts ADD COLUMN IF NOT EXISTS schedule_id UUID REFERENCES invoice_payment_schedule(id) ON DELETE SET NULL` as any,
+    );
+    await migDb.execute(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_bidv_va_schedule_id ON bidv_virtual_accounts(schedule_id) WHERE schedule_id IS NOT NULL` as any,
+    );
     console.log("Migration: bidv_virtual_accounts.schedule_id ensured");
   } catch (err) {
     console.error("Migration bidv_virtual_accounts.schedule_id failed:", err);
@@ -496,15 +608,21 @@ app.use((req, res, next) => {
   // Migration: invoice_code_sequences — per-location atomic counters (thay thế global sequences)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS invoice_code_sequences (
         key TEXT PRIMARY KEY,
         current_value INTEGER NOT NULL DEFAULT 0
       )
-    ` as any);
+    ` as any,
+    );
     // Giữ lại global sequences cũ (backward compat, không dùng nữa)
-    await migDb.execute("CREATE SEQUENCE IF NOT EXISTS invoice_pt_seq START 1" as any);
-    await migDb.execute("CREATE SEQUENCE IF NOT EXISTS invoice_pc_seq START 1" as any);
+    await migDb.execute(
+      "CREATE SEQUENCE IF NOT EXISTS invoice_pt_seq START 1" as any,
+    );
+    await migDb.execute(
+      "CREATE SEQUENCE IF NOT EXISTS invoice_pc_seq START 1" as any,
+    );
     console.log("Migration: invoice_code_sequences ensured");
   } catch (err) {
     console.error("Migration invoice_code_sequences failed:", err);
@@ -515,7 +633,8 @@ app.use((req, res, next) => {
   try {
     const { db: migDb } = await import("./storage/base");
     // Null-out duplicate tinode_user_id (giữ lại bản updated_at mới nhất)
-    await migDb.execute(`
+    await migDb.execute(
+      `
       UPDATE users SET tinode_user_id = NULL
       WHERE tinode_user_id IS NOT NULL
         AND id NOT IN (
@@ -523,9 +642,11 @@ app.use((req, res, next) => {
           WHERE tinode_user_id IS NOT NULL
           ORDER BY tinode_user_id, updated_at DESC NULLS LAST
         )
-    ` as any);
+    ` as any,
+    );
     // Null-out duplicate chat_groups.tinode_topic_id
-    await migDb.execute(`
+    await migDb.execute(
+      `
       UPDATE chat_groups SET tinode_topic_id = NULL
       WHERE tinode_topic_id IS NOT NULL
         AND id NOT IN (
@@ -533,20 +654,21 @@ app.use((req, res, next) => {
           WHERE tinode_topic_id IS NOT NULL
           ORDER BY tinode_topic_id, created_at DESC NULLS LAST
         )
-    ` as any);
+    ` as any,
+    );
 
     // Bước 2: tạo unique indexes sau khi đã clean data
     // Dùng tên mới cho unique index (tránh conflict với non-unique index cũ cùng tên)
     // Partial index WHERE IS NOT NULL: PostgreSQL cho phép nhiều NULL, chỉ enforce unique cho non-null
     await migDb.execute("DROP INDEX IF EXISTS users_tinode_user_id_idx" as any);
     await migDb.execute(
-      "CREATE UNIQUE INDEX IF NOT EXISTS users_tinode_user_id_uidx ON users(tinode_user_id) WHERE tinode_user_id IS NOT NULL" as any
+      "CREATE UNIQUE INDEX IF NOT EXISTS users_tinode_user_id_uidx ON users(tinode_user_id) WHERE tinode_user_id IS NOT NULL" as any,
     );
     await migDb.execute(
-      "CREATE UNIQUE INDEX IF NOT EXISTS classes_tinode_topic_id_uidx ON classes(tinode_topic_id) WHERE tinode_topic_id IS NOT NULL" as any
+      "CREATE UNIQUE INDEX IF NOT EXISTS classes_tinode_topic_id_uidx ON classes(tinode_topic_id) WHERE tinode_topic_id IS NOT NULL" as any,
     );
     await migDb.execute(
-      "CREATE UNIQUE INDEX IF NOT EXISTS chat_groups_tinode_topic_id_uidx ON chat_groups(tinode_topic_id) WHERE tinode_topic_id IS NOT NULL" as any
+      "CREATE UNIQUE INDEX IF NOT EXISTS chat_groups_tinode_topic_id_uidx ON chat_groups(tinode_topic_id) WHERE tinode_topic_id IS NOT NULL" as any,
     );
     console.log("Migration: tinode unique indexes ensured");
   } catch (err) {
@@ -556,8 +678,12 @@ app.use((req, res, next) => {
   // Index: student_locations (tăng tốc EXISTS queries trên bảng này)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute("CREATE INDEX IF NOT EXISTS student_locations_student_id_idx ON student_locations(student_id)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS student_locations_location_id_idx ON student_locations(location_id)" as any);
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS student_locations_student_id_idx ON student_locations(student_id)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS student_locations_location_id_idx ON student_locations(location_id)" as any,
+    );
     console.log("Migration: student_locations indexes ensured");
   } catch (err) {
     console.error("Migration student_locations indexes failed:", err);
@@ -566,9 +692,15 @@ app.use((req, res, next) => {
   // Index: performance indexes (chuyển từ build-time sang runtime để đảm bảo luôn được tạo khi deploy)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute("CREATE INDEX IF NOT EXISTS tasks_subject_ids_gin_idx ON tasks USING GIN (subject_ids)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS student_sessions_student_class_id_idx ON student_sessions (student_class_id)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS student_sessions_student_class_session_idx ON student_sessions (student_class_id, class_session_id)" as any);
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS tasks_subject_ids_gin_idx ON tasks USING GIN (subject_ids)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS student_sessions_student_class_id_idx ON student_sessions (student_class_id)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS student_sessions_student_class_session_idx ON student_sessions (student_class_id, class_session_id)" as any,
+    );
     console.log("Migration: performance indexes ensured");
   } catch (err) {
     console.error("Migration performance indexes failed:", err);
@@ -581,7 +713,8 @@ app.use((req, res, next) => {
   // Migration: so_cong column type INTEGER → NUMERIC (to preserve decimals like 8.97)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       DO $$
       BEGIN
         IF EXISTS (
@@ -594,7 +727,8 @@ app.use((req, res, next) => {
             ALTER COLUMN so_cong TYPE NUMERIC USING so_cong::NUMERIC;
         END IF;
       END $$
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: so_cong column type ensured as NUMERIC");
   } catch (err) {
     console.error("Migration so_cong type failed:", err);
@@ -603,7 +737,8 @@ app.use((req, res, next) => {
   // Migration: cong_thuc column type INTEGER → NUMERIC
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       DO $$
       BEGIN
         IF EXISTS (
@@ -616,7 +751,8 @@ app.use((req, res, next) => {
             ALTER COLUMN cong_thuc TYPE NUMERIC USING cong_thuc::NUMERIC;
         END IF;
       END $$
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: cong_thuc column type ensured as NUMERIC");
   } catch (err) {
     console.error("Migration cong_thuc type failed:", err);
@@ -629,10 +765,12 @@ app.use((req, res, next) => {
   // Migration: chat_groups.is_direct_message column (chat 1-1 dùng group topic)
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       ALTER TABLE chat_groups
         ADD COLUMN IF NOT EXISTS is_direct_message BOOLEAN NOT NULL DEFAULT FALSE
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: chat_groups.is_direct_message ensured");
   } catch (err) {
     console.error("Migration chat_groups.is_direct_message failed:", err);
@@ -641,7 +779,8 @@ app.use((req, res, next) => {
   // Migration: seed canView=true for /tasks#list for all roles that don't have it yet
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       INSERT INTO role_permissions (id, role_id, resource, can_view, can_view_all, can_create, can_edit, can_delete, updated_at)
       SELECT
         gen_random_uuid(),
@@ -660,7 +799,8 @@ app.use((req, res, next) => {
           SELECT 1 FROM role_permissions rp
           WHERE rp.role_id = r.id AND rp.resource = '/tasks#list'
         )
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: /tasks#list canView default seeded for all roles");
   } catch (err) {
     console.error("Migration /tasks#list seed failed:", err);
@@ -669,7 +809,8 @@ app.use((req, res, next) => {
   // Migration: seed canView=true for /news-feed for all roles
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       INSERT INTO role_permissions (id, role_id, resource, can_view, can_view_all, can_create, can_edit, can_delete, updated_at)
       SELECT
         gen_random_uuid(),
@@ -686,7 +827,8 @@ app.use((req, res, next) => {
         SELECT 1 FROM role_permissions rp
         WHERE rp.role_id = r.id AND rp.resource = '/news-feed'
       )
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: /news-feed canView default seeded for all roles");
   } catch (err) {
     console.error("Migration /news-feed seed failed:", err);
@@ -695,7 +837,8 @@ app.use((req, res, next) => {
   // crm_registration_form_fields — cấu hình trường hiển thị trên form đăng ký
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS crm_registration_form_fields (
         field_key   VARCHAR(100) PRIMARY KEY,
         is_visible  BOOLEAN NOT NULL DEFAULT FALSE,
@@ -704,7 +847,8 @@ app.use((req, res, next) => {
       );
       ALTER TABLE crm_registration_form_fields
         ADD COLUMN IF NOT EXISTS is_required BOOLEAN NOT NULL DEFAULT FALSE
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: crm_registration_form_fields table ensured");
   } catch (err) {
     console.error("Migration crm_registration_form_fields failed:", err);
@@ -713,7 +857,8 @@ app.use((req, res, next) => {
   // invoice_audit_logs — declared in shared/schema.ts; also create via migration below
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS invoice_audit_logs (
         id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         invoice_id   UUID,
@@ -728,10 +873,17 @@ app.use((req, res, next) => {
         new_content  JSONB,
         created_at   TIMESTAMP NOT NULL DEFAULT now()
       )
-    ` as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS invoice_audit_logs_invoice_id_idx ON invoice_audit_logs(invoice_id)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS invoice_audit_logs_created_at_idx ON invoice_audit_logs(created_at DESC)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS invoice_audit_logs_location_id_idx ON invoice_audit_logs(location_id)" as any);
+    ` as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS invoice_audit_logs_invoice_id_idx ON invoice_audit_logs(invoice_id)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS invoice_audit_logs_created_at_idx ON invoice_audit_logs(created_at DESC)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS invoice_audit_logs_location_id_idx ON invoice_audit_logs(location_id)" as any,
+    );
     console.log("Migration: invoice_audit_logs table ensured");
   } catch (err) {
     console.error("Migration invoice_audit_logs failed:", err);
@@ -740,7 +892,8 @@ app.use((req, res, next) => {
   // store_receipt_audit_logs — lịch sử sửa/xóa phiếu nhập kho
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS store_receipt_audit_logs (
         id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         receipt_id   TEXT,
@@ -753,10 +906,17 @@ app.use((req, res, next) => {
         new_content  JSONB,
         created_at   TIMESTAMP NOT NULL DEFAULT now()
       )
-    ` as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_receipt_id_idx ON store_receipt_audit_logs(receipt_id)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_created_at_idx ON store_receipt_audit_logs(created_at DESC)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_location_id_idx ON store_receipt_audit_logs(location_id)" as any);
+    ` as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_receipt_id_idx ON store_receipt_audit_logs(receipt_id)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_created_at_idx ON store_receipt_audit_logs(created_at DESC)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_receipt_audit_logs_location_id_idx ON store_receipt_audit_logs(location_id)" as any,
+    );
     console.log("Migration: store_receipt_audit_logs table ensured");
   } catch (err) {
     console.error("Migration store_receipt_audit_logs failed:", err);
@@ -765,7 +925,8 @@ app.use((req, res, next) => {
   // store_issue_receipt_audit_logs — lịch sử sửa/xóa phiếu xuất kho
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS store_issue_receipt_audit_logs (
         id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         receipt_id   TEXT,
@@ -778,10 +939,17 @@ app.use((req, res, next) => {
         new_content  JSONB,
         created_at   TIMESTAMP NOT NULL DEFAULT now()
       )
-    ` as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_receipt_id_idx ON store_issue_receipt_audit_logs(receipt_id)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_created_at_idx ON store_issue_receipt_audit_logs(created_at DESC)" as any);
-    await migDb.execute("CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_location_id_idx ON store_issue_receipt_audit_logs(location_id)" as any);
+    ` as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_receipt_id_idx ON store_issue_receipt_audit_logs(receipt_id)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_created_at_idx ON store_issue_receipt_audit_logs(created_at DESC)" as any,
+    );
+    await migDb.execute(
+      "CREATE INDEX IF NOT EXISTS store_issue_receipt_audit_logs_location_id_idx ON store_issue_receipt_audit_logs(location_id)" as any,
+    );
     console.log("Migration: store_issue_receipt_audit_logs table ensured");
   } catch (err) {
     console.error("Migration store_issue_receipt_audit_logs failed:", err);
@@ -790,7 +958,8 @@ app.use((req, res, next) => {
   // facebook_page_routes — multi-center Facebook webhook routing table
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       CREATE TABLE IF NOT EXISTS facebook_page_routes (
         page_id     VARCHAR(100) PRIMARY KEY,
         center_id   VARCHAR(100) NOT NULL,
@@ -799,7 +968,8 @@ app.use((req, res, next) => {
         updated_at  TIMESTAMP NOT NULL DEFAULT now(),
         is_active   BOOLEAN NOT NULL DEFAULT true
       )
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: facebook_page_routes table ensured");
   } catch (err) {
     console.error("Migration facebook_page_routes failed:", err);
@@ -808,10 +978,12 @@ app.use((req, res, next) => {
   // facebook_conversations.student_id — liên kết học viên với hội thoại FB
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       ALTER TABLE facebook_conversations
         ADD COLUMN IF NOT EXISTS student_id UUID REFERENCES students(id) ON DELETE SET NULL
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: facebook_conversations.student_id ensured");
   } catch (err) {
     console.error("Migration facebook_conversations.student_id failed:", err);
@@ -823,12 +995,15 @@ app.use((req, res, next) => {
   // Migration: roles — configurable account-code prefixes and location scoping.
   try {
     const { db: migDb } = await import("./storage/base");
-    await migDb.execute(`
+    await migDb.execute(
+      `
       ALTER TABLE roles
         ADD COLUMN IF NOT EXISTS code_prefix VARCHAR(50) NOT NULL DEFAULT '',
         ADD COLUMN IF NOT EXISTS code_by_location_role BOOLEAN NOT NULL DEFAULT FALSE
-    ` as any);
-    await migDb.execute(`
+    ` as any,
+    );
+    await migDb.execute(
+      `
       UPDATE roles
       SET code_prefix = CASE
         WHEN name = 'Học viên' THEN 'HV-'
@@ -842,7 +1017,8 @@ app.use((req, res, next) => {
         )
       END
       WHERE code_prefix IS NULL OR btrim(code_prefix) = ''
-    ` as any);
+    ` as any,
+    );
     console.log("Migration: roles code settings ensured");
   } catch (err) {
     console.error("Migration roles code settings failed:", err);
@@ -859,16 +1035,32 @@ app.use((req, res, next) => {
         isSystem: true,
       });
 
-      await storage.createRole({ name: "Học viên", departmentId: deptCustomer.id, isSystem: true });
-      await storage.createRole({ name: "Phụ huynh", departmentId: deptCustomer.id, isSystem: true });
+      await storage.createRole({
+        name: "Học viên",
+        departmentId: deptCustomer.id,
+        isSystem: true,
+      });
+      await storage.createRole({
+        name: "Phụ huynh",
+        departmentId: deptCustomer.id,
+        isSystem: true,
+      });
 
       const deptTraining = await storage.createDepartment({
         name: "Phòng Đào tạo",
         isSystem: true,
       });
 
-      await storage.createRole({ name: "Giáo viên", departmentId: deptTraining.id, isSystem: true });
-      await storage.createRole({ name: "Trợ giảng", departmentId: deptTraining.id, isSystem: true });
+      await storage.createRole({
+        name: "Giáo viên",
+        departmentId: deptTraining.id,
+        isSystem: true,
+      });
+      await storage.createRole({
+        name: "Trợ giảng",
+        departmentId: deptTraining.id,
+        isSystem: true,
+      });
       console.log("Default departments and roles seeded.");
     }
   } catch (error) {
@@ -917,16 +1109,13 @@ app.use((req, res, next) => {
     port,
     host: "0.0.0.0",
   };
-  
+
   // reusePort is not supported on Windows
   if (process.platform !== "win32") {
     listenOptions.reusePort = true;
   }
-  
-  httpServer.listen(
-    listenOptions,
-    () => {
-      log(`serving on port ${port}`);
-    },
-  );
+
+  httpServer.listen(listenOptions, () => {
+    log(`serving on port ${port}`);
+  });
 })();
